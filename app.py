@@ -42,10 +42,8 @@ from sqlalchemy import text
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import safe_join
 
-from admin import queries as admin_queries
 from agent_team import (
     alerts,
-    analytics,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -62,10 +60,8 @@ from agent_team import (
     market_intel_engine,
     metrics_store,
     onboarding,
-    payments,
     platform_guard,
     providers,
-    reconciliation,
     security,
     settlement_templates,
     sms,
@@ -73,7 +69,6 @@ from agent_team import (
     workflow_chassis,
 )
 from agent_team.customers import CustomerStore
-from agent_team.devices import DeviceTokenStore
 from agent_team.file_tools import parse_file
 from agent_team.memory import SharedMemory
 from agent_team.models import (
@@ -84,11 +79,6 @@ from agent_team.models import (
     AUDIT_TOPUP,
     CODE_RESET,
     CODE_SIGNUP,
-    EVENT_ACCOUNT_CREATED,
-    EVENT_FUSION_QUERY,
-    EVENT_PAGE_VIEW,
-    EVENT_PHONE_VERIFIED,
-    EVENT_REPORT_DIM,
     DELIVERY_FAILED,
     DELIVERY_SENT,
     DUNNING_STATE_APPROVED,
@@ -308,17 +298,6 @@ _RPM_STORAGE = storage_from_string(config.ratelimit_storage_uri())
 _RPM_STRATEGY = MovingWindowRateLimiter(_RPM_STORAGE)
 
 
-def _rpm_check(key, limit):
-    """Record a request for `key` and return True while it stays within `limit`
-    requests in the trailing 60 seconds, else False (over cap). A limit of 0/None
-    disables the cap. Fail-open: if the shared store hiccups, ALLOW the request — a
-    rate-limit backend blip must never 500 the gateway."""
-    if not limit or limit <= 0:
-        return True
-    try:
-        return _RPM_STRATEGY.hit(RateLimitItemPerMinute(int(limit)), "gw", str(key))
-    except Exception:
-        return True
 
 
 # ---------------------------------------------------------------------------
@@ -450,42 +429,8 @@ def _request_log(response):
 
 # First-party analytics (founder-only). Static assets serve at root
 # (static_url_path=""), so exclude them by file-extension, not request.endpoint.
-def _should_track_pageview(req):
-    if req.method != "GET":
-        return False
-    p = req.path or ""
-    if p == "/healthz" or p.startswith("/api/") or p.startswith("/pay/"):
-        return False
-    if "." in p.rsplit("/", 1)[-1]:   # a file extension in the last segment → static asset
-        return False
-    return True
 
 
-@app.after_request
-def _analytics_after(response):
-    """Set the anon_id cookie on first visit and record a best-effort page_view.
-    Wrapped so analytics can never affect the response (track() is already
-    non-blocking; the cookie/referer handling is belt-and-suspenders)."""
-    try:
-        if getattr(g, "anon_id_fresh", False) and request.path != "/healthz":
-            response.set_cookie("anon_id", g.anon_id, max_age=365 * 24 * 3600,
-                                httponly=True, samesite="Lax",
-                                secure=config.is_production())
-        if _should_track_pageview(request):
-            props = {}
-            if request.referrer:
-                props["referer"] = request.referrer
-            if request.args.get("utm_source"):
-                props["utm_source"] = request.args.get("utm_source")
-            analytics.track(EVENT_PAGE_VIEW,
-                            account_id=session.get("customer_id"),
-                            anon_id=getattr(g, "anon_id", None),
-                            path=request.path,
-                            ip_hash=analytics.hash_ip(_client_ip()),
-                            props=props or None)
-    except Exception:
-        pass
-    return response
 
 
 # Keep running jobs in memory so /api/status is instant. We also persist every
@@ -516,7 +461,6 @@ CUSTOMERS = CustomerStore(store_path=os.path.join(MEMORY_DIR, "customers.json"))
 # Phase 11 — per-device tokens for the desktop "Tangent Agent" daemon. DB-backed
 # (the devices table), same secret discipline as CUSTOMERS (mint once / store sha256
 # / verify by hash). A device token resolves to its OWNING account at /v1 call time.
-DEVICES = DeviceTokenStore()
 
 # The persistent "company brain" — a SQLite DB (data/company_brain.db) that
 # remembers what every PAST run learned (metrics, profile, glossary, report
@@ -775,7 +719,6 @@ def company_brain_page():
 # (the same pattern as /company-brain above). /reports/<run_id> additionally
 # gets per-report ownership checks with B7 (Phase 4) — here a session is enough
 # to load the shell, and the report data API enforces ownership already.
-FOUNDER_SPA_PAGES = ("team", "costs", "models", "fusion", "api", "analytics")
 
 
 @app.route("/workflow")
@@ -795,19 +738,13 @@ FOUNDER_SPA_PAGES = ("team", "costs", "models", "fusion", "api", "analytics")
 @app.route("/schedule")
 @app.route("/brain")
 @app.route("/account")
-@app.route("/founder/<founder_page>")
-def spa_page(run_id=None, founder_page=None, tab=None):
-    """Serve the SPA shell for the redesigned customer pages (and the founder
-    machinery views — only the SHELL is UI-gated: the machinery DATA endpoints
-    below are founder-gated server-side, and the sensitive /admin* pages keep
-    their own server-side checks).
+def spa_page(run_id=None, tab=None):
+    """Serve the SPA shell for the redesigned customer pages.
 
     /cross-border[/<tab>[/<run_id>]] is the 跨境财务 hub; the legacy /recon + /ar are
     kept here so a hard load / refresh / shared deep link still serves the shell (the
     client router then rewrites them into the hub). `tab` is not validated — the SPA
     decides which sub-tab to render — mirroring how /recon/<run_id> is shell-only."""
-    if founder_page is not None and founder_page not in FOUNDER_SPA_PAGES:
-        return jsonify({"error": "not found"}), 404
     if not _current_customer():
         return redirect("/login")
     return _spa_shell()
@@ -833,117 +770,18 @@ def agents():
 # The ONLY config.AGENTS keys ever serialized into a device manifest (the device is
 # a non-admin caller, like _agents_payload's non-admin branch). Built from a WHITELIST
 # — never a dict dump, which would leak `model` and any ¥ rates riding on the dict.
-_RUNNER_VISIBLE_AGENT_KEYS = (
-    "name", "name_cn", "title", "reports_to", "plan_role",
-    "system_prompt", "tools", "effort", "wants_file_types",
-    "deliverable_kinds", "display",
-)
 
 
-def _agent_manifest(agent):
-    """The RUNNER-VISIBLE manifest for one config.AGENTS dict — a whitelist, never a
-    dump. NEVER calls effective_model()/provider_for() and NEVER emits model/provider/¥
-    (works on a domestic cloud with no model keys). Missing keys default gracefully."""
-    m = {"agent_id": agent["id"]}
-    for k in _RUNNER_VISIBLE_AGENT_KEYS:
-        if k == "plan_role":
-            m[k] = agent.get("plan_role") or ("ceo" if agent.get("reports_to") is None else "specialist")
-        elif k in ("tools", "wants_file_types", "deliverable_kinds"):
-            m[k] = list(agent.get(k) or [])
-        elif k == "display":
-            m[k] = dict(agent.get(k) or {})
-        else:
-            m[k] = agent.get(k, "")
-    return m
 
 
-def _agent_content_hash(manifest):
-    """sha256 over canonical JSON of the BEHAVIOR manifest (no manifest_version /
-    content_hash keys), so a no-op republish yields the same hash and never bumps."""
-    canon = json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return "sha256:" + hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
-@app.route("/api/agents/<agent_id>/publish", methods=["POST"])
-def agent_publish(agent_id):
-    """Founder-only: snapshot a config.AGENTS dict into the catalog (versioned by
-    content_hash — a no-op republish returns changed:false without bumping)."""
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    agent = config.get_agent(agent_id)
-    if not agent:
-        return jsonify({"error": "未知的智能体。"}), 404
-    manifest = _agent_manifest(agent)
-    content_hash = _agent_content_hash(manifest)
-    version, changed = metrics_store.publish_agent(
-        agent_id, agent.get("name_cn"), manifest, content_hash)
-    return jsonify({"agent_id": agent_id, "version": version,
-                    "content_hash": content_hash, "changed": changed})
 
 
-@app.route("/api/agents/<agent_id>/install", methods=["POST"])
-def agent_install(agent_id):
-    """Session-auth: the account installs/uninstalls a catalog agent. active:false is
-    the soft uninstall (the row stays; the catalog query filters on active)."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    if not config.get_agent(agent_id):
-        return jsonify({"error": "未知的智能体。"}), 404
-    data = request.get_json(silent=True) or {}
-    active = data.get("active", True)
-    pinned = data.get("pinned_version")
-    if pinned is not None:
-        try:
-            pinned = int(pinned)
-        except (TypeError, ValueError):
-            return jsonify({"error": "pinned_version 必须是整数。"}), 400
-    metrics_store.set_agent_install(customer["id"], agent_id, active=bool(active),
-                                    pinned_version=pinned)
-    return jsonify({"installs": metrics_store.list_agent_installs(customer["id"])})
 
 
-@app.route("/api/agents/catalog", methods=["GET"])
-def agents_catalog():
-    """Device-auth: the runner-visible manifests of the agents THIS device's account
-    installed. Reads stored manifest_json verbatim — it NEVER resolves a model /
-    provider / ¥ (the whitelist was applied at publish time), so it serves on a
-    domestic cloud with no Anthropic key."""
-    dev = _current_device()
-    if not dev:
-        return jsonify({"error": "设备未授权。"}), 401
-    return jsonify({"agents": metrics_store.catalog_for_account(dev["account_id"])})
 
 
-@app.route("/api/models")
-def models_list():
-    """The catalog a user may assign to an agent / bundle into a key (drives the
-    dropdowns, the Models page, the Fusion council, and the dashboard editor).
-
-    Each row is enriched with a per-model `available` flag (is the provider's key
-    configured in .env right now?) so the dashboard editor can show a live/needs-key
-    dot for every model — not just the ones already on a key."""
-    load_dotenv(override=True)  # so `available` reflects keys you may have just added
-    # Phase 8 A2 follow-up — server-side founder gate: the catalog is machinery
-    # (raw model ids, provider names, per-1M-token ¥ pricing) and only founder
-    # views consume it; until now only the client's isAdmin() hid it.
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    out = []
-    for row in config.MODEL_CHOICES:
-        m = dict(row)
-        m["available"] = providers.model_available(row["id"])
-        kind = config.model_kind(row["id"])
-        m["kind"] = kind
-        m["kind_label"] = config.kind_label(kind)
-        # Money is shown in ¥, so attach ¥ pricing alongside the US$ catalog values.
-        if kind == "text":
-            m["input_per_mtok_cny"] = round(config.usd_to_cny(row.get("input_per_mtok", 0)), 4)
-            m["output_per_mtok_cny"] = round(config.usd_to_cny(row.get("output_per_mtok", 0)), 4)
-        else:
-            m["price_cny"] = round(config.usd_to_cny(row.get("price", 0)), 6)
-        out.append(m)
-    return jsonify(out)
 
 
 @app.route("/api/meta")
@@ -983,16 +821,6 @@ def meta():
     return jsonify(payload)
 
 
-@app.route("/api/providers")
-def providers_list():
-    """The model providers (id + display label), so the UI can group models by
-    company on the Models and the unified-API store pages. Config-driven.
-    Founder-only (A2 follow-up) — provider names are machinery and only the
-    founder catalog (state.js loadFounderCatalog) loads this."""
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    return jsonify([{"id": pid, "label": p.get("label", pid)}
-                    for pid, p in config.PROVIDERS.items()])
 
 
 @app.route("/api/industries")
@@ -1003,23 +831,6 @@ def industries():
     return jsonify(industry_packs.available_industries())
 
 
-@app.route("/api/agents/model", methods=["POST"])
-def set_agent_model():
-    """Assign one agent to a specific model. Persists and returns the updated team.
-    Founder-only server-side (A2 follow-up) — this WRITE reassigns the whole
-    team's models and was reachable by any caller while only the founder Team
-    page linked it."""
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    data = request.get_json(silent=True) or {}
-    agent_id = (data.get("agent_id") or "").strip()
-    model = (data.get("model") or "").strip()
-    try:
-        config.set_model_override(agent_id, model)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    _save_model_overrides()
-    return jsonify(_agents_payload(admin=True))
 
 
 # ---------------------------------------------------------------------------
@@ -1222,101 +1033,6 @@ def run():
     return jsonify({"job_id": job_id})
 
 
-@app.route("/api/run/local", methods=["POST"])
-def run_local():
-    """LOCAL_MODE-only — start a run on the user's OWN local files, passed by PATH
-    (not uploaded bytes). The desktop daemon serves the same SPA, so the signed-in
-    session stands in for the customer. Mirrors /api/run exactly downstream (the
-    cost breaker, the plan gate, per-account billing, the background team, the live
-    feed) — the ONLY differences are: paths instead of multipart, the default-deny
-    workspace chokepoint in front of every open(), and the user's files are read IN
-    PLACE and NEVER mutated/encrypted (they are the user's own documents, not a
-    server-side upload copy). 404 outside LOCAL_MODE so the cloud build never exposes it."""
-    if not LOCAL_MODE:
-        return jsonify({"error": "not found"}), 404
-    load_dotenv(override=True)
-
-    from agent_team import workspace
-    from agent_team.runner import state as runner_state
-
-    if runner_state.is_paused():
-        return jsonify({"error": "已暂停，恢复后再试。"}), 503
-
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录后再生成报告。"}), 401
-
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-    plan_ok, plan_msg, _gate_code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
-
-    body = request.get_json(silent=True) or {}
-    goal = (body.get("goal") or "").strip()
-    if not goal:
-        return jsonify({"error": "Please describe what you want the team to do."}), 400
-    paths = body.get("paths") or []
-    if not isinstance(paths, list):
-        return jsonify({"error": "paths 必须是文件路径数组。"}), 400
-    if len(paths) > config.MAX_UPLOAD_FILES_PER_RUN:
-        return jsonify({"error": f"一次最多 {config.MAX_UPLOAD_FILES_PER_RUN} 个文件"
-                                 f"（你选择了 {len(paths)} 个）。"}), 400
-    industry_override = body.get("industry")
-
-    # Default-deny path validation BEFORE opening anything, then the same Phase 8
-    # gates as /api/run: magic-byte executable sniff + per-file size cap.
-    max_mb = config.MAX_UPLOAD_BYTES_PER_FILE // (1024 * 1024)
-    real_paths = []
-    for p in paths:
-        try:
-            real = workspace.assert_in_workspace(p)
-        except workspace.WorkspaceError as e:
-            return jsonify({"error": str(e)}), 400
-        try:
-            with open(real, "rb") as fh:
-                head = fh.read(16)
-        except OSError:
-            return jsonify({"error": f"无法读取文件：{p}"}), 400
-        if security.looks_executable(head):
-            return jsonify({"error": f"文件 “{os.path.basename(real)}” 看起来是可执行程序，已拒绝。"}), 400
-        if os.path.getsize(real) > config.MAX_UPLOAD_BYTES_PER_FILE:
-            return jsonify({"error": f"文件 “{os.path.basename(real)}” 超过单个文件 {max_mb} MB 的上限。"}), 400
-        real_paths.append(real)
-
-    job_id = uuid.uuid4().hex[:12]
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
-                          output_dir=os.path.join(OUTPUT_DIR, job_id))
-    JOBS[job_id] = memory
-
-    # Parse the user's files IN PLACE — never copy/encrypt/mutate the originals.
-    for real in real_paths:
-        doc = parse_file(real)
-        memory.add_document(doc)
-        memory.log("system", f"Read local file: {doc['name']} ({doc['chars']:,} chars).",
-                   type="info")
-    memory.log("system",
-               f"Job created. Goal logged. {len(real_paths)} local file(s) attached.",
-               type="info")
-
-    company_id = run_id = None
-    try:
-        company_id = metrics_store.get_or_create_company(
-            customer.get("email"),
-            company_name=customer.get("company") or customer.get("name"))
-        run_id = metrics_store.create_run(company_id, goal)
-    except Exception as e:
-        memory.log("system", f"Company memory unavailable ({e}); running without it.",
-                   type="info")
-
-    industry_key = _resolve_industry(industry_override, company_id)
-    thread = threading.Thread(
-        target=_run_team,
-        args=(memory, customer["id"], company_id, run_id, industry_key),
-        kwargs={"llm": _local_remote_router()}, daemon=True)
-    thread.start()
-    return jsonify({"job_id": job_id})
 
 
 def _local_remote_router():
@@ -1441,15 +1157,6 @@ def _run_team(memory, customer_id=None, company_id=None, run_id=None, industry_k
                      cost_listener=_make_biller(customer_id),
                      company_id=company_id, run_id=run_id,
                      industry_key=industry_key).run()
-        # Founder-only dimension breadcrumb (top industry pack / top specialist). NOT
-        # a report count — the count reads `runs`; this only adds the per-run dims a
-        # Run row doesn't carry. Best-effort; only on a run that didn't raise.
-        try:
-            analytics.track(EVENT_REPORT_DIM, account_id=customer_id, props={
-                "run_id": run_id, "industry_key": industry_key or "",
-                "specialists": list(memory.snapshot().get("artifacts", {}).keys())})
-        except Exception:
-            pass
     except Exception as e:
         # Make sure any failure (even while building the team) is visible to the UI.
         if memory.snapshot().get("status") != "error":
@@ -1927,16 +1634,6 @@ def _execute_scheduled_job(job, llm=None):
 # (in __main__ via _start_scheduler) so importing app.py for tests never spins up a
 # background thread. Routes that change jobs call SCHEDULER.reload() to re-sync.
 SCHEDULER = ReportScheduler(_execute_scheduled_job)
-# Phase 9/10 system jobs (cron in Asia/Shanghai; scheduler.py registers the same
-# set for the dedicated worker): renewal notices in the morning, reconciliation
-# after the providers cut the previous day's bill, the day-3 onboarding nudge
-# mid-morning.
-SCHEDULER.add_system_job("billing-daily",
-                         payments.daily_subscription_tick, "30 9 * * *")
-SCHEDULER.add_system_job("reconciliation-nightly",
-                         reconciliation.nightly_reconciliation_tick, "30 3 * * *")
-SCHEDULER.add_system_job("lifecycle-daily",
-                         lifecycle.daily_lifecycle_tick, "0 10 * * *")
 # 跨境市场情报日报 — collect ONCE then fan out a per-customer report every morning at 08:00
 # (Asia/Shanghai). Inert until MI_ENABLED (the job itself checks config.mi_enabled()).
 SCHEDULER.add_system_job("market-intel-daily",
@@ -2116,58 +1813,14 @@ def download_file(job_id, filename):
 # MUTATE the shared platform spend cap — yet none of them had any auth; only
 # the client's isAdmin() kept them out of the customer UI.
 # ---------------------------------------------------------------------------
-@app.route("/api/tokens")
-def tokens_status():
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    return jsonify(TOKENS.status())
 
 
-@app.route("/api/tokens/total", methods=["POST"])
-def tokens_set_total():
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    data = request.get_json(silent=True) or {}
-    try:
-        TOKENS.set_total_budget(data.get("limit"))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Limit must be a whole number (or 0 for unlimited)."}), 400
-    return jsonify(TOKENS.status())
 
 
-@app.route("/api/tokens/budget", methods=["POST"])
-def tokens_set_budget():
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    data = request.get_json(silent=True) or {}
-    name = (data.get("name") or "").strip()
-    if not name:
-        return jsonify({"error": "Please give the budget a name."}), 400
-    try:
-        TOKENS.set_budget(name, data.get("limit"))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Limit must be a whole number (or 0 for unlimited)."}), 400
-    return jsonify(TOKENS.status())
 
 
-@app.route("/api/tokens/budget/remove", methods=["POST"])
-def tokens_remove_budget():
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    data = request.get_json(silent=True) or {}
-    name = (data.get("name") or "").strip()
-    if not name:
-        return jsonify({"error": "Missing budget name."}), 400
-    TOKENS.remove_budget(name)
-    return jsonify(TOKENS.status())
 
 
-@app.route("/api/tokens/reset", methods=["POST"])
-def tokens_reset():
-    if not _is_admin(_current_customer()):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    TOKENS.reset_usage()
-    return jsonify(TOKENS.status())
 
 
 # ---------------------------------------------------------------------------
@@ -2177,20 +1830,8 @@ def tokens_reset():
 # those models through /v1/chat/completions (drop-in OpenAI-compatible), and we
 # route to the real provider, charge their balance, and log usage — the three
 # layers in customers.py (auth -> billing -> access control).
-def _bearer_key():
-    """Pull the customer's gateway key from the Authorization header (or X-API-Key).
-
-    We deliberately read the key from a HEADER, never a URL query string, so it
-    never lands in server logs or browser history."""
-    auth = request.headers.get("Authorization", "")
-    if auth[:7].lower() == "bearer ":
-        return auth[7:].strip()
-    return (request.headers.get("X-API-Key") or "").strip()
 
 
-def _gateway_error(message, status, code):
-    """An OpenAI-style error body so standard OpenAI client libraries handle it."""
-    return jsonify({"error": {"message": message, "type": code, "code": code}}), status
 
 
 def _account_view(customer):
@@ -2243,55 +1884,14 @@ def _current_customer():
     return customer
 
 
-def _current_device():
-    """The paired desktop device for this runner request, or None (Phase 11).
-
-    Reads the tng-dev-… bearer token (same header path as _bearer_key), verifies it
-    against DEVICES (sha256 lookup, status=='active', bumps last_seen_at), and returns
-    a plain device record (never a live ORM row). A pending/revoked/unknown token
-    fails closed → None. Mirrors _current_customer(): a runner→cloud route starts
-        dev = _current_device(); if not dev: return <401>."""
-    raw = _bearer_key()
-    if not raw or not raw.startswith("tng-dev-"):
-        return None
-    return DEVICES.verify_token(raw)
 
 
-def _device_view(d):
-    """Customer-safe device snapshot for GET /api/devices. Mirrors _account_view's
-    non-admin field-strip: NEVER the raw token, token_hash, pairing code, ¥, or model
-    ids — only the display identity + timestamps."""
-    return {
-        "id": d.get("id"),
-        "name": d.get("name"),
-        "platform": d.get("platform"),
-        "status": d.get("status"),
-        "last_seen_at": d.get("last_seen_at"),
-        "created_at": d.get("created_at"),
-    }
 
 
-def _min_cap(a, b):
-    """The tightest of two optional ¥/day caps. None means unbounded; returns the min
-    of the present values, or None only when BOTH are None."""
-    vals = [v for v in (a, b) if v is not None]
-    return min(vals) if vals else None
 
 
-def _device_daily_cap(account_cap):
-    """A paired device's daily ¥ sub-cap (locked 2026-06-15): the tighter of a
-    fraction of the account's daily cap and a flat ceiling. account_cap None falls
-    back to the platform default. Cheap insurance against a stolen device token
-    draining the whole account wallet."""
-    base = account_cap if account_cap is not None else config.account_daily_cap_yuan()
-    return min(base * config.DEVICE_DAILY_CAP_FRACTION, config.DEVICE_DAILY_CAP_MAX_YUAN)
 
 
-def _device_model_subset(device, customer):
-    """The models a paired device may call, computed at CALL TIME (never frozen).
-    Default: the OWNING account's purchased models, so a device inherits exactly the
-    account's access. A real per-device subset is a later (catalog) workstream."""
-    return customer.get("models") or []
 
 
 def _login_session(customer):
@@ -2384,31 +1984,6 @@ def _client_ip():
     return ip[:64]
 
 
-@app.route("/api/account/models", methods=["POST"])
-def account_set_models():
-    """DASHBOARD — set which models the logged-in customer's key may call.
-
-    Session-authenticated (you must be signed in): model selection lives behind
-    the account, not on the sign-up/login pages. Body: {"models": ["id", ...]}.
-    The key is unchanged; it simply unlocks the new selection. Returns the
-    updated account view."""
-    load_dotenv(override=True)  # so `available` reflects keys you may have just added
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "Please log in to choose your models."}), 401
-    # Phase 8 A2 — server-side founder gate. The model picker is machinery
-    # (plan §3.8 removed it from the customer UI); until now only the client's
-    # requireAdmin hid it, leaving the WRITE open to any logged-in session.
-    if not _is_admin(customer):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    data = request.get_json(silent=True) or {}
-    models = data.get("models")
-    if not isinstance(models, list):
-        return jsonify({"error": "Send the models you want as a list."}), 400
-    updated = CUSTOMERS.set_models(customer["id"], models)
-    if not updated:
-        return jsonify({"error": "We couldn't find your account — try logging in again."}), 404
-    return jsonify({"customer": _account_view(updated)})
 
 
 # ---------------------------------------------------------------------------
@@ -2422,332 +1997,37 @@ def account_set_models():
 # replayed notify is a successful no-op; a tampered one changes nothing. Amounts
 # are only ever read from the VERIFIED payload, compared against the stored order.
 # ---------------------------------------------------------------------------
-_pay_log = logging.getLogger("app.payments")
 
 
-def _pay_notify_response(provider_name, ok, status=200, replay=False, reason=None):
-    """Each provider expects its own ack shape (Alipay: a literal "success" body;
-    WeChat APIv3: JSON code SUCCESS/FAIL; mock: plain JSON)."""
-    if provider_name == "alipay":
-        return Response("success" if ok else "failure", status=status,
-                        mimetype="text/plain; charset=utf-8")
-    if provider_name == "wechat":
-        return jsonify({"code": "SUCCESS" if ok else "FAIL",
-                        "message": reason or ""}), status
-    body = {"ok": ok, "replay": replay}
-    if reason:
-        body["error"] = reason
-    return jsonify(body), status
 
 
-def _apply_verified_payment(provider_name, order_no, paid_amount, txn_id):
-    """Shared by the notify endpoints + the mock cashier: the idempotent paid
-    transition, plus ONE audit row on a first (non-replay) transition."""
-    result = metrics_store.mark_order_paid(order_no, paid_amount, txn_id)
-    if result["ok"] and not result["replay"]:
-        o = result["order"]
-        if o["type"] == ORDER_TOPUP:
-            detail = ("top-up ¥%.2f via %s order %s"
-                      % (o["amount_yuan"], provider_name, o["order_no"]))
-        elif o["type"] == ORDER_SINGLE_REPORT:
-            # Own label (B4) — the subscription fallback would mislabel it.
-            detail = ("single report ¥%.2f via %s order %s"
-                      % (o["amount_yuan"], provider_name, o["order_no"]))
-        else:
-            detail = ("subscription %s ¥%.2f via %s order %s"
-                      % (o["plan_code"], o["amount_yuan"], provider_name,
-                         o["order_no"]))
-        metrics_store.write_audit(o["account_id"], AUDIT_TOPUP, _client_ip(),
-                                  detail=detail)
-        # Phase 10 — subscription payment receipt (deduped per order inside
-        # lifecycle; best-effort — mail trouble must never fail the notify ack).
-        if o["type"] == ORDER_SUBSCRIPTION:
-            try:
-                lifecycle.send_renewal_receipt(o)
-            except Exception:
-                pass
-    return result
 
 
-def _handle_pay_notify(provider_name):
-    prov = payments.get_provider(provider_name)
-    if prov is None:
-        # Unconfigured channel — and crucially "mock" the moment a real provider
-        # exists, so a known dev secret can never pay a production order.
-        return _pay_notify_response(provider_name, False, status=404,
-                                    reason="支付渠道未启用")
-    verified = prov.verify_notify(request)        # SIGNATURE FIRST, always
-    if verified is None:
-        return _pay_notify_response(provider_name, False, status=400,
-                                    reason="签名校验失败")
-    order_no, paid_amount, txn_id = verified
-    result = _apply_verified_payment(provider_name, order_no, paid_amount, txn_id)
-    if not result["ok"]:
-        if result["reason"] == "amount_mismatch":
-            # Signed payload, wrong amount vs the stored order — ops must look.
-            _pay_log.warning("payment notify amount mismatch: provider=%s order=%s",
-                             provider_name, order_no)
-        status = 404 if result["reason"] == "unknown_order" else 400
-        return _pay_notify_response(provider_name, False, status=status,
-                                    reason=result["reason"])
-    return _pay_notify_response(provider_name, True, replay=result["replay"])
 
 
-@app.route("/pay/notify/alipay", methods=["POST"])
-def pay_notify_alipay():
-    """Alipay async notify (RSA2-verified). Replays are successful no-ops."""
-    return _handle_pay_notify("alipay")
 
 
-@app.route("/pay/notify/wechat", methods=["POST"])
-def pay_notify_wechat():
-    """WeChat Pay APIv3 notify (platform-cert-verified + AES-GCM-decrypted)."""
-    return _handle_pay_notify("wechat")
 
 
-@app.route("/pay/notify/mock", methods=["POST"])
-def pay_notify_mock():
-    """Mock notify (HMAC-verified) — dev/tests only. 404s when a real provider
-    is configured (payments.get_provider("mock") returns None then)."""
-    return _handle_pay_notify("mock")
 
 
-@app.route("/api/pay/create", methods=["POST"])
-def pay_create():
-    """Open a payment order for the logged-in account.
-
-    Body: {"type": "topup", "amount": <¥>} or
-          {"type": "subscription", "plan_code": "basic"|"pro"} or
-          {"type": "single_report"}  (redesign B4 — 单次报告 ¥29),
-    plus optional {"provider": "alipay"|"wechat"} (default: first configured).
-    Subscription and single-report amounts come from server config — NEVER
-    from the client. Returns {order_no, amount, provider, pay_url, qr_text}."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录后再支付。"}), 401
-    data = request.get_json(silent=True) or {}
-    otype = (data.get("type") or "").strip().lower()
-    prov = payments.get_provider(data.get("provider"))
-    if prov is None:
-        return jsonify({"error": "该支付渠道未配置。"}), 400
-
-    if otype == ORDER_TOPUP:
-        try:
-            amount = round(float(data.get("amount")), 2)
-        except (TypeError, ValueError):
-            return jsonify({"error": "请输入有效的充值金额。"}), 400
-        if not (config.TOPUP_MIN_YUAN <= amount <= config.TOPUP_MAX_YUAN):
-            return jsonify({"error": "充值金额需在 ¥%g – ¥%g 之间。"
-                            % (config.TOPUP_MIN_YUAN, config.TOPUP_MAX_YUAN)}), 400
-        plan_code = None
-        subject = "账户充值 ¥%.2f" % amount
-    elif otype == ORDER_SINGLE_REPORT:
-        # B4 — 单次 ¥29: the commitment-free bridge to subscription. Server-side
-        # price; plan_code stays None (mark_order_paid grants ONE report credit,
-        # never a subscription). Reuses the same cashier/QR/poll flow.
-        amount = config.SINGLE_REPORT_PRICE_YUAN
-        plan_code = None
-        subject = "单次报告 ¥%g" % config.SINGLE_REPORT_PRICE_YUAN
-    elif otype == ORDER_SUBSCRIPTION:
-        plan_code = (data.get("plan_code") or "").strip().lower()
-        if plan_code not in config.PURCHASABLE_PLANS:
-            return jsonify({"error": "无效的套餐。"}), 400
-        p = config.plan(plan_code)
-        amount = p["monthly_price_yuan"]          # server-side price, never client
-        subject = "订阅 · %s（%d天）" % (p["label"], config.SUBSCRIPTION_PERIOD_DAYS)
-    else:
-        return jsonify({"error": "type 必须是 topup、subscription 或 single_report。"}), 400
-
-    order = metrics_store.create_order(customer["id"], otype, amount, prov.name,
-                                       plan_code=plan_code, subject=subject)
-    res = prov.create_order(order["amount_yuan"], subject, order["order_no"])
-    if not res.get("ok"):
-        metrics_store.mark_order_failed(order["order_no"])
-        return jsonify({"error": res.get("error") or "下单失败，请稍后再试。"}), 502
-    return jsonify({
-        "order_no": order["order_no"],
-        "amount": order["amount_yuan"],
-        "provider": prov.name,
-        "pay_url": res.get("pay_url"),
-        "qr_text": res.get("qr_text"),
-        "status": order["status"],
-    })
 
 
-@app.route("/api/pay/status/<order_no>")
-def pay_status(order_no):
-    """Poll an order's status (the cashier page / dashboard waits on this).
-    Login + ownership required; someone else's order_no answers 404."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    order = metrics_store.get_order(order_no)
-    if not order or order["account_id"] != customer["id"]:
-        return jsonify({"error": "订单不存在。"}), 404
-    return jsonify({"order_no": order["order_no"], "status": order["status"],
-                    "type": order["type"], "amount": order["amount_yuan"],
-                    "paid_at": order["paid_at"]})
 
 
-@app.route("/pay/mock/<order_no>", methods=["GET", "POST"])
-def mock_cashier(order_no):
-    """The fake cashier (dev/tests only — 404 when a real provider is configured).
-
-    GET shows the order; POST simulates "the customer paid at the provider": it
-    builds a properly SIGNED notify server-side and pushes it through the same
-    _apply_verified_payment path the real endpoints use."""
-    prov = payments.get_provider("mock")
-    if prov is None:
-        return Response("404", status=404, mimetype="text/plain; charset=utf-8")
-    order = metrics_store.get_order(order_no)
-    if not order:
-        return Response("404 — 订单不存在", status=404,
-                        mimetype="text/plain; charset=utf-8")
-    msg = None
-    if request.method == "POST" and (request.form.get("action") or "") == "pay":
-        fields = prov.notify_fields(order["order_no"], order["amount_yuan"])
-        verified = (fields["order_no"], float(fields["paid_amount"]), fields["txn_id"])
-        result = _apply_verified_payment("mock", *verified)
-        msg = ("✅ 支付成功（模拟）。可以关闭本页返回控制台。" if result["ok"]
-               else "支付失败：%s" % result["reason"])
-        order = metrics_store.get_order(order_no)
-    paid = order["status"] == ORDER_PAID
-    html = (
-        "<!doctype html><html lang=zh><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width, initial-scale=1'>"
-        "<title>模拟收银台</title><style>"
-        "body{font-family:system-ui,Arial,sans-serif;max-width:430px;margin:48px auto;"
-        "padding:0 16px;color:#1f2937}h1{font-size:18px}"
-        ".card{border:1px solid #e5e7eb;border-radius:12px;padding:18px}"
-        ".amt{font-size:30px;font-weight:700;margin:8px 0}"
-        ".muted{color:#6b7280;font-size:13px}"
-        "button{background:#1677ff;color:#fff;border:0;padding:12px 18px;"
-        "border-radius:8px;font-size:15px;cursor:pointer;width:100%}"
-        ".ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;"
-        "padding:10px 12px;border-radius:8px}"
-        "</style></head><body><h1>模拟收银台 · Mock Cashier</h1><div class=card>"
-        "<div class=muted>" + _h(order.get("subject") or "订单") + "</div>"
-        "<div class=amt>¥" + _h("%.2f" % order["amount_yuan"]) + "</div>"
-        "<div class=muted>订单号 " + _h(order["order_no"]) + " · 状态 "
-        + _h(order["status"]) + "</div>"
-        + (("<p class=ok>" + _h(msg) + "</p>") if msg else "")
-        + ("" if paid else
-           "<form method=post style='margin-top:14px'>"
-           "<input type=hidden name=action value=pay>"
-           "<button type=submit>确认支付（模拟）</button></form>")
-        + "<p class=muted style='margin-top:12px'>仅开发环境可见：配置真实支付渠道后本页自动失效。</p>"
-        "</div></body></html>")
-    return Response(html, mimetype="text/html; charset=utf-8")
 
 
-@app.route("/api/orders")
-def my_orders():
-    """The logged-in account's orders, newest first, each carrying its fapiao
-    state (so the dashboard can show 申请发票 on paid orders)."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    orders = metrics_store.list_orders(account_id=customer["id"], limit=50)
-    fapiao_by_order = {f["order_id"]: f for f
-                       in metrics_store.list_fapiao_requests(account_id=customer["id"])}
-    for o in orders:
-        f = fapiao_by_order.get(o["id"])
-        o["fapiao_status"] = f["status"] if f else None
-    return jsonify({"orders": orders})
 
 
-@app.route("/api/plans")
-def plans_list():
-    """The plan catalog + the logged-in account's current plan / quota usage."""
-    plans = [config.PLANS[c] for c in ("free", "basic", "pro")]
-    out = {"plans": plans, "current": None}
-    customer = _current_customer()
-    if customer:
-        plan_code, sub, locked = metrics_store.effective_plan(customer["id"])
-        p = config.plan(plan_code)
-        used = 0
-        try:
-            company_id = metrics_store.get_or_create_company(
-                customer.get("email"),
-                company_name=customer.get("company") or customer.get("name"))
-            # Mirror the run gate (redesign B3): lifetime-quota plans (免费体验)
-            # meter ALL non-failed runs, not just this calendar month's.
-            if p.get("lifetime_quota"):
-                used = metrics_store.count_runs_total(company_id)
-            else:
-                used = metrics_store.count_runs_this_month(company_id)
-        except Exception:
-            pass
-        out["current"] = {
-            "plan_code": plan_code, "locked": locked, "subscription": sub,
-            "reports_used_this_month": used,
-            "monthly_report_quota": p["monthly_report_quota"],
-            "lifetime_quota": bool(p.get("lifetime_quota")),
-            # B4 — unconsumed 单次报告 purchases; the UI adds them to the
-            # quota meter's ceiling ("已生成 X/Y 份").
-            "report_credits": int(customer.get("report_credits") or 0),
-        }
-    return jsonify(out)
 
 
-@app.route("/api/subscription/cancel", methods=["POST"])
-def subscription_cancel():
-    """取消续订 — access continues to period end; the tick then lets it lapse
-    (no renewal order) instead of locking the account."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    sub = metrics_store.set_cancel_at_period_end(customer["id"], True)
-    if not sub:
-        return jsonify({"error": "当前没有订阅。"}), 404
-    return jsonify({"subscription": sub})
 
 
-@app.route("/api/subscription/resume", methods=["POST"])
-def subscription_resume():
-    """恢复续订 — undo cancel-at-period-end before the period lapses."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    sub = metrics_store.set_cancel_at_period_end(customer["id"], False)
-    if not sub:
-        return jsonify({"error": "当前没有订阅。"}), 404
-    return jsonify({"subscription": sub})
 
 
 # 统一社会信用代码 is 18 chars, legacy 税号 15/20 — accept 6–25 alphanumerics.
-_TAX_NO_RE = re.compile(r"^[0-9A-Za-z]{6,25}$")
 
 
-@app.route("/api/fapiao/request", methods=["POST"])
-def fapiao_request():
-    """申请发票 against one PAID order. Body: {"order_no", "title" 公司抬头,
-    "tax_no" 税号, "email"?}. One live request per order; a rejected request may
-    be re-submitted with corrected details."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    data = request.get_json(silent=True) or {}
-    order = metrics_store.get_order((data.get("order_no") or "").strip())
-    if not order or order["account_id"] != customer["id"]:
-        return jsonify({"error": "订单不存在。"}), 404
-    if order["status"] != ORDER_PAID:
-        return jsonify({"error": "只有已支付的订单才能申请发票。"}), 400
-    title = (data.get("title") or "").strip()
-    tax_no = (data.get("tax_no") or "").strip()
-    email = (data.get("email") or "").strip() or customer.get("email")
-    if not title:
-        return jsonify({"error": "请填写发票抬头（公司名称）。"}), 400
-    if not _TAX_NO_RE.match(tax_no):
-        return jsonify({"error": "请填写有效的税号（统一社会信用代码）。"}), 400
-    if email and not _valid_email(email):
-        return jsonify({"error": "请填写有效的接收邮箱。"}), 400
-    try:
-        req = metrics_store.create_fapiao_request(
-            customer["id"], order["id"], title, tax_no, email)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    return jsonify({"request": req})
 
 
 # ---------------------------------------------------------------------------
@@ -2756,56 +2036,12 @@ def fapiao_request():
 # token. Three routes are session-gated; /exchange is intentionally unauthenticated
 # (possession of the one-time code IS the proof — the daemon holds no token yet).
 # ---------------------------------------------------------------------------
-@app.route("/api/devices/pair-code", methods=["POST"])
-def device_pair_code():
-    """Mint a one-time pairing code for the logged-in account (shown ONCE)."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录后再配对设备。"}), 401
-    out = DEVICES.create_pairing_code(customer["id"])
-    return jsonify({"pairing_code": out["pairing_code"], "expires_at": out["expires_at"]})
 
 
-@app.route("/api/devices/exchange", methods=["POST"])
-def device_exchange():
-    """Redeem a pairing code for a device token (the ONLY place a token is returned).
-    Unauthenticated by design — the daemon doesn't hold a token yet; the one-time code
-    is the proof. The code is burned on success so a replay mints nothing."""
-    data = request.get_json(silent=True) or {}
-    code = (data.get("pairing_code") or "").strip()
-    name = (data.get("device_name") or "").strip()[:128] or "Tangent device"
-    platform = (data.get("platform") or "").strip().lower()
-    if platform not in ("darwin", "win", "linux"):
-        platform = "linux"
-    out = DEVICES.exchange_pairing_code(code, device_name=name, platform=platform)
-    if not out:
-        return jsonify({"error": "配对码无效或已过期。"}), 400
-    return jsonify({"device_token": out["device_token"], "device_id": out["device_id"],
-                    "account_id": out["account_id"]})
 
 
-@app.route("/api/devices", methods=["GET"])
-def devices_list():
-    """List the logged-in account's paired devices — field-stripped (no token/¥/model)."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    return jsonify({"devices": [_device_view(d) for d in DEVICES.list_for_account(customer["id"])],
-                    # The desktop privacy posture, shown on the device-management page
-                    # (same canonical statement the daemon UI carries — WS01).
-                    "privacy_notice": LOCAL_PRIVACY_NOTICE})
 
 
-@app.route("/api/devices/<device_id>/revoke", methods=["POST"])
-def device_revoke(device_id):
-    """Revoke a device (instant kill switch). Scoped to the caller's account, so one
-    account can never revoke another's device → 404 (no existence leak)."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    if not DEVICES.revoke(device_id, account_id=customer["id"]):
-        return jsonify({"error": "未找到该设备。"}), 404
-    return jsonify({"ok": True})
 
 
 # ---------------------------------------------------------------------------
@@ -2816,73 +2052,12 @@ def device_revoke(device_id):
 # kind=='report' guards already exclude kind='device_run'. cost_yuan is a SUMMARY of
 # the user's OWN already-metered /v1 spend: it is NOT routed through the breaker/wallet.
 # ---------------------------------------------------------------------------
-_AGENT_TO_RUN_STATUS = {
-    "succeeded": RUN_SUCCEEDED, "failed": RUN_FAILED, "stopped": RUN_STOPPED_BUDGET,
-}
 
 
-@app.route("/api/devices/run/start", methods=["POST"])
-def device_run_start():
-    """A paired device opens a run on the cloud (device-auth). Returns {run_id,
-    agent_run_id}."""
-    dev = _current_device()
-    if not dev:
-        return jsonify({"error": "设备未授权。"}), 401
-    data = request.get_json(silent=True) or {}
-    agent_id = (data.get("agent_id") or "").strip()
-    if not agent_id:
-        return jsonify({"error": "缺少 agent_id。"}), 400
-    customer = CUSTOMERS.get_by_id(dev["account_id"])
-    if not customer or not customer.get("email"):
-        return jsonify({"error": "无法解析设备所属账户。"}), 400
-    company_id = metrics_store.get_or_create_company(
-        customer.get("email"), company_name=customer.get("company") or customer.get("name"))
-    run_id = metrics_store.create_device_run(
-        company_id, (data.get("goal_text") or "").strip(), device_id=dev["id"])
-    agent_run_id = metrics_store.create_agent_run(
-        run_id, account_id=dev["account_id"], device_id=dev["id"], agent_id=agent_id,
-        manifest_hash=data.get("manifest_hash"))
-    return jsonify({"run_id": run_id, "agent_run_id": agent_run_id})
 
 
-@app.route("/api/devices/run/<int:run_id>/finish", methods=["POST"])
-def device_run_finish(run_id):
-    """A paired device closes out its run with a SUMMARY (device-auth). Ownership-checked
-    (a device may only finish ITS OWN run). report_path stays NULL — no cloud PDF."""
-    dev = _current_device()
-    if not dev:
-        return jsonify({"error": "设备未授权。"}), 401
-    run = metrics_store.get_run(run_id)
-    if not run or run.get("origin") != "device" or run.get("device_id") != dev["id"]:
-        return jsonify({"error": "未找到该运行。"}), 404   # not found / not owned
-    data = request.get_json(silent=True) or {}
-    agent_status = (data.get("status") or "succeeded").strip()
-    run_status = _AGENT_TO_RUN_STATUS.get(agent_status, RUN_FAILED)
-    cost = data.get("cost_yuan")
-    # report_path STAYS NULL — device runs have no cloud PDF; cost_yuan is a summary
-    # only (already metered on the device's /v1 calls), never fed to the breaker/wallet.
-    metrics_store.finish_run(run_id, run_status, total_cost_yuan=cost, report_path=None)
-    metrics_store.finish_agent_run_for_run(
-        run_id, agent_status, cost_yuan=cost,
-        report_summary=data.get("report_summary"), report_sha256=data.get("report_sha256"),
-        report_bytes=data.get("report_bytes"), deliverable_kind=data.get("deliverable_kind"))
-    return jsonify({"ok": True, "run_id": run_id})
 
 
-@app.route("/api/account", methods=["GET", "POST"])
-def account_view():
-    """DASHBOARD — given a key (header or POST body), return that account's view.
-
-    Adds an `available` flag per model so the dashboard shows which models are
-    live now vs. waiting on a provider key in .env."""
-    load_dotenv(override=True)  # so `available` reflects keys you may have just added
-    raw_key = _bearer_key()
-    if not raw_key and request.method == "POST":
-        raw_key = ((request.get_json(silent=True) or {}).get("key") or "").strip()
-    customer = CUSTOMERS.verify_key(raw_key)
-    if not customer:
-        return jsonify({"error": "We didn't recognize that API key. Check it and try again."}), 404
-    return jsonify(_account_view(customer))
 
 
 # ---------------------------------------------------------------------------
@@ -2962,9 +2137,6 @@ def signup():
             phone, CODE_SIGNUP, code, config.SMS_MAX_VERIFY_ATTEMPTS)
         if not verdict.get("ok"):
             return jsonify({"error": verdict.get("reason") or "验证码错误"}), 400
-        analytics.track(EVENT_PHONE_VERIFIED, anon_id=getattr(g, "anon_id", None),
-                        ip_hash=analytics.hash_ip(_client_ip()))
-
     try:
         # Accounts start with no models; the dashboard's picker adds them.
         out = CUSTOMERS.create_customer([], name=name, email=email,
@@ -2974,11 +2146,6 @@ def signup():
         return jsonify({"error": str(e)}), 400
     customer = CUSTOMERS.get_by_id(out["customer"]["id"])
     _login_session(customer)                  # log them straight in (rotated session)
-    # Link the pre-signup anonymous trail (page_views + fusion_query keyed by anon_id)
-    # to the new account, so the visit→signup→paid funnel resolves end to end.
-    analytics.track(EVENT_ACCOUNT_CREATED, account_id=customer["id"],
-                    anon_id=getattr(g, "anon_id", None),
-                    ip_hash=analytics.hash_ip(_client_ip()))
     # Phase 10 — the welcome email (3-step quickstart). Deduped + best-effort
     # inside lifecycle; the extra guard keeps signup alive through ANY hiccup.
     try:
@@ -5181,414 +4348,34 @@ def feedback_save_preference():
 
 
 # ---- Founder feedback dashboard (Phase 6) — gated by $ADMIN_EMAILS --------
-def _feedback_filter_vote():
-    v = (request.args.get("vote") or "").strip().lower()
-    return v if v in VOTE_VALUES else None
 
 
-@app.route("/admin/feedback")
-def admin_feedback():
-    """Founder-only: every feedback row across ALL companies, filterable by vote,
-    with a CSV export link. Locked to accounts whose email is in $ADMIN_EMAILS;
-    everyone else (including logged-in non-admins) gets a 403."""
-    if not _is_admin(_current_customer()):
-        return Response("403 — 仅限管理员访问 (/admin/feedback)。",
-                        status=403, mimetype="text/plain; charset=utf-8")
-    vote = _feedback_filter_vote()
-    rows = metrics_store.list_feedback(vote=vote)
-    return Response(_render_admin_feedback_html(rows, vote),
-                    mimetype="text/html; charset=utf-8")
 
 
-@app.route("/admin/feedback/export.csv")
-def admin_feedback_csv():
-    """CSV of all feedback (honouring the ?vote filter). Same $ADMIN_EMAILS gate."""
-    if not _is_admin(_current_customer()):
-        return Response("403", status=403, mimetype="text/plain; charset=utf-8")
-    vote = _feedback_filter_vote()
-    rows = metrics_store.list_feedback(vote=vote)
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["id", "created_at", "account_email", "company_id", "run_id",
-                "section_title", "vote", "comment"])
-    for r in rows:
-        w.writerow([r["id"], r["created_at"] or "", r["account_email"] or "",
-                    r["company_id"] or "", r["run_id"] or "", r["section_title"],
-                    r["vote"], r["comment"]])
-    return Response(buf.getvalue(), mimetype="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": "attachment; filename=feedback.csv"})
 
 
 # ---- Platform spend circuit breaker (Phase 8) — gated by $ADMIN_EMAILS -----
-@app.route("/admin/circuit-breaker", methods=["GET", "POST"])
-def admin_circuit_breaker():
-    """Founder-only: view the platform-spend breaker and manually resume service.
-
-    GET shows the latch state + rolling hour/day spend vs caps. A POST with
-    action=reset clears the latch — the ONLY way to resume after an auto-trip — and
-    records an admin_action audit row. $ADMIN_EMAILS gate; everyone else gets 403."""
-    customer = _current_customer()
-    if not _is_admin(customer):
-        return Response("403 — 仅限管理员访问 (/admin/circuit-breaker)。",
-                        status=403, mimetype="text/plain; charset=utf-8")
-    msg = None
-    if request.method == "POST":
-        if (request.form.get("action") or "").strip() == "reset":
-            platform_guard.reset()
-            metrics_store.write_audit(customer["id"], AUDIT_ADMIN, _client_ip(),
-                                      detail="circuit breaker reset")
-            msg = "已恢复服务：断路器已重置。"
-    return Response(_render_breaker_html(platform_guard.status(), msg),
-                    mimetype="text/html; charset=utf-8")
 
 
-def _render_breaker_html(st, msg=None):
-    """Render the founder-only circuit-breaker page. Every dynamic value is escaped.
-    Built by concatenation (not one big %-format) so the literal % in the CSS is safe."""
-    b = st.get("breaker") or {}
-    tripped = bool(b.get("tripped"))
-    state = ('<span class="bad">🔴 已熔断 TRIPPED</span>' if tripped
-             else '<span class="ok">🟢 正常 OK</span>')
-
-    def cap(v):  # 0 / None means "no cap"
-        return "无上限" if not v else "¥%s" % _h(str(v))
-
-    rows = [
-        ("状态 State", state),
-        ("熔断范围 Scope", _h(b.get("scope") or "—")),
-        ("熔断原因 Reason", _h(b.get("reason") or "—")),
-        ("触发时间 Tripped at", _h(b.get("tripped_at") or "—")),
-        ("上次重置 Cleared at", _h(b.get("cleared_at") or "—")),
-        ("本小时花费 Hour spend",
-         "¥%s / %s" % (_h(str(st.get("hour_spend_yuan"))), cap(st.get("hourly_cap_yuan")))),
-        ("今日花费 Day spend",
-         "¥%s / %s" % (_h(str(st.get("day_spend_yuan"))), cap(st.get("daily_cap_yuan")))),
-        ("单账户日上限 Per-account/day", cap(st.get("account_daily_cap_yuan"))),
-    ]
-    table = "".join("<tr><th>%s</th><td>%s</td></tr>" % (k, v) for k, v in rows)
-    banner = ('<p class="banner">%s</p>' % _h(msg)) if msg else ""
-    btn = _h("重置断路器 · 恢复服务" if tripped else "重置断路器（当前正常）")
-    head = ("<!doctype html><html lang=zh><head><meta charset=utf-8>"
-            "<meta name=viewport content='width=device-width, initial-scale=1'>"
-            "<title>断路器 · Circuit Breaker</title><style>"
-            "body{font-family:system-ui,Arial,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#1f2937}"
-            "h1{font-size:20px}table{border-collapse:collapse;width:100%;margin:16px 0}"
-            "th,td{border:1px solid #e5e7eb;padding:8px 10px;text-align:left}"
-            "th{background:#f9fafb;width:45%;font-weight:600}"
-            ".ok{color:#047857;font-weight:700}.bad{color:#b91c1c;font-weight:700}"
-            ".banner{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:10px 12px;border-radius:8px}"
-            "button{background:#b91c1c;color:#fff;border:0;padding:10px 16px;border-radius:8px;font-size:15px;cursor:pointer}"
-            "</style></head><body><h1>平台支出断路器 · Platform Spend Circuit Breaker</h1>")
-    foot = ("<form method=post><input type=hidden name=action value=reset>"
-            "<button type=submit>" + btn + "</button></form>"
-            "<p style='color:#6b7280;font-size:13px'>仅限管理员（$ADMIN_EMAILS）。"
-            "重置会清除熔断闩并归零滚动计费窗口。</p></body></html>")
-    return head + banner + "<table>" + table + "</table>" + foot
 
 
 # ---- Phase 9 admin: orders & refunds, fapiao worklist, reconciliation ------
 # All three share the breaker page's plain server-rendered style and the same
 # $ADMIN_EMAILS gate; every dynamic value is escaped.
-_ADMIN_CSS = (
-    "body{font-family:system-ui,Arial,sans-serif;max-width:980px;margin:36px auto;"
-    "padding:0 16px;color:#1f2937}h1{font-size:20px}"
-    "table{border-collapse:collapse;width:100%;margin:14px 0;font-size:14px}"
-    "th,td{border:1px solid #e5e7eb;padding:7px 9px;text-align:left;vertical-align:top}"
-    "th{background:#f9fafb;font-weight:600}"
-    ".muted{color:#6b7280;font-size:13px}"
-    ".chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}"
-    ".c-paid{background:#ecfdf5;color:#047857}.c-created{background:#eff6ff;color:#1d4ed8}"
-    ".c-failed{background:#fef2f2;color:#b91c1c}.c-refunded{background:#f5f3ff;color:#6d28d9}"
-    ".c-requested{background:#fffbeb;color:#b45309}.c-issued{background:#ecfdf5;color:#047857}"
-    ".c-rejected{background:#fef2f2;color:#b91c1c}"
-    ".banner{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:10px 12px;border-radius:8px}"
-    ".banner.err{background:#fef2f2;border-color:#fecaca;color:#991b1b}"
-    "input[type=number],input[type=text]{padding:5px 7px;border:1px solid #d1d5db;border-radius:6px;width:110px}"
-    "button{background:#1f2937;color:#fff;border:0;padding:6px 12px;border-radius:7px;"
-    "font-size:13px;cursor:pointer}button.danger{background:#b91c1c}"
-    "a{color:#1d4ed8}pre{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;"
-    "padding:10px;font-size:12px;white-space:pre-wrap;word-break:break-all}"
-)
 
 
-def _admin_page(title, body_html, msg=None, msg_err=False):
-    banner = ""
-    if msg:
-        banner = '<p class="banner%s">%s</p>' % (" err" if msg_err else "", _h(msg))
-    return Response(
-        "<!doctype html><html lang=zh><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width, initial-scale=1'>"
-        "<title>" + _h(title) + "</title><style>" + _ADMIN_CSS + "</style></head>"
-        "<body><h1>" + _h(title) + "</h1>"
-        "<p class=muted><a href=/admin>看板</a> · <a href=/admin/orders>订单/退款</a> · "
-        "<a href=/admin/fapiao>发票</a> · <a href=/admin/reconciliation>对账</a> · "
-        "<a href=/admin/circuit-breaker>断路器</a> · <a href=/admin/feedback>反馈</a></p>"
-        + banner + body_html + "</body></html>",
-        mimetype="text/html; charset=utf-8")
 
 
-def _status_chip(s):
-    return '<span class="chip c-%s">%s</span>' % (_h(s or ""), _h(s or "—"))
 
 
-def _admin_refund(customer, order_no, amount_raw):
-    """The admin-only refund action (full or partial). Returns (ok, message).
-
-    Order of operations: validate headroom → for a top-up, check the wallet still
-    covers the refund (credit already spent ⇒ REFUSE with a clear error, per
-    spec) → provider refund → deduct wallet + mark order, audit row last."""
-    order = metrics_store.get_order(order_no)
-    if not order:
-        return False, "订单不存在。"
-    try:
-        amount = round(float(amount_raw), 2)
-    except (TypeError, ValueError):
-        return False, "请输入有效的退款金额。"
-    remaining = round(order["amount_yuan"] - order["refunded_yuan"], 2)
-    if order["status"] not in (ORDER_PAID,) or remaining <= 0:
-        return False, "该订单不可退款（状态 %s）。" % order["status"]
-    if not (0 < amount <= remaining):
-        return False, "退款金额需在 ¥0 – ¥%.2f 之间。" % remaining
-
-    # Top-up refunds claw the credit back out of the wallet — refuse up front if
-    # the balance no longer covers it (the credit was already spent).
-    if order["type"] == ORDER_TOPUP:
-        acct = CUSTOMERS.get_by_id(order["account_id"])
-        bal = (acct or {}).get("balance")
-        if acct is None:
-            return False, "找不到该订单的账户。"
-        if bal is not None and bal < amount:
-            return False, ("无法退款：该笔充值已被消费（当前余额 ¥%.2f < 退款 ¥%.2f）。"
-                           % (bal, amount))
-
-    # 单次报告 refunds mirror the topup "已被消费" rule on the CREDIT (B4):
-    # one order ↔ one credit, so the refund is all-or-nothing and refused once
-    # the credit was consumed by a run.
-    if order["type"] == ORDER_SINGLE_REPORT:
-        acct = CUSTOMERS.get_by_id(order["account_id"])
-        if acct is None:
-            return False, "找不到该订单的账户。"
-        if amount != remaining:
-            return False, "单次报告订单只支持全额退款（¥%.2f）。" % remaining
-        if int(acct.get("report_credits") or 0) < 1:
-            return False, "无法退款：该单次报告额度已被消费（剩余 0 份）。"
-
-    prov = payments.get_provider(order["provider"])
-    if prov is None:
-        return False, "支付渠道 %s 当前不可用，无法发起退款。" % order["provider"]
-    ok, err = prov.refund(order["order_no"], amount,
-                          total_yuan=order["amount_yuan"])
-    if not ok:
-        return False, err or "退款失败。"
-
-    if order["type"] == ORDER_TOPUP:
-        try:
-            CUSTOMERS.deduct_balance(order["account_id"], amount)
-        except ValueError as e:
-            # The pre-check passed but the balance was spent in the gap — the
-            # provider-side refund already went out, so surface this LOUDLY.
-            _pay_log.error("refund deduct failed after provider refund: order=%s",
-                           order["order_no"])
-            return False, "渠道退款已发起，但扣减余额失败：%s 请人工核对！" % e
-    elif order["type"] == ORDER_SINGLE_REPORT:
-        try:
-            metrics_store.deduct_report_credit(order["account_id"])
-        except ValueError as e:
-            # Same gap as the topup path: the credit was consumed between the
-            # pre-check and now, after the provider refund went out.
-            _pay_log.error("refund credit-deduct failed after provider refund: "
-                           "order=%s", order["order_no"])
-            return False, "渠道退款已发起，但扣减报告额度失败：%s 请人工核对！" % e
-    res = metrics_store.mark_order_refunded(order["order_no"], amount)
-    if not res["ok"]:
-        return False, "退款已发起，但订单标记失败（%s），请人工核对。" % res["reason"]
-    metrics_store.write_audit(customer["id"], AUDIT_ADMIN, _client_ip(),
-                              detail="refund ¥%.2f order %s" % (amount, order_no))
-    return True, "已退款 ¥%.2f（订单 %s）。" % (amount, order_no)
 
 
-@app.route("/admin/orders", methods=["GET", "POST"])
-def admin_orders():
-    """Founder-only: recent orders across all accounts + the refund action."""
-    customer = _current_customer()
-    if not _is_admin(customer):
-        return Response("403 — 仅限管理员访问 (/admin/orders)。",
-                        status=403, mimetype="text/plain; charset=utf-8")
-    msg, err = None, False
-    if request.method == "POST" and (request.form.get("action") or "") == "refund":
-        ok, msg = _admin_refund(customer, (request.form.get("order_no") or "").strip(),
-                                request.form.get("amount"))
-        err = not ok
-    rows = []
-    for o in metrics_store.list_orders(limit=100):
-        remaining = round(o["amount_yuan"] - o["refunded_yuan"], 2)
-        refund_form = ""
-        if o["status"] == ORDER_PAID and remaining > 0:
-            refund_form = (
-                "<form method=post style='display:flex;gap:6px'>"
-                "<input type=hidden name=action value=refund>"
-                "<input type=hidden name=order_no value='" + _h(o["order_no"]) + "'>"
-                "<input type=number name=amount step=0.01 min=0.01 max='"
-                + _h("%.2f" % remaining) + "' value='" + _h("%.2f" % remaining) + "'>"
-                "<button class=danger type=submit "
-                "onclick=\"return confirm('确认退款？')\">退款</button></form>")
-        refunded = ("<div class=muted>已退 ¥%.2f</div>" % o["refunded_yuan"]
-                    if o["refunded_yuan"] else "")
-        rows.append(
-            "<tr><td>" + _h(o["order_no"]) + "<div class=muted>"
-            + _h(o["provider"]) + (" · " + _h(o["provider_txn_id"])
-                                   if o["provider_txn_id"] else "") + "</div></td>"
-            "<td>" + _h(o["type"]) + (("/" + _h(o["plan_code"])) if o["plan_code"] else "")
-            + "</td><td>¥" + _h("%.2f" % o["amount_yuan"]) + refunded + "</td>"
-            "<td>" + _status_chip(o["status"]) + "</td>"
-            "<td class=muted>" + _h(o["account_id"]) + "</td>"
-            "<td class=muted>" + _h(o["created_at"] or "")
-            + ("<div>付款 " + _h(o["paid_at"]) + "</div>" if o["paid_at"] else "")
-            + "</td><td>" + refund_form + "</td></tr>")
-    table = ("<table><thead><tr><th>订单</th><th>类型</th><th>金额</th><th>状态</th>"
-             "<th>账户</th><th>时间</th><th>退款</th></tr></thead><tbody>"
-             + ("".join(rows) or "<tr><td colspan=7 class=muted>暂无订单</td></tr>")
-             + "</tbody></table>")
-    resp = _admin_page("订单与退款 · Orders & Refunds", table, msg, err)
-    if err:
-        resp.status_code = 400  # a refused refund is an explicit, visible failure
-    return resp
 
 
-@app.route("/admin/fapiao", methods=["GET", "POST"])
-def admin_fapiao():
-    """Founder-only: the bookkeeper's 发票 worklist. POST action=issue marks a
-    request issued AND emails the customer; action=reject records the reason.
-    The CSV export below is what gets handed to the 代记账 bookkeeper."""
-    customer = _current_customer()
-    if not _is_admin(customer):
-        return Response("403 — 仅限管理员访问 (/admin/fapiao)。",
-                        status=403, mimetype="text/plain; charset=utf-8")
-    msg, err = None, False
-    if request.method == "POST":
-        action = (request.form.get("action") or "").strip()
-        req_id = request.form.get("id")
-        note = (request.form.get("note") or "").strip() or None
-        if action in ("issue", "reject") and req_id:
-            new_status = FAPIAO_ISSUED if action == "issue" else FAPIAO_REJECTED
-            updated = metrics_store.set_fapiao_status(req_id, new_status, note=note)
-            if not updated:
-                msg, err = "找不到该发票申请。", True
-            else:
-                metrics_store.write_audit(
-                    customer["id"], AUDIT_ADMIN, _client_ip(),
-                    detail="fapiao #%s %s" % (req_id, new_status))
-                if new_status == FAPIAO_ISSUED and updated.get("email"):
-                    # Best-effort customer notice; a mail failure must not undo the mark.
-                    delivery.send_email(
-                        updated["email"], "发票已开具",
-                        "您好：\n\n您申请的发票已开具完成。\n\n"
-                        "抬头：%s\n税号：%s\n订单：%s（¥%.2f）\n\n"
-                        "如有问题请直接回复本邮件。\n— %s"
-                        % (updated["title"], updated["tax_no"],
-                           updated.get("order_no") or "", updated.get("amount_yuan") or 0,
-                           config.product_name()))
-                msg = ("已标记开具并通知客户。" if new_status == FAPIAO_ISSUED
-                       else "已驳回该申请。")
-    status_filter = (request.args.get("status") or "").strip() or None
-    rows = []
-    for f in metrics_store.list_fapiao_requests(status=status_filter):
-        actions = ""
-        if f["status"] == FAPIAO_REQUESTED:
-            actions = (
-                "<form method=post style='display:flex;gap:6px;flex-wrap:wrap'>"
-                "<input type=hidden name=id value='" + _h(str(f["id"])) + "'>"
-                "<input type=text name=note placeholder='备注/驳回原因'>"
-                "<button name=action value=issue type=submit>标记已开具</button>"
-                "<button name=action value=reject class=danger type=submit>驳回</button>"
-                "</form>")
-        rows.append(
-            "<tr><td>" + _h(str(f["id"])) + "</td>"
-            "<td>" + _h(f["title"]) + "<div class=muted>税号 " + _h(f["tax_no"])
-            + "</div></td>"
-            "<td>" + _h(f.get("order_no") or "") + "<div class=muted>¥"
-            + _h("%.2f" % (f.get("amount_yuan") or 0)) + "</div></td>"
-            "<td>" + _h(f.get("account_email") or "") + "<div class=muted>"
-            + _h(f.get("email") or "") + "</div></td>"
-            "<td>" + _status_chip(f["status"])
-            + (("<div class=muted>" + _h(f["note"]) + "</div>") if f["note"] else "")
-            + "</td><td class=muted>" + _h(f["created_at"] or "") + "</td>"
-            "<td>" + actions + "</td></tr>")
-    nav = ("<p class=muted>筛选：<a href=/admin/fapiao>全部</a> · "
-           "<a href='/admin/fapiao?status=requested'>待开</a> · "
-           "<a href='/admin/fapiao?status=issued'>已开</a> · "
-           "<a href='/admin/fapiao?status=rejected'>已驳回</a>"
-           " &nbsp;|&nbsp; <a href=/admin/fapiao/export.csv>⬇ 导出 CSV（给记账）</a></p>")
-    table = ("<table><thead><tr><th>#</th><th>抬头/税号</th><th>订单</th>"
-             "<th>账户/接收邮箱</th><th>状态</th><th>申请时间</th><th>操作</th></tr>"
-             "</thead><tbody>"
-             + ("".join(rows) or "<tr><td colspan=7 class=muted>暂无发票申请</td></tr>")
-             + "</tbody></table>")
-    return _admin_page("发票申请 · Fapiao Requests", nav + table, msg, err)
 
 
-@app.route("/admin/fapiao/export.csv")
-def admin_fapiao_csv():
-    """CSV of fapiao requests (honouring ?status) — the bookkeeper's handoff."""
-    if not _is_admin(_current_customer()):
-        return Response("403", status=403, mimetype="text/plain; charset=utf-8")
-    status_filter = (request.args.get("status") or "").strip() or None
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["id", "created_at", "status", "account_email", "order_no",
-                "amount_yuan", "title", "tax_no", "email", "note"])
-    for f in metrics_store.list_fapiao_requests(status=status_filter):
-        w.writerow([f["id"], f["created_at"] or "", f["status"],
-                    f.get("account_email") or "", f.get("order_no") or "",
-                    "%.2f" % (f.get("amount_yuan") or 0), f["title"], f["tax_no"],
-                    f.get("email") or "", f.get("note") or ""])
-    return Response(buf.getvalue(), mimetype="text/csv; charset=utf-8",
-                    headers={"Content-Disposition":
-                             "attachment; filename=fapiao_requests.csv"})
 
 
-@app.route("/admin/reconciliation", methods=["GET", "POST"])
-def admin_reconciliation():
-    """Founder-only: nightly bill-vs-orders results. POST action=scan re-scans
-    BILLS_DIR for the last 7 days' bill files right now (idempotent upserts)."""
-    customer = _current_customer()
-    if not _is_admin(customer):
-        return Response("403 — 仅限管理员访问 (/admin/reconciliation)。",
-                        status=403, mimetype="text/plain; charset=utf-8")
-    msg, err = None, False
-    if request.method == "POST" and (request.form.get("action") or "") == "scan":
-        outcomes = reconciliation.run_reconciliation(days=7)
-        done = [o for o in outcomes if o["status"] == "ok"]
-        msg = "扫描完成：处理 %d 份账单（目录 %s）。" % (len(done),
-                                                       reconciliation.bills_dir())
-        metrics_store.write_audit(customer["id"], AUDIT_ADMIN, _client_ip(),
-                                  detail="reconciliation manual scan")
-    rows = []
-    for r in metrics_store.list_recon_reports():
-        detail = ""
-        if r["mismatches"]:
-            lines = "\n".join("[%s] %s：%s" % (m.get("kind"), m.get("order_no"),
-                                               m.get("detail"))
-                              for m in r["mismatches"])
-            detail = "<pre>" + _h(lines) + "</pre>"
-        state = ('<span class="chip c-paid">一致</span>' if not r["mismatch_count"]
-                 else '<span class="chip c-failed">%d 笔差异</span>' % r["mismatch_count"])
-        rows.append(
-            "<tr><td>" + _h(r["bill_date"]) + "</td><td>" + _h(r["provider"]) + "</td>"
-            "<td>" + _h(str(r["bill_rows"])) + "</td><td>" + _h(str(r["matched"]))
-            + "</td><td>" + state + detail + "</td>"
-            "<td class=muted>" + _h(r["created_at"] or "") + "</td></tr>")
-    intro = ("<p class=muted>每晚 03:30（北京时间）自动比对 <code>"
-             + _h(reconciliation.bills_dir())
-             + "/&lt;provider&gt;-&lt;YYYY-MM-DD&gt;.csv</code> 与系统订单；"
-             "发现差异即发管理员告警。</p>"
-             "<form method=post><input type=hidden name=action value=scan>"
-             "<button type=submit>立即扫描账单目录（近7天）</button></form>")
-    table = ("<table><thead><tr><th>账单日</th><th>渠道</th><th>账单笔数</th>"
-             "<th>匹配</th><th>结果</th><th>对账时间</th></tr></thead><tbody>"
-             + ("".join(rows) or "<tr><td colspan=6 class=muted>暂无对账记录</td></tr>")
-             + "</tbody></table>")
-    return _admin_page("支付对账 · Reconciliation", intro + table, msg, err)
 
 
 # ---------------------------------------------------------------------------
@@ -6054,231 +4841,14 @@ def support_request():
 # ---------------------------------------------------------------------------
 # ADMIN OPS DASHBOARD (Phase 10) — the business in one screen.
 # ---------------------------------------------------------------------------
-def _sparkline_svg(values, width=300, height=46, stroke="#1D9E75"):
-    """A dependency-free inline-SVG sparkline. `values` are non-negative numbers;
-    an all-zero series renders as a flat baseline."""
-    vals = [max(0.0, float(v or 0)) for v in (values or [0])]
-    if len(vals) == 1:
-        vals = vals * 2
-    mx = max(vals) or 1.0
-    step = width / float(len(vals) - 1)
-    pts = " ".join("%.1f,%.1f" % (i * step, height - 4 - (height - 12) * (v / mx))
-                   for i, v in enumerate(vals))
-    return ('<svg width="%d" height="%d" viewBox="0 0 %d %d" role="img">'
-            '<polyline fill="none" stroke="%s" stroke-width="2" '
-            'stroke-linejoin="round" stroke-linecap="round" points="%s"/></svg>'
-            % (width, height, width, height, stroke, pts))
 
 
-def _kpi_card(label, value, sub=""):
-    return ('<div class="kpi"><div class="kpi-v">%s</div><div class="kpi-l">%s</div>'
-            '%s</div>' % (value, _h(label),
-                          ('<div class="kpi-s">%s</div>' % _h(sub)) if sub else ""))
 
 
-@app.route("/api/analytics")
-def api_analytics():
-    """Founder-only first-party operating-data aggregates: visits & sessions over
-    time, traffic sources, the visit→signup→paid acquisition funnel, Fusion usage,
-    top industry pack / specialist, and scheduled-vs-manual runs. Same server-side
-    gate as /admin — a non-admin (logged in or not) gets 403. Authoritative tables
-    (runs/orders/subscriptions/onboarding_events) are read directly; the events table
-    only supplies the head-of-funnel/web data that has no other row."""
-    if not _is_admin(_current_customer()):
-        return Response("403 — 仅限管理员访问 (/api/analytics)。",
-                        status=403, mimetype="text/plain; charset=utf-8")
-    return jsonify({
-        "page_views": admin_queries.page_views_per_day(days=30),
-        "sources": admin_queries.traffic_sources(days=30),
-        "funnel": admin_queries.acquisition_funnel(days=30),
-        "fusion": admin_queries.fusion_usage(days=30),
-        "packs_agents": admin_queries.pack_and_agent_usage(days=30),
-        "runs_breakdown": admin_queries.scheduled_vs_manual(days=30),
-    })
 
 
-@app.route("/admin")
-def admin_dashboard():
-    """Founder-only ops dashboard: signups/activation/retention, MRR & churn,
-    per-account economics (cost > 60% of revenue flagged), onboarding funnel,
-    recent support requests. Plain tables + inline-SVG sparklines — no chart libs.
-    Non-admins (logged in or not) get 403."""
-    if not _is_admin(_current_customer()):
-        return Response("403 — 仅限管理员访问 (/admin)。",
-                        status=403, mimetype="text/plain; charset=utf-8")
-
-    spd = admin_queries.signups_per_day(days=30)
-    act = admin_queries.activation_rate(days=30)
-    mrr = admin_queries.mrr()
-    churn = admin_queries.churn_this_month()
-    cohorts = admin_queries.retention_cohorts(weeks=8)
-    econ = admin_queries.account_economics(days=90)
-    funnel = admin_queries.onboarding_funnel()
-    support = metrics_store.list_support_requests(limit=10)
-
-    # --- KPI cards -----------------------------------------------------------
-    cards = "<div class=kpis>" + "".join([
-        _kpi_card("MRR（活跃订阅月费合计）", "¥%s" % _h("%.0f" % mrr["total_yuan"]),
-                  " + ".join("%s×%d" % (c, p["count"])
-                             for c, p in sorted(mrr["by_plan"].items())) or "暂无订阅"),
-        _kpi_card("本月流失率", "%s%%" % _h("%.1f" % (churn["rate"] * 100)),
-                  "%d 取消 / 月初 %d 活跃" % (churn["canceled"],
-                                              churn["active_at_month_start"])),
-        _kpi_card("激活率（7天内出首份报告）", "%s%%" % _h("%.1f" % (act["rate"] * 100)),
-                  "%d / %d（近30天注册）" % (act["activated"], act["signups"])),
-        _kpi_card("近30天注册", _h(str(sum(r["count"] for r in spd))), "见下方趋势"),
-    ]) + "</div>"
-
-    # --- Signups/day sparkline ------------------------------------------------
-    first_day, last_day = spd[0]["day"], spd[-1]["day"]
-    signup_html = ("<h2>每日注册（近30天）</h2><div class=panel>"
-                   + _sparkline_svg([r["count"] for r in spd])
-                   + '<div class=muted>%s → %s · 共 %d 人</div></div>'
-                   % (_h(first_day), _h(last_day), sum(r["count"] for r in spd)))
-
-    # --- Onboarding funnel -----------------------------------------------------
-    frows = []
-    for srow in funnel["steps"]:
-        frows.append(
-            "<tr><td>第 %d 步 · %s</td><td>%d</td><td>"
-            '<div class=bar><div class=bar-in style="width:%.1f%%"></div></div>'
-            "</td><td>%s%%</td></tr>"
-            % (srow["step"], _h(srow["label"]), srow["completed"],
-               min(100.0, srow["pct"]), _h("%.1f" % srow["pct"])))
-    funnel_html = ("<h2>新手引导漏斗</h2><div class=panel>"
-                   "<p class=muted>进入引导的账号：%d（完成率按其计算）</p>"
-                   "<table><thead><tr><th>步骤</th><th>完成数</th><th></th>"
-                   "<th>完成率</th></tr></thead><tbody>%s</tbody></table></div>"
-                   % (funnel["accounts_started"], "".join(frows)))
-
-    # --- Retention cohorts ------------------------------------------------------
-    weeks_n = len(cohorts["week_starts"])
-    chead = "".join("<th>W%d</th>" % k for k in range(weeks_n))
-    crows = []
-    for c in cohorts["cohorts"]:
-        cells = []
-        for v in c["active"]:
-            if v is None:
-                cells.append('<td class=muted>—</td>')
-            else:
-                pct = (v / c["signups"]) if c["signups"] else 0.0
-                cells.append('<td style="background:rgba(29,158,117,%.2f)">%d</td>'
-                             % (min(0.85, pct * 0.85), v))
-        crows.append("<tr><td>%s</td><td>%d</td>%s</tr>"
-                     % (_h(c["week"]), c["signups"], "".join(cells)))
-    cohort_html = ("<h2>周留存（注册周 × 活跃周）</h2><div class=panel>"
-                   "<p class=muted>单元格 = 该注册周的账号里，第 Wk 周仍发起过运行的人数。</p>"
-                   "<table><thead><tr><th>注册周(一)</th><th>注册数</th>%s</tr></thead>"
-                   "<tbody>%s</tbody></table></div>" % (chead, "".join(crows)))
-
-    # --- Per-account economics ---------------------------------------------------
-    erows = []
-    for r in econ[:50]:
-        flag = ('<span class="chip c-failed">成本&gt;60%收入</span>'
-                if r["flagged"] else "")
-        ratio = ("%.0f%%" % (r["ratio"] * 100)) if r["ratio"] is not None else "—"
-        erows.append(
-            "<tr><td>%s<div class=muted>%s</div></td><td>¥%s</td><td>¥%s</td>"
-            "<td>%s</td><td>%s</td></tr>"
-            % (_h(r["email"] or r["account_id"]), _h(r["account_id"]),
-               _h("%.2f" % r["revenue_yuan"]), _h("%.2f" % r["cost_yuan"]),
-               _h(ratio), flag))
-    econ_html = ("<h2>单账户经济模型（近90天）</h2><div class=panel>"
-                 "<p class=muted>收入 = 已支付订单净额；成本 = 该账户运行的上游模型 ¥ 消耗"
-                 "（runs.total_cost_yuan）。成本占收入 &gt;60%% 标红。</p>"
-                 "<table><thead><tr><th>账户</th><th>收入</th><th>模型成本</th>"
-                 "<th>成本占比</th><th></th></tr></thead><tbody>%s</tbody></table></div>"
-                 % ("".join(erows)
-                    or "<tr><td colspan=5 class=muted>近90天暂无收入或消耗</td></tr>"))
-
-    # --- Recent support requests --------------------------------------------------
-    srows = []
-    for r in support:
-        srows.append("<tr><td class=muted>%s</td><td>%s</td><td>%s</td></tr>"
-                     % (_h(r["created_at"] or ""),
-                        _h(r["account_email"] or r["email"] or "匿名"),
-                        _h(r["message"][:120])))
-    support_html = ("<h2>最近支持请求</h2><div class=panel>"
-                    "<table><thead><tr><th>时间</th><th>来自</th><th>留言</th></tr>"
-                    "</thead><tbody>%s</tbody></table></div>"
-                    % ("".join(srows)
-                       or "<tr><td colspan=3 class=muted>暂无支持请求</td></tr>"))
-
-    extra_css = ("<style>"
-                 ".kpis{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0}"
-                 ".kpi{flex:1;min-width:180px;border:1px solid #e5e7eb;border-radius:12px;"
-                 "padding:12px 14px;background:#fff}"
-                 ".kpi-v{font-size:24px;font-weight:700}"
-                 ".kpi-l{color:#6b7280;font-size:13px;margin-top:2px}"
-                 ".kpi-s{color:#9ca3af;font-size:12px;margin-top:2px}"
-                 ".panel{border:1px solid #e5e7eb;border-radius:12px;padding:12px 14px;"
-                 "margin:8px 0 18px;background:#fff}"
-                 "h2{font-size:16px;margin:18px 0 4px}"
-                 ".bar{background:#f3f4f6;border-radius:999px;height:10px;width:100%}"
-                 ".bar-in{background:#1D9E75;border-radius:999px;height:10px}"
-                 "</style>")
-    return _admin_page("运营看板 · Ops Dashboard",
-                       extra_css + cards + signup_html + funnel_html
-                       + cohort_html + econ_html + support_html)
 
 
-def _render_admin_feedback_html(rows, vote):
-    """Render the (server-side, founder-only) feedback table as a small standalone
-    HTML page. Every cell is HTML-escaped — feedback comments are user input."""
-    def nav(label, v):
-        active = " active" if v == vote else ""
-        href = "/admin/feedback" + ("?vote=%s" % v if v else "")
-        return '<a class="nav%s" href="%s">%s</a>' % (active, href, label)
-
-    def vote_chip(v):
-        return '<span class="up">👍 好评</span>' if v == "up" else '<span class="down">👎 差评</span>'
-
-    body_rows = []
-    for r in rows:
-        body_rows.append(
-            "<tr><td>%s</td><td class=ts>%s</td><td>%s</td><td>%s</td>"
-            "<td>%s</td><td>%s</td><td class=cm>%s</td></tr>" % (
-                r["id"], _h(r["created_at"] or ""), _h(r["account_email"] or "—"),
-                _h(str(r["run_id"] or "—")), _h(r["section_title"] or "—"),
-                vote_chip(r["vote"]), _h(r["comment"] or ""),
-            ))
-    table_body = "\n".join(body_rows) or '<tr><td colspan="7" class="muted">暂无反馈</td></tr>'
-    csv_href = "/admin/feedback/export.csv" + ("?vote=%s" % vote if vote else "")
-    # The CSS carries literal "%" (e.g. width:100%), so keep the static head as a
-    # plain literal and only %-format the small dynamic fragments — never the CSS.
-    head = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>反馈看板 · Founder Dashboard</title>
-<style>
- body{font:14px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a;margin:0;background:#f6f8f7}
- .wrap{max-width:1100px;margin:0 auto;padding:28px 20px}
- h1{font-size:20px;margin:0 0 4px}
- .sub{color:#666;margin:0 0 18px}
- .bar{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
- .nav{padding:6px 12px;border-radius:8px;background:#fff;border:1px solid #d8e0dc;color:#1a6;text-decoration:none}
- .nav.active{background:#1D9E75;border-color:#1D9E75;color:#fff}
- .csv{margin-left:auto;padding:6px 12px;border-radius:8px;background:#fff;border:1px solid #d8e0dc;color:#1a6;text-decoration:none}
- table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e3e9e6;border-radius:10px;overflow:hidden}
- th,td{padding:9px 11px;text-align:left;border-bottom:1px solid #eef2f0;vertical-align:top}
- th{background:#1D9E75;color:#fff;font-weight:600;font-size:13px}
- td.ts{color:#888;white-space:nowrap}
- td.cm{max-width:380px;white-space:pre-wrap;word-break:break-word}
- .up{color:#1D9E75;font-weight:600}.down{color:#c0392b;font-weight:600}
- .muted{color:#999;text-align:center;padding:24px}
- .count{color:#666;font-size:13px}
-</style></head><body><div class="wrap">
-<h1>反馈看板</h1>
-<p class="sub">每个数字可溯源 · 全部公司的报告反馈（Phase 6 质量数据集）</p>
-<div class="bar">
-"""
-    bar = (nav("全部", None) + " " + nav("👍 好评", "up") + " " + nav("👎 差评", "down") +
-           '\n <span class="count">共 %d 条</span>\n'
-           ' <a class="csv" href="%s">⬇ 导出 CSV</a>\n</div>\n' % (len(rows), _h(csv_href)))
-    table_html = (
-        "<table><thead><tr><th>#</th><th>时间</th><th>账号</th><th>Run</th>"
-        "<th>章节</th><th>评价</th><th>留言</th></tr></thead>\n"
-        "<tbody>" + table_body + "</tbody></table>\n</div></body></html>")
-    return head + bar + table_html
 
 
 # ---- Onboarding import (导入历史数据) -------------------------------------
@@ -6503,123 +5073,8 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
         job["status"] = "done"
 
 
-@app.route("/v1/models")
-def gateway_models():
-    """OpenAI-compatible model list — only the models this key may use."""
-    customer = CUSTOMERS.verify_key(_bearer_key())
-    if not customer:
-        return _gateway_error("Invalid API key.", 401, "invalid_api_key")
-    now = int(time.time())
-    data = [{"id": m, "object": "model", "created": now,
-             "owned_by": config.provider_for(m)} for m in customer.get("models", [])]
-    return jsonify({"object": "list", "data": data})
 
 
-@app.route("/v1/chat/completions", methods=["POST"])
-def gateway_chat_completions():
-    """THE GATEWAY — an OpenAI-compatible endpoint guarded by the 3 layers."""
-    load_dotenv(override=True)  # pick up newly-added provider keys without a restart
-
-    # LAYER 1 — AUTH: an account key (tng-sk-…) OR a paired-device token (tng-dev-…).
-    # Try the account key first; then the device token, which resolves to its OWNING
-    # account so balance/wallet/COGS are charged exactly as a web call (Phase 11). A
-    # device whose account was deleted, or any unknown token, fails as 401.
-    raw = _bearer_key()
-    customer = CUSTOMERS.verify_key(raw)
-    device = None
-    if not customer:
-        device = DEVICES.verify_token(raw)
-        if device:
-            customer = CUSTOMERS.get_by_id(device["account_id"])
-    if not customer:
-        return _gateway_error(
-            "Invalid API key. Pass your tng-sk-… key (or a tng-dev-… device token) "
-            "as 'Authorization: Bearer <key>'.",
-            401, "invalid_api_key")
-
-    # Phase 8/11 — per-key RPM. Keyed on the DEVICE id when device-authenticated, so
-    # each paired device gets its own throttle bucket (two devices on one account
-    # don't share a single one); else the account id, as before.
-    rpm_key = device["id"] if device else customer["id"]
-    rpm = customer.get("rpm_limit") or config.DEFAULT_KEY_RPM
-    if not _rpm_check(rpm_key, rpm):
-        return _gateway_error(
-            f"Rate limit exceeded — at most {rpm} requests per minute on your key.",
-            429, "rate_limit_exceeded")
-
-    # Phase 8/11 — platform spend circuit breaker (+ daily ¥ cap). A device call is
-    # additionally bounded by a per-device sub-cap = min(device_cap, account_cap), so
-    # a stolen device token can't drain the whole account wallet (locked 2026-06-15).
-    acct_cap = customer.get("daily_cap_yuan")
-    cap = _min_cap(_device_daily_cap(acct_cap), acct_cap) if device else acct_cap
-    allowed, reason = platform_guard.check(customer["id"], cap)
-    if not allowed:
-        return _gateway_error(reason, 503, "platform_busy")
-
-    data = request.get_json(silent=True) or {}
-    model = (data.get("model") or "").strip()
-    messages = data.get("messages")
-    if not model or not isinstance(messages, list) or not messages:
-        return _gateway_error("Request must include 'model' and a non-empty 'messages' array.",
-                              400, "invalid_request_error")
-    if not config.get_model(model):
-        return _gateway_error(f"Unknown model '{model}'.", 404, "model_not_found")
-    if not config.is_text_model(model):
-        kind = config.kind_label(config.model_kind(model))
-        return _gateway_error(
-            f"'{model}' is a {kind} model; this chat endpoint serves text models only.",
-            400, "unsupported_model")
-
-    # LAYER 3 — ACCESS CONTROL: only the models this customer bought.
-    if not CUSTOMERS.can_use(customer, model):
-        allowed = ", ".join(customer.get("models") or []) or "(none)"
-        return _gateway_error(
-            f"Your key doesn't include access to '{model}'. Models on your plan: {allowed}.",
-            403, "model_access_denied")
-
-    # Phase 11 — a device call is ADDITIONALLY narrowed to the device's live model
-    # subset (computed at call time, never frozen). Default subset = the account's
-    # purchased models, so today this is a no-op narrowing on top of can_use; the real
-    # per-device subset belongs to the catalog workstream. Never a widening.
-    if device and model not in _device_model_subset(device, customer):
-        return _gateway_error(
-            f"This device isn't authorized for '{model}'.", 403, "model_access_denied")
-
-    # LAYER 2 — BILLING (pre-check): refuse if the balance is already spent.
-    if not CUSTOMERS.has_balance(customer):
-        return _gateway_error("Your account balance is exhausted. Top up to keep going.",
-                              402, "insufficient_balance")
-
-    try:
-        max_tokens = int(data.get("max_tokens") or 1024)
-    except (TypeError, ValueError):
-        max_tokens = 1024
-
-    # Route to the real provider (Claude natively; others via the adapter).
-    try:
-        result = providers.gateway_chat(model, messages, max_tokens=max_tokens)
-    except providers.ProviderKeyMissing as e:
-        return _gateway_error(str(e), 503, "provider_key_missing")
-    except providers.LLMError as e:
-        return _gateway_error(str(e), 502, "upstream_error")
-
-    # LAYER 2 — BILLING (charge): record real usage and decrement the balance.
-    billed = CUSTOMERS.record_usage(customer["id"], model,
-                                    result["input_tokens"], result["output_tokens"])
-    return jsonify({
-        "id": "chatcmpl-" + uuid.uuid4().hex[:24],
-        "object": "chat.completion",
-        "created": int(time.time()),
-        "model": model,
-        "choices": [{"index": 0, "finish_reason": "stop",
-                     "message": {"role": "assistant", "content": result["text"]}}],
-        "usage": {"prompt_tokens": result["input_tokens"],
-                  "completion_tokens": result["output_tokens"],
-                  "total_tokens": result["input_tokens"] + result["output_tokens"]},
-        # Handy extras (ignored by standard OpenAI clients): live cost + balance.
-        "x_tangent": {"cost": round(billed["cost"], 6), "balance": billed["balance"],
-                      "provider": result["provider"]},
-    })
 
 
 # ---------------------------------------------------------------------------
@@ -6629,98 +5084,6 @@ def gateway_chat_completions():
 # checks them against one another (catching where one is wrong and another right)
 # and returns one clean, reconciled answer. This is a showcase feature like the
 # Chat bot — it uses the server's own provider keys, not a customer gateway key.
-@app.route("/api/fusion", methods=["POST"])
-def fusion():
-    """Run `prompt` across `models` concurrently and fuse them into one answer.
-
-    Body: {"prompt": "...", "models": ["id", ...], "fuser": "auto" | "<model id>"}.
-    Each model runs through the same provider router the gateway uses (Claude
-    natively; others via the OpenAI-compatible adapter). A model whose provider
-    key is missing comes back as a clear per-model note instead of failing the
-    whole request, so a Claude-only setup still works out of the box."""
-    load_dotenv(override=True)  # pick up any provider keys added since startup
-
-    # Like the agent team, Fusion is metered to the logged-in account. B8: the
-    # plan-aware gate replaces the blanket balance check here too (free →
-    # invisible cost cap; subscribers → quota; past_due → locked). The /v1
-    # gateway below is deliberately NOT changed — it is the founder/API
-    # storefront, accessed by key, and stays balance-gated.
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录后再使用 Fusion。"}), 401
-    # Phase 8 A2 follow-up — server-side founder gate. Fusion is a /founder/*
-    # view (the customer UI never links it) and its response carries machinery
-    # (per-call ¥ cost, account balance, per-model token counts); until now only
-    # the client's isAdmin() hid it, leaving the endpoint open to any session.
-    if not _is_admin(customer):
-        return jsonify({"error": "仅限管理员操作。"}), 403
-    plan_ok, plan_msg, _gate_code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
-
-    # Phase 8 — platform spend circuit breaker (+ this account's daily ¥ cap).
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-
-    data = request.get_json(silent=True) or {}
-    prompt = (data.get("prompt") or "").strip()
-    models = data.get("models")
-    fuser = (data.get("fuser") or "auto").strip()
-    if not prompt:
-        return jsonify({"error": "Type a question or task to run."}), 400
-    if not isinstance(models, list) or not models:
-        return jsonify({"error": "Pick at least one model to run."}), 400
-
-    # Only text models run through the chat path; drop non-text models + duplicates.
-    picked, seen = [], set()
-    for m in models:
-        if m in seen:
-            continue
-        if config.get_model(m) and config.is_text_model(m):
-            seen.add(m)
-            picked.append(m)
-    if not picked:
-        return jsonify({"error": "Pick at least one text model — only text models can be fused."}), 400
-    picked = picked[:5]  # keep the fan-out (and the bill) sane
-
-    messages = [{"role": "user", "content": prompt}]
-
-    def run_one(mid):
-        label = (config.get_model(mid) or {}).get("label", mid)
-        try:
-            r = providers.gateway_chat(mid, messages, max_tokens=1024)
-            return {"model": mid, "label": label, "ok": True,
-                    "text": r["text"], "provider": r["provider"],
-                    "input_tokens": r["input_tokens"], "output_tokens": r["output_tokens"]}
-        except (providers.ProviderKeyMissing, providers.LLMError) as e:
-            return {"model": mid, "label": label, "ok": False, "error": str(e)}
-
-    # Fan out concurrently so total latency ≈ the slowest single model.
-    with ThreadPoolExecutor(max_workers=min(len(picked), 5)) as pool:
-        answers = list(pool.map(run_one, picked))
-
-    fused = _fuse_answers(prompt, answers, fuser)
-
-    # BILLING — charge every real API call (each candidate + the fuser, when it
-    # actually ran) to the logged-in account, in ¥. The single-candidate and
-    # fuser-failed paths reuse an answer without a new call, so they aren't billed.
-    total_cost = 0.0
-    balance = customer.get("balance")
-    for a in answers:
-        if a.get("ok"):
-            billed = CUSTOMERS.record_usage(customer["id"], a["model"],
-                                            a.get("input_tokens", 0), a.get("output_tokens", 0))
-            total_cost += billed["cost"]
-            balance = billed["balance"]
-    if fused and fused.get("input_tokens") is not None:
-        billed = CUSTOMERS.record_usage(customer["id"], fused["by"],
-                                        fused.get("input_tokens", 0), fused.get("output_tokens", 0))
-        total_cost += billed["cost"]
-        balance = billed["balance"]
-
-    return jsonify({"prompt": prompt, "answers": answers, "fused": fused,
-                    "cost": round(total_cost, 6), "balance": balance})
 
 
 def _fuse_answers(prompt, answers, fuser, history=None):
@@ -6959,14 +5322,6 @@ def _fusion_anon_free_remaining(anon_id=None):
     return metrics_store.anon_fusion_remaining(anon_id, config.fusion_free_anon_turns())
 
 
-@app.route("/api/fusion/quota", methods=["GET"])
-def fusion_quota():
-    """Anonymous free-turn quota for the Fusion teaser — how many free turns remain in
-    this session before login is required. Signed-in users are unlimited (free)."""
-    if _current_customer():
-        return jsonify({"signed_in": True, "free_remaining": None})
-    return jsonify({"signed_in": False, "free_limit": config.fusion_free_anon_turns(),
-                    "free_remaining": _fusion_anon_free_remaining()})
 
 
 @app.route("/api/fusion/chat", methods=["POST"])
@@ -7033,11 +5388,6 @@ def _fusion_chat_anonymous():
         metrics_store.refund_anon_fusion_turn(anon_id)
         return jsonify({"error": "Pick at least one text model."}), 400
     fuser = fuser_override or (data.get("fuser") or "auto").strip()
-
-    analytics.track(EVENT_FUSION_QUERY, account_id=None,
-                    anon_id=anon_id, path="/api/fusion/chat",
-                    ip_hash=analytics.hash_ip(_client_ip()),
-                    props={"models": picked, "fuser": fuser, "tier": "anon"})
 
     max_tokens = config.fusion_anon_max_tokens()
 
@@ -7161,14 +5511,6 @@ def _fusion_chat_member(customer):
     fuser_history = messages[:-1]
     if persona:
         messages = [{"role": "system", "content": persona}] + messages
-
-    # Founder-only funnel event — now attributed to the signed-in account.
-    analytics.track(EVENT_FUSION_QUERY, account_id=customer["id"],
-                    anon_id=getattr(g, "anon_id", None), path="/api/fusion/chat",
-                    ip_hash=analytics.hash_ip(_client_ip()),
-                    props={"models": picked, "fuser": fuser, "tier": tier,
-                           "attachments": len(atts), "images": len(image_parts),
-                           "web_search": web_search, "agent": agent_mode})
 
     # Persist the user turn FIRST so the question is always recorded (even if the fan-out
     # then fails) — never a half-saved conversation. The plain question is stored; the

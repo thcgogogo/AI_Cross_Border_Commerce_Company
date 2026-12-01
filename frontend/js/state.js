@@ -87,23 +87,6 @@ export async function loadFusionModels(force = false) {
 }
 export const fusionModelById = (id) => state.fusionModels.find((m) => m.id === id) || null;
 
-// Founder views: models + providers + agents together (the old bootstrap set).
-export async function loadFounderCatalog() {
-  const jobs = [];
-  if (!state.models.length) {
-    jobs.push(api.getModels().then((m) => { state.models = m || []; }).catch(() => {}));
-  }
-  if (!Object.keys(state.providers).length) {
-    jobs.push(api.getProviders().then((list) => {
-      const map = {};
-      (list || []).forEach((p) => { map[p.id] = p.label; });
-      state.providers = map;
-    }).catch(() => {}));
-  }
-  jobs.push(loadAgents());
-  await Promise.all(jobs);
-}
-
 // ---- model-catalog helpers (shared by the founder views) ---------------------
 export const providerLabel = (id) => state.providers[id] || id || "Other";
 

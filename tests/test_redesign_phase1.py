@@ -122,38 +122,6 @@ def test_me_and_login_carry_is_admin_flag(fresh_db, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # (B3) /api/plans matches the brief: labels, quotas, seats, features.
 # ---------------------------------------------------------------------------
-def test_plans_catalog_matches_brief():
-    client = app.app.test_client()
-    plans = {p["code"]: p for p in client.get("/api/plans").get_json()["plans"]}
-
-    free, basic, pro = plans["free"], plans["basic"], plans["pro"]
-    assert free["label"] == "免费体验"
-    assert free["monthly_report_quota"] == 2
-    assert free["lifetime_quota"] is True
-    assert free["monthly_price_yuan"] == 0.0
-
-    assert basic["label"] == "基础版"
-    assert basic["monthly_report_quota"] == 20
-    assert basic["lifetime_quota"] is False
-    assert basic["seats"] == 1
-    assert basic["monthly_price_yuan"] == 199.0
-
-    assert pro["label"] == "企业版"
-    assert pro["seats"] == 5
-    assert pro["monthly_price_yuan"] == 599.0
-    assert pro["monthly_report_quota"] >= 100   # "high-volume reports"
-    assert set(pro["features"]) == {"scheduled_delivery", "contract_review",
-                                    "priority_models", "market_intel", "cash_position"}
-
-    # The feature-gate helper the later phases (B5/B9) will call.
-    assert config.plan_has("pro", "scheduled_delivery") is True
-    assert config.plan_has("basic", "scheduled_delivery") is False
-    assert config.plan_has("free", "contract_review") is False
-    assert config.plan_has("nonsense-code", "scheduled_delivery") is False  # → free
-    # 现金位置/资金跑道 is a basic+pro feature (free excluded), unlike the pro-only ones above.
-    assert config.plan_has("basic", "cash_position") is True
-    assert config.plan_has("pro", "cash_position") is True
-    assert config.plan_has("free", "cash_position") is False
 
 
 # ---------------------------------------------------------------------------
@@ -168,34 +136,3 @@ def _record_succeeded_run(company_id, started_at=None):
     return run_id
 
 
-def test_free_quota_gate_is_two_lifetime_reports(fresh_db, tmp_path):
-    store = _store(tmp_path, **{"trial@corp.com": "password1",
-                                "fresh@corp.com": "password1"})
-    client = _login(store, "trial@corp.com")
-    company_id = metrics_store.get_or_create_company("trial@corp.com",
-                                                     company_name="trial")
-
-    # Two reports used — one of them LAST MONTH. A monthly meter would have
-    # forgotten it; the lifetime trial must not.
-    _record_succeeded_run(company_id,
-                          started_at=datetime.utcnow() - timedelta(days=40))
-    _record_succeeded_run(company_id)
-
-    r = client.post("/api/run", data={"goal": "做个经营周报"})
-    assert r.status_code == 402
-    assert "免费体验额度已用完" in r.get_json()["error"]
-    assert "2/2" in r.get_json()["error"]
-
-    # /api/plans meters the same lifetime usage for the quota display.
-    cur = client.get("/api/plans").get_json()["current"]
-    assert (cur["plan_code"], cur["lifetime_quota"]) == ("free", True)
-    assert cur["reports_used_this_month"] == 2
-    assert cur["monthly_report_quota"] == 2
-
-    # A free account with only ONE run ever still passes the gate — the empty
-    # goal then 400s, which proves the plan gate let the request through.
-    client2 = _login(store, "fresh@corp.com")
-    company2 = metrics_store.get_or_create_company("fresh@corp.com",
-                                                   company_name="fresh")
-    _record_succeeded_run(company2)
-    assert client2.post("/api/run", data={"goal": ""}).status_code == 400

@@ -51,9 +51,6 @@ const delJSON = (url) => request(url, { method: "DELETE" });
 export const getMeta = () => getJSON("/api/meta");
 export const getMe = () => getJSON("/api/me");
 export const getAgents = () => getJSON("/api/agents");
-export const getModels = () => getJSON("/api/models");
-export const getProviders = () => getJSON("/api/providers");
-export const getAnalytics = () => getJSON("/api/analytics");
 export const getIndustries = () => getJSON("/api/industries");
 export const getChangelogState = () => getJSON("/api/changelog/state");
 
@@ -68,8 +65,6 @@ export const resetPassword = (payload) => postJSON("/api/reset-password", payloa
 // ---- agent-team runs ----------------------------------------------------------
 export const startRun = (formData) => postForm("/api/run", formData);
 export const getJobStatus = (jobId) => getJSON(`/api/status/${encodeURIComponent(jobId)}`);
-export const setAgentModel = (agentId, model) =>
-  postJSON("/api/agents/model", { agent_id: agentId, model });
 
 // ---- reports / feedback / learning loop --------------------------------------
 export const getReports = () => getJSON("/api/reports");
@@ -158,20 +153,10 @@ export const classifyCbFlag = (flagId, label) =>
 export const scheduleCb = (kind, formData) =>
   postForm(`/api/crossborder/${encodeURIComponent(kind)}/schedule`, formData);
 
-// ---- token manager (founder 成本控制台) ---------------------------------------
-export const getTokens = () => getJSON("/api/tokens");
-export const setTokensTotal = (limit) => postJSON("/api/tokens/total", { limit });
-export const setTokensBudget = (name, limit) => postJSON("/api/tokens/budget", { name, limit });
-export const removeTokensBudget = (name) => postJSON("/api/tokens/budget/remove", { name });
-export const resetTokens = () => postJSON("/api/tokens/reset");
 
-// ---- unified API storefront (founder 开发者接口) -------------------------------
-export const saveAccountModels = (ids) => postJSON("/api/account/models", { models: ids });
-export const runFusion = (payload) => postJSON("/api/fusion", payload);
 
 // ---- public Fusion chat (the landing page) ------------------------------------
 export const getFusionModels = () => getJSON("/api/fusion/models");
-export const getFusionQuota = () => getJSON("/api/fusion/quota");
 export const fusionChat = (payload) => postJSON("/api/fusion/chat", payload);
 // Sign-in-required Fusion conversation memory (account-owned, encrypted at rest).
 export const getFusionConversations = () => getJSON("/api/fusion/conversations");
@@ -196,14 +181,16 @@ export const attachFusionFile = (conversationId, file) => {
   return postForm(`/api/fusion/conversations/${conversationId}/attach`, fd);
 };
 
-// ---- billing ------------------------------------------------------------------
-export const getPlans = () => getJSON("/api/plans");
-export const getOrders = () => getJSON("/api/orders");
-export const payCreate = (payload) => postJSON("/api/pay/create", payload);
-export const payStatus = (orderNo) => getJSON(`/api/pay/status/${encodeURIComponent(orderNo)}`);
-export const subscriptionCancel = () => postJSON("/api/subscription/cancel");
-export const subscriptionResume = () => postJSON("/api/subscription/resume");
-export const requestFapiao = (payload) => postJSON("/api/fapiao/request", payload);
+// ---- plans (open-source build: no billing) -------------------------------------
+// There is no billing in the open-source build; every kept view's plan-gating
+// (feature toggles + quota hints) resolves against this fixed "full access" plan
+// so all features are on and no quota/upsell is shown.
+const OSS_PLAN = Object.freeze({
+  plans: [{ code: "pro", label: "企业版",
+            features: ["scheduled_delivery", "cash_position", "market_intel"] }],
+  current: { plan_code: "pro", monthly_report_quota: 0, lifetime_quota: false },
+});
+export const getPlans = () => Promise.resolve(OSS_PLAN);
 
 // ---- 企业大脑 (company brain) ---------------------------------------------------
 export const getBrainSummary = () => getJSON("/api/company-brain/summary");

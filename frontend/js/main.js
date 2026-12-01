@@ -6,7 +6,7 @@
 // the 内部工具 section with the five machinery views and the /admin pages. Logged-out
 // visitors see the marketing landing.
 // ===========================================================================
-import { state, bus, isAdmin, loadMeta, loadMe, loadChangelogState } from "./state.js";
+import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import { esc } from "./components.js";
 import * as api from "./api.js";
 import * as auth from "./views/auth.js";
@@ -18,13 +18,6 @@ import * as workflow from "./views/workflow.js";
 import * as workflowHub from "./views/workflow_hub.js";
 import * as crossBorder from "./views/cross_border.js";
 import * as marketIntel from "./views/market_intel.js";
-import * as account from "./views/account.js";
-import * as fTeam from "./founder/team.js";
-import * as fCosts from "./founder/costs.js";
-import * as fModels from "./founder/models.js";
-import * as fFusion from "./founder/fusion.js";
-import * as fUnified from "./founder/unified.js";
-import * as fAnalytics from "./founder/analytics.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -38,13 +31,6 @@ const $ = (id) => document.getElementById(id);
 // Every sub-path the one workflow page owns — used to light the 工作流 nav as active.
 const AGENTS_PATHS = ["/workflow", "/agents", "/new", "/reports", "/schedule", "/brain",
   "/cross-border", "/markets"];
-const FOUNDER_NAV = [
-  { path: "/founder/team", label: "团队与模型" },
-  { path: "/founder/costs", label: "成本控制台" },
-  { path: "/founder/models", label: "模型与定价" },
-  { path: "/founder/api", label: "开发者接口" },
-  { path: "/founder/analytics", label: "数据/经营分析" },
-];
 // Note: the marketing landing is "/" and the public Fusion chat is "/fusion", so
 // Fusion is dropped from 内部工具. The legacy founder /founder/fusion route +
 // /api/fusion endpoint remain for direct access.
@@ -73,15 +59,6 @@ const ROUTES = [
     params: (m) => ({ tab: m[1], runId: m[2] }) },
   { pattern: /^\/schedule$/, view: () => workflow, auth: true, params: () => ({ tab: "schedule" }) },
   { pattern: /^\/brain$/, view: () => workflow, auth: true, params: () => ({ tab: "brain" }) },
-  // 账户与套餐 — its OWN top-level section (peer to 工作流/Fusion), mounted standalone (NOT a
-  // report-product tab). The legacy /account deep link still resolves here.
-  { pattern: /^\/account$/, view: () => account, auth: true, params: () => ({}) },
-  { pattern: /^\/founder\/team$/, view: () => fTeam, auth: true },
-  { pattern: /^\/founder\/costs$/, view: () => fCosts, auth: true },
-  { pattern: /^\/founder\/models$/, view: () => fModels, auth: true },
-  { pattern: /^\/founder\/fusion$/, view: () => fFusion, auth: true },
-  { pattern: /^\/founder\/api$/, view: () => fUnified, auth: true },
-  { pattern: /^\/founder\/analytics$/, view: () => fAnalytics, auth: true },
 ];
 
 let cleanup = null;   // the mounted view's teardown (timers etc.)
@@ -216,21 +193,8 @@ function renderNav() {
     const open = AGENTS_PATHS.some((p) => (p === "/agents" ? current === "/agents" : current.startsWith(p)));
     // 工作流 is a plain link to the hub page; the two sub-pages live on the hub.
     html += `<a class="nav-link ${open ? "active" : ""}" href="/workflow" data-nav>工作流</a>`;
-    // 账户与套餐 — its own top-level section (separate from 工作流 + Fusion).
-    html += navLinkHTML({ path: "/account", label: "账户" }, current);
   } else {
     html += navLinkHTML({ path: "/agents", label: "工作流" }, current);
-  }
-  if (isAdmin()) {
-    const open = current.startsWith("/founder");
-    html += `<div class="nav-drop" id="founderDrop">
-      <button type="button" class="nav-link ${open ? "active" : ""}" id="founderDropBtn"
-        aria-haspopup="true" aria-expanded="false">内部工具 <span class="nav-drop-caret">▾</span></button>
-      <div class="nav-drop-menu">
-        ${FOUNDER_NAV.map((i) => navLinkHTML(i, current)).join("")}
-        <a class="nav-link" href="/admin">运营后台 ↗</a>
-      </div>
-    </div>`;
   }
   nav.innerHTML = html;
   // Always available — the top nav (Fusion + Agents) is hidden by CSS at mobile
@@ -263,11 +227,6 @@ function renderNavSheet() {
   html += `<div class="nav-sheet-group">帮助</div>
     <a class="nav-link" href="/help">帮助中心</a>
     <a class="nav-link" href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>`;
-  if (isAdmin()) {
-    html += `<div class="nav-sheet-group">内部工具 <span class="nav-founder-tag">FOUNDER</span></div>`
-      + FOUNDER_NAV.map((i) => navLinkHTML(i, current)).join("")
-      + `<a class="nav-link" href="/admin">运营后台 ↗</a>`;
-  }
   sheet.innerHTML = html;
 }
 

@@ -104,9 +104,6 @@ export async function mount(el, ctx) {
       lastAccountId = null; conversationId = null; messages = []; gated = false;
       carryPending = null;
     }
-    // Show the chatbot immediately; sync the free-turn quota so a reload after the quota
-    // is spent lands straight on the gate (the server is authoritative).
-    await syncAnonQuota();
   }
   render(el, ctx);
   return () => {}; // no timers/listeners outside `el`
@@ -125,16 +122,6 @@ async function tryCarryOver() {
   } catch (e) {
     conversationId = null;                 // leave it unsaved; retry on the next mount/send
   }
-}
-
-async function syncAnonQuota() {
-  try {
-    const q = await api.getFusionQuota();
-    if (q && typeof q.free_remaining === "number") {
-      freeRemaining = q.free_remaining;
-      gated = freeRemaining <= 0;   // server says the free quota is spent → gate
-    }
-  } catch (e) { /* default to the optimistic FREE_ANON_TURNS */ }
 }
 
 function render(el, ctx) {

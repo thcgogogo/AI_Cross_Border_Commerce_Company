@@ -57,35 +57,11 @@ def _anon_turn(client, text):
 # ---------------------------------------------------------------------------
 # 1. The freemium teaser: N free anonymous turns, then a login gate
 # ---------------------------------------------------------------------------
-def test_anonymous_free_turns_then_gate(fresh_db, client, monkeypatch):
-    monkeypatch.setenv("FUSION_FREE_ANON_TURNS", "3")
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    remaining = []
-    for i in range(3):
-        r = _anon_turn(client, f"问题 {i}")
-        assert r.status_code == 200, r.get_data(as_text=True)
-        body = r.get_json()
-        assert body["fused"] and body["fused"]["text"]
-        assert body.get("anonymous") is True
-        remaining.append(body["free_remaining"])
-    assert remaining == [2, 1, 0]
-    # the 4th turn is gated
-    r = _anon_turn(client, "问题 4")
-    assert r.status_code == 401
-    assert r.get_json().get("login_required") is True
 
 
 # ---------------------------------------------------------------------------
 # 2. The quota endpoint reports the remaining free turns
 # ---------------------------------------------------------------------------
-def test_fusion_quota_endpoint(fresh_db, client, monkeypatch):
-    monkeypatch.setenv("FUSION_FREE_ANON_TURNS", "3")
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    q0 = client.get("/api/fusion/quota").get_json()
-    assert q0["signed_in"] is False and q0["free_remaining"] == 3
-    _anon_turn(client, "hi")
-    q1 = client.get("/api/fusion/quota").get_json()
-    assert q1["free_remaining"] == 2
 
 
 # ---------------------------------------------------------------------------
