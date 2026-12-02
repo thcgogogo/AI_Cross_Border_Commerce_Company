@@ -1,28 +1,15 @@
-# Tangent AI — 你的 AI 经营分析团队
+# Tangent AI — One person cross border e commerce company framework
 
-**We sell finished business reports, delivered automatically — not AI tools, not
-a platform, not API access.** A boss uploads messy Excel (or doesn't even do
-that); every Monday 08:00 a one-page, source-verified 经营周报 arrives in
-企业微信 and email, branded with their logo. The customer never writes a prompt,
-never picks a model, never sees a token.
-
-Inside, an extensible multi-agent "AI team" does the work: a CEO agent plans
-each job and delegates to specialists (文档分析师, 资料管理员, 数据分析师,
-报告撰写人, 媒体制作人) who share one working memory. The product
-**remembers your company** (a per-account 企业大脑), computes **trends
-deterministically** (no LLM arithmetic — "华东区已连续三周下滑，环比 -12.4%"
-comes from a real engine), makes **every number traceable** to its source file
-and rows, tailors reports by **industry template packs**, and runs as a real
-China-ready SaaS — SMS-verified signups, **Alipay/WeChat Pay** subscriptions,
-fapiao, a 6-step onboarding wizard, and a founder ops dashboard.
-
-**Pricing is flat, never per-token** (免费体验 2 份 / 单次 ¥29 / 基础版 ¥199/月 /
-企业版 ¥599/月). Token costs are internal COGS, watched by a founder-only cost
-console — the customer-facing promise is 成本透明，绝不超支.
+** This is a one person e commerce company framework for cross border e commerce on Amazon and Tik Tok. It covers all the steps from the initial product selection to the final sales report generation. It has been already used by small businesses in Shenzhen, China. 
 
 ---
 
-## Two surfaces: Fusion + Agents
+## Require Inputs
+User should input their desired model provider's API key along with API access to Amazon and Tik Tok. Make sure full access is granted. 
+
+---
+
+## Core Architectures: Fusion + Experience Archetecture 
 
 **Fusion** (`/fusion`) is a public, multi-turn multi-model chatbot: ask a question, several
 models answer, and one fused answer is reconciled from them (when one model is wrong, the
@@ -42,9 +29,10 @@ models see them; `qwen-vl-max` gives a domestic vision path); **organize** with 
 **🛠 Agent mode**, where one model runs a tool loop and **generates real files** (Excel / PDF / PPT
 / Word / SVG) you can download. Attachments are encrypted at rest and account/conversation-scoped.
 
-The report/analytics product described below now lives under the **Agents** section
-(sign-in required): the AI team that turns your Excel into a source-verified weekly
-经营周报. Everything in "The build record" and the moats applies to Agents.
+** Experience Archetecture
+Using Evolve R architecture. It treats experience not as a log to be stored, but as a living architecture that the agent continually builds and draws from. The system runs on a closed loop: during offline self-distillation, the agent reviews its own past trajectories—both wins and losses—and compresses them into a small set of reusable strategic principles. These principles are deduplicated, merged, and scored by how often they actually help, so the experience base stays lean and high-signal. In the online phase, the agent retrieves those principles on demand through a <search_experience> action, letting distilled wisdom shape its reasoning before it ever touches an external knowledge base. 
+
+Then reinforcement learning closes the cycle: trajectories generated under the guidance of these principles are used to update the policy, so the agent learns not just what to do, but when and which experience is worth leaning on. It's a fusion of reflection, retrieval, and reinforcement—all driven by the agent's own interactions rather than an external teacher. 
 
 ---
 
