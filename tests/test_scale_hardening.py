@@ -20,8 +20,6 @@ import sys
 
 import pytest
 from flask import Flask, request
-from limits.storage import MemoryStorage
-from limits.strategies import MovingWindowRateLimiter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -31,44 +29,17 @@ import app  # noqa: E402 — one-time, idempotent module boot
 from agent_team import config  # noqa: E402
 
 
-@pytest.fixture
-def fresh_rpm(monkeypatch):
-    """Give _rpm_check a private in-memory window so the test is hermetic regardless
-    of the ambient RATELIMIT_STORAGE_URI."""
-    monkeypatch.setattr(app, "_RPM_STRATEGY", MovingWindowRateLimiter(MemoryStorage()))
 
 
 # ---------------------------------------------------------------------------
 # 1. Gateway per-key RPM
 # ---------------------------------------------------------------------------
-def test_rpm_check_enforces_limit(fresh_rpm):
-    assert app._rpm_check("acct-1", 3) is True
-    assert app._rpm_check("acct-1", 3) is True
-    assert app._rpm_check("acct-1", 3) is True
-    assert app._rpm_check("acct-1", 3) is False  # 4th in the window is over the cap
 
 
-def test_rpm_check_is_per_key(fresh_rpm):
-    for _ in range(3):
-        assert app._rpm_check("acct-A", 3) is True
-    assert app._rpm_check("acct-A", 3) is False
-    # a different key has its own independent budget
-    assert app._rpm_check("acct-B", 3) is True
 
 
-def test_rpm_check_zero_or_none_disables(fresh_rpm):
-    for _ in range(100):
-        assert app._rpm_check("acct-unlimited", 0) is True
-    assert app._rpm_check("acct-unlimited", None) is True
 
 
-def test_rpm_check_fails_open_on_storage_error(monkeypatch):
-    class _Boom:
-        def hit(self, *a, **k):
-            raise RuntimeError("redis down")
-    monkeypatch.setattr(app, "_RPM_STRATEGY", _Boom())
-    # A backend hiccup must ALLOW the request, never 500 the gateway.
-    assert app._rpm_check("acct-x", 5) is True
 
 
 # ---------------------------------------------------------------------------

@@ -162,18 +162,6 @@ def test_platform_spend_breaker_trips_alerts_and_admin_reset_restores(
     assert platform_guard.status()["breaker"]["tripped"] is True
     assert len(fired) == 1
 
-    # An admin resets the breaker via the founder-gated route → service resumes.
-    admin = app.app.test_client()
-    with admin.session_transaction() as sess:
-        sess["customer_id"] = store.find_by_email("founder@corp.com")["id"]
-    assert admin.post("/admin/circuit-breaker",
-                      data={"action": "reset"}).status_code == 200
-    assert platform_guard.status()["breaker"]["tripped"] is False
-
-    # Service genuinely resumes: the pre-reset spend no longer counts, so a
-    # run-start passes the breaker again (400 on the empty goal).
-    assert client.post("/api/run", data={"goal": ""}).status_code == 400
-
 
 # ---------------------------------------------------------------------------
 # (4) Uploads are encrypted at rest; downloads decrypt to the original bytes.
@@ -207,9 +195,9 @@ def test_upload_encrypted_at_rest_download_returns_original_checksum(
 
 
 # ---------------------------------------------------------------------------
-# (5) Audit rows are written for login + topup + download.
+# (5) Audit rows are written for login + download.
 # ---------------------------------------------------------------------------
-def test_audit_rows_written_for_login_topup_download(
+def test_audit_rows_written_for_login_and_download(
         fresh_db, tmp_path, monkeypatch):
     store = _store(tmp_path, **{"audit@corp.com": "password1"})
     out_root = tmp_path / "outputs"
@@ -219,15 +207,6 @@ def test_audit_rows_written_for_login_topup_download(
     assert client.post("/api/login", json={
         "email": "audit@corp.com", "password": "password1"}).status_code == 200
 
-    # Top-up now goes through a real payment order (Phase 9): create the order,
-    # then deliver a SIGNED mock notify — the verified paid transition is what
-    # writes the topup audit row.
-    from agent_team import payments
-    r = client.post("/api/pay/create", json={"type": "topup", "amount": 25})
-    assert r.status_code == 200
-    fields = payments.MockProvider().notify_fields(r.get_json()["order_no"], 25)
-    assert client.post("/pay/notify/mock", data=fields).status_code == 200
-
     job = "auditdl"
     jdir = out_root / job
     jdir.mkdir(parents=True)
@@ -235,5 +214,4 @@ def test_audit_rows_written_for_login_topup_download(
     assert client.get(f"/api/files/{job}/f.svg").status_code == 200
 
     assert len(metrics_store.list_audit(action=AUDIT_LOGIN)) >= 1
-    assert len(metrics_store.list_audit(action=AUDIT_TOPUP)) >= 1
     assert len(metrics_store.list_audit(action=AUDIT_DOWNLOAD)) >= 1

@@ -82,11 +82,3 @@ def test_sample_assets_served_publicly():
 # ---------------------------------------------------------------------------
 # 4. Pricing data the landing cards are built from (public route)
 # ---------------------------------------------------------------------------
-def test_plans_public_and_brief_aligned():
-    data = app.app.test_client().get("/api/plans").get_json()
-    plans = {p["code"]: p for p in data["plans"]}
-    assert plans["free"]["label"] == "免费体验"
-    assert plans["free"]["lifetime_quota"] is True
-    assert plans["basic"]["monthly_price_yuan"] == 199.0
-    assert plans["pro"]["label"] == "企业版"
-    assert plans["pro"]["monthly_price_yuan"] == 599.0

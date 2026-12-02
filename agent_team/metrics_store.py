@@ -121,6 +121,11 @@ from .models import (
     SettlementReport,
     ARReport,
     ARFlag,
+    MIWatchlist,
+    MIIntelPool,
+    MIReport,
+    CashPositionSettings,
+    CashPositionReport,
     CrossBorderReport,
     CrossBorderFlag,
     CB_FLAG_OPEN,
@@ -2642,6 +2647,187 @@ def list_settlement_reports(company_id, limit=60):
         return [_settlement_report_to_dict(r) for r in rows]
 
 
+# ---------------------------------------------------------------------------
+# 市场情报周报 — watchlist (the paid input) + the shared weekly pool + per-customer reports
+# ---------------------------------------------------------------------------
+_MI_LIST_FIELDS = ("platforms", "markets", "competitors", "keywords")
+
+
+def _mi_watchlist_to_dict(row):
+    if row is None:
+        return None
+    def _load(v):
+        try:
+            return json.loads(v) if v else []
+        except ValueError:
+            return []
+    return {
+        "id": row.id, "company_id": row.company_id,
+        "platforms": _load(row.platforms), "markets": _load(row.markets),
+        "competitors": _load(row.competitors), "keywords": _load(row.keywords),
+        "category": row.category or "", "active": bool(row.active),
+        "updated_at": _iso(row.updated_at),
+    }
+
+
+def get_mi_watchlist(company_id):
+    """This company's 市场情报 watchlist (the report's input), or None if unset."""
+    if not company_id:
+        return None
+    with db.session_scope() as s:
+        row = s.query(MIWatchlist).filter_by(company_id=company_id).one_or_none()
+        return _mi_watchlist_to_dict(row)
+
+
+def save_mi_watchlist(company_id, watchlist):
+    """Upsert this company's watchlist. List fields are stored as JSON; `category` is a
+    plain string; `active` defaults to True. Returns the saved dict."""
+    if not company_id:
+        return None
+    wl = watchlist or {}
+    with db.session_scope() as s:
+        row = (s.query(MIWatchlist).filter_by(company_id=company_id)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = MIWatchlist(company_id=company_id)
+            s.add(row)
+        for f in _MI_LIST_FIELDS:
+            vals = wl.get(f)
+            if isinstance(vals, str):
+                vals = [x.strip() for x in vals.split(",") if x.strip()]
+            setattr(row, f, json.dumps([str(x).strip() for x in (vals or [])
+                                        if str(x).strip()], ensure_ascii=False))
+        row.category = (wl.get("category") or "").strip()[:128]
+        if "active" in wl:
+            row.active = bool(wl.get("active"))
+        row.updated_at = datetime.utcnow()
+        s.flush()
+        return _mi_watchlist_to_dict(row)
+
+
+def list_active_mi_watchlists():
+    """ALL active watchlists across accounts — what the weekly collection job enumerates
+    to build the deduped (platform×market×category) query universe + the per-customer fan-out.
+    Each dict includes company_id + account-resolved fields for the run."""
+    with db.session_scope() as s:
+        rows = (s.query(MIWatchlist).filter_by(active=True)
+                .order_by(MIWatchlist.company_id.asc()).all())
+        return [_mi_watchlist_to_dict(r) for r in rows]
+
+
+def get_company_account_email(company_id):
+    """The owning account's email for a company (companies key on account_email, no FK).
+    Used by the weekly 市场情报 fan-out to resolve the customer for billing + delivery."""
+    if not company_id:
+        return None
+    with db.session_scope() as s:
+        row = s.query(Company).filter_by(id=company_id).one_or_none()
+        return (row.account_email if row else None)
+
+
+def upsert_mi_pool(period_label, pool):
+    """Store (or replace) the SHARED weekly intel pool for an ISO week. `pool` is the
+    engine output dict; serialized to items_json. Returns the period_label."""
+    if not period_label:
+        return None
+    payload = json.dumps(pool or {}, ensure_ascii=False)
+    with db.session_scope() as s:
+        row = (s.query(MIIntelPool).filter_by(period_label=period_label)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = MIIntelPool(period_label=period_label)
+            s.add(row)
+        row.items_json = payload
+        row.status = "ready"
+        row.query_plan_version = (pool or {}).get("query_plan_version")
+        row.collected_at = datetime.utcnow()
+        s.flush()
+        return period_label
+
+
+def get_latest_mi_pool():
+    """The most recently collected weekly pool (the engine output dict), or None. Used by
+    on-demand '立即生成' so a customer report reuses the week's single collection."""
+    with db.session_scope() as s:
+        row = s.query(MIIntelPool).order_by(MIIntelPool.id.desc()).first()
+        if row is None or not row.items_json:
+            return None
+        try:
+            return json.loads(row.items_json)
+        except ValueError:
+            return None
+
+
+def get_mi_pool(period_label):
+    if not period_label:
+        return None
+    with db.session_scope() as s:
+        row = s.query(MIIntelPool).filter_by(period_label=period_label).one_or_none()
+        if row is None or not row.items_json:
+            return None
+        try:
+            return json.loads(row.items_json)
+        except ValueError:
+            return None
+
+
+def _mi_report_to_dict(r):
+    if r is None:
+        return None
+    try:
+        payload = json.loads(r.summary_json) if r.summary_json else {}
+    except ValueError:
+        payload = {}
+    return {
+        "id": r.id, "run_id": r.run_id, "company_id": r.company_id,
+        "period_label": r.period_label or "",
+        "highlight_count": payload.get("highlight_count", 0),
+        "deadline_count": payload.get("deadline_count", 0),
+        "kept_count": payload.get("kept_count", 0),
+        "source_rows": payload.get("source_rows") or [],
+        "report_markdown": payload.get("report_markdown") or "",
+        "created_at": _iso(r.created_at),
+    }
+
+
+def save_mi_report(company_id, run_id, payload, *, account_id=None, period_label=None):
+    """Upsert one 市场情报周报 run's result (keyed company_id+run_id). `payload` is the
+    customer-safe report dict (markdown + source_rows + counts — no ¥/model/token)."""
+    if not (company_id and run_id):
+        return None
+    blob = json.dumps(payload or {}, ensure_ascii=False)
+    with db.session_scope() as s:
+        row = (s.query(MIReport).filter_by(company_id=company_id, run_id=run_id)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = MIReport(company_id=company_id, run_id=run_id)
+            s.add(row)
+        row.account_id = account_id
+        row.period_label = period_label or (payload or {}).get("period_label")
+        row.summary_json = blob
+        s.flush()
+        return _mi_report_to_dict(row)
+
+
+def get_mi_report(company_id, run_id):
+    """One 市场情报周报 result as a customer-safe dict, ownership-filtered. None if missing."""
+    if not (company_id and run_id):
+        return None
+    with db.session_scope() as s:
+        row = s.query(MIReport).filter_by(company_id=company_id, run_id=run_id).one_or_none()
+        return _mi_report_to_dict(row)
+
+
+def list_mi_reports(company_id, limit=60):
+    """This account's 市场情报周报 history, newest first."""
+    if not company_id:
+        return []
+    with db.session_scope() as s:
+        rows = (s.query(MIReport).filter_by(company_id=company_id)
+                .order_by(MIReport.id.desc()).limit(int(limit)).all())
+        return [_mi_report_to_dict(r) for r in rows]
+
+
 def _settlement_exc_to_dict(e):
     try:
         detail = (json.loads(e.detail_json) if e.detail_json else {}).get("detail", "")
@@ -3148,6 +3334,174 @@ def classify_crossborder_flag(company_id, flag_id, label):
         return _crossborder_flag_to_dict(e)
 
 
+# ---------------------------------------------------------------------------
+# 现金位置 / 资金跑道 — the forward cash capstone (a READ-ONLY consumer of the 跨境财务 hub).
+# latest_settlement_summary is an additive read over already-persisted 对账 summary_json; it
+# changes NO existing settlement code or behavior. Settings (assumptions/manual inputs the hub
+# cannot know) + per-run reports get their own dedicated tables.
+# ---------------------------------------------------------------------------
+def latest_settlement_summary(company_id, period_label=None, platform=None):
+    """The newest 对账 run's FULL summary blob for the 现金位置 capstone:
+    {summary, attributions, orders, bridge, platform, period_label, created_at}, or None when
+    no 对账 has run (graceful — the capstone degrades to a data-completeness notice). Additive
+    read-only over the already-persisted SettlementReport.summary_json; mirrors
+    read_reconciled_received / latest_settlement_orders and touches no settlement code."""
+    if not company_id:
+        return None
+    with db.session_scope() as s:
+        q = s.query(SettlementReport).filter_by(company_id=company_id)
+        if period_label:
+            q = q.filter_by(period_label=period_label)
+        if platform:
+            q = q.filter_by(platform=platform)
+        row = q.order_by(SettlementReport.id.desc()).first()
+        if row is None:
+            return None
+        try:
+            blob = json.loads(row.summary_json) if row.summary_json else {}
+        except ValueError:
+            blob = {}
+        return {
+            "summary": blob.get("summary") or {},
+            "attributions": blob.get("attributions") or [],
+            "orders": blob.get("orders") or [],
+            "bridge": blob.get("bridge") or {},
+            "platform": row.platform or "",
+            "period_label": row.period_label or "",
+            "created_at": _iso(row.created_at),
+        }
+
+
+_CASH_JSON_FIELDS = ("assumptions", "manual_inputs", "prefs")
+
+
+def _cash_settings_to_dict(row):
+    if row is None:
+        return None
+
+    def _load(v):
+        try:
+            d = json.loads(v) if v else {}
+        except ValueError:
+            d = {}
+        return d if isinstance(d, dict) else {}
+
+    return {
+        "id": row.id, "company_id": row.company_id,
+        "assumptions": _load(row.assumptions),
+        "manual_inputs": _load(row.manual_inputs),
+        "prefs": _load(row.prefs),
+        "active": bool(row.active),
+        "updated_at": _iso(row.updated_at),
+    }
+
+
+def get_cash_settings(company_id):
+    """This company's 现金位置 settings (editable assumptions + manual inputs + prefs), or None
+    if never set. The cash capstone falls back to cash_templates PROVISIONAL defaults when None."""
+    if not company_id:
+        return None
+    with db.session_scope() as s:
+        row = s.query(CashPositionSettings).filter_by(company_id=company_id).one_or_none()
+        return _cash_settings_to_dict(row)
+
+
+def save_cash_settings(company_id, settings):
+    """Upsert this company's 现金位置 settings. Only the JSON blobs present in `settings`
+    (assumptions / manual_inputs / prefs) are replaced — a partial update preserves the rest.
+    `active` toggles scheduled-cadence opt-in. Returns the saved dict. Mirrors save_mi_watchlist."""
+    if not company_id:
+        return None
+    data = settings or {}
+    with db.session_scope() as s:
+        row = (s.query(CashPositionSettings).filter_by(company_id=company_id)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = CashPositionSettings(company_id=company_id)
+            s.add(row)
+        for f in _CASH_JSON_FIELDS:
+            if f in data:
+                blob = data.get(f)
+                setattr(row, f, json.dumps(blob if isinstance(blob, dict) else {},
+                                           ensure_ascii=False))
+        if "active" in data:
+            row.active = bool(data.get("active"))
+        row.updated_at = datetime.utcnow()
+        s.flush()
+        return _cash_settings_to_dict(row)
+
+
+def list_active_cash_settings():
+    """All accounts opted into scheduled 现金位置 delivery (active=True) — what the cadence job
+    enumerates. Each dict includes company_id + the blobs for the run."""
+    with db.session_scope() as s:
+        rows = (s.query(CashPositionSettings).filter_by(active=True)
+                .order_by(CashPositionSettings.company_id.asc()).all())
+        return [_cash_settings_to_dict(r) for r in rows]
+
+
+def _cash_report_to_dict(r):
+    try:
+        blob = json.loads(r.summary_json) if r.summary_json else {}
+    except ValueError:
+        blob = {}
+    return {
+        "id": r.id, "run_id": r.run_id, "company_id": r.company_id,
+        "period_label": r.period_label or "", "bridge_ok": bool(r.bridge_ok),
+        "summary": blob.get("summary") or {},
+        "position": blob.get("position") or {},
+        "runway": blob.get("runway") or {},
+        "crunch": blob.get("crunch"),
+        "data_completeness": blob.get("data_completeness") or {},
+        "assumptions": blob.get("assumptions") or {},
+        "source_rows": blob.get("source_rows") or [],
+        "created_at": _iso(r.created_at),
+    }
+
+
+def save_cash_report(company_id, run_id, result, *, account_id=None, period_label=None):
+    """Upsert one 现金位置/资金跑道 run's result (keyed company_id+run_id). `result` is the
+    cash_position_engine output dict. Returns the saved report dict. Mirrors save_settlement_report."""
+    if not company_id or not run_id:
+        return None
+    result = result or {}
+    bridge = result.get("bridge") or {}
+    payload = json.dumps(result, ensure_ascii=False)
+    with db.session_scope() as s:
+        row = (s.query(CashPositionReport)
+               .filter_by(company_id=company_id, run_id=run_id)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = CashPositionReport(company_id=company_id, run_id=run_id)
+            s.add(row)
+        row.account_id = account_id
+        row.period_label = period_label or (result.get("summary") or {}).get("period_label")
+        row.summary_json = payload
+        row.bridge_ok = bool(bridge.get("ok", True))
+        s.flush()
+        return _cash_report_to_dict(row)
+
+
+def get_cash_report(company_id, run_id):
+    """One 现金位置 result as a customer-safe dict (no ¥ COGS stored here), ownership-filtered."""
+    if not company_id or not run_id:
+        return None
+    with db.session_scope() as s:
+        row = (s.query(CashPositionReport)
+               .filter_by(company_id=company_id, run_id=run_id).one_or_none())
+        return _cash_report_to_dict(row) if row is not None else None
+
+
+def list_cash_reports(company_id, limit=60):
+    """This account's 现金位置 history, newest first."""
+    if not company_id:
+        return []
+    with db.session_scope() as s:
+        rows = (s.query(CashPositionReport).filter_by(company_id=company_id)
+                .order_by(CashPositionReport.id.desc()).limit(int(limit)).all())
+        return [_cash_report_to_dict(r) for r in rows]
+
+
 # ---- 催收 (dunning) sent-state — the no-double-dun machinery -----------------
 def _dunning_to_dict(m):
     try:
@@ -3281,6 +3635,74 @@ def set_dunning_state(company_id, message_id, state, *, channel=None, delivery_i
                 m.delivery_id = int(delivery_id)
         m.state = state
         m.updated_at = now
+        return _dunning_to_dict(m)
+
+
+def claim_dunning_for_send(company_id, message_id):
+    """Atomically CLAIM a draft for sending so two concurrent /send requests can't both
+    deliver (the no-double-dun guarantee). Under the row lock: if the message is already
+    sent/claimed, refuse; otherwise stamp state=SENT + sent_at to claim it before any
+    network send happens. The caller MUST then either finalize_dunning_sent() on a
+    successful delivery, or release_dunning_claim() if delivery fails (so a human can
+    retry). Returns {"already_sent": True} if lost the race, {"claimed": True,
+    "prior_state": ..., "message": {...}} on a successful claim, or None if not found."""
+    if not company_id or not message_id:
+        return None
+    with db.session_scope() as s:
+        m = (s.query(DunningMessage)
+             .filter_by(id=message_id, company_id=company_id)
+             .with_for_update().one_or_none())
+        if m is None:
+            return None
+        if m.state == DUNNING_STATE_SENT or m.sent_at is not None:
+            return {"already_sent": True}
+        now = datetime.utcnow()
+        prior_state = m.state
+        if m.approved_at is None:
+            m.approved_at = now
+        m.sent_at = now
+        m.state = DUNNING_STATE_SENT
+        m.updated_at = now
+        return {"claimed": True, "prior_state": prior_state,
+                "message": _dunning_to_dict(m)}
+
+
+def finalize_dunning_sent(company_id, message_id, *, channel=None, delivery_id=None):
+    """Attach the delivery channel + id after a CLAIMED send succeeded. The row is
+    already SENT (claimed); this only records how/where it went out."""
+    if not company_id or not message_id:
+        return None
+    with db.session_scope() as s:
+        m = (s.query(DunningMessage)
+             .filter_by(id=message_id, company_id=company_id)
+             .with_for_update().one_or_none())
+        if m is None:
+            return None
+        if channel:
+            m.channel = channel[:16]
+        if delivery_id is not None:
+            m.delivery_id = int(delivery_id)
+        m.updated_at = datetime.utcnow()
+        return _dunning_to_dict(m)
+
+
+def release_dunning_claim(company_id, message_id, prior_state):
+    """Revert a claim when the delivery FAILED, restoring the pre-claim state and
+    clearing sent_at so the human can retry. Never demotes an already-finalized send."""
+    if not company_id or not message_id:
+        return None
+    with db.session_scope() as s:
+        m = (s.query(DunningMessage)
+             .filter_by(id=message_id, company_id=company_id)
+             .with_for_update().one_or_none())
+        if m is None:
+            return None
+        m.sent_at = None
+        m.delivery_id = None
+        m.state = prior_state if prior_state in (
+            DUNNING_STATE_DRAFT, DUNNING_STATE_EDITED,
+            DUNNING_STATE_APPROVED, DUNNING_STATE_DISMISSED) else DUNNING_STATE_APPROVED
+        m.updated_at = datetime.utcnow()
         return _dunning_to_dict(m)
 
 

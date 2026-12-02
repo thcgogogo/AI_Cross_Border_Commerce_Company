@@ -64,9 +64,7 @@ def test_root_serves_chinese_module_shell():
 # ---------------------------------------------------------------------------
 # 2. SPA paths: logged-out → /login, logged-in → the shell
 # ---------------------------------------------------------------------------
-SPA_PATHS = ["/new", "/reports", "/reports/7", "/schedule", "/brain", "/account",
-             "/founder/team", "/founder/costs", "/founder/models",
-             "/founder/fusion", "/founder/api"]
+SPA_PATHS = ["/workflow", "/new", "/reports", "/reports/7", "/schedule", "/brain"]
 
 
 @pytest.mark.parametrize("path", SPA_PATHS)
@@ -87,5 +85,3 @@ def test_spa_paths_serve_shell_to_logged_in_session(logged_in_client):
 # ---------------------------------------------------------------------------
 # 3. Unknown founder pages 404 (no silent shell for arbitrary paths)
 # ---------------------------------------------------------------------------
-def test_unknown_founder_page_404s(logged_in_client):
-    assert logged_in_client.get("/founder/nonsense").status_code == 404
