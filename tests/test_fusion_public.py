@@ -9,8 +9,7 @@ log in to continue. The full authenticated, multi-turn, per-conversation-memory 
   - GET /api/fusion/quota reports the remaining free turns,
   - anonymous turns persist NOTHING (no conversation/message rows),
   - the conversation-memory routes still require login (401),
-  - /api/fusion/models stays public with NO pricing,
-  - metered spend still feeds the platform breaker (which refuses anonymous runs too).
+  - /api/fusion/models stays public with NO pricing.
 
 Network-free: providers.gateway_chat is monkeypatched. Run from the project root:
 
@@ -27,7 +26,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import app  # noqa: E402 — one-time, idempotent module boot
-from agent_team import config, db, platform_guard  # noqa: E402
+from agent_team import config, db  # noqa: E402
 
 
 @pytest.fixture
@@ -101,28 +100,3 @@ def test_fusion_models_endpoint_has_no_pricing(client):
         assert set(m) == {"id", "label", "provider", "provider_label", "tier", "available", "vision", "search"}
         for priced in ("input_per_mtok", "output_per_mtok", "price"):
             assert priced not in m
-
-
-# ---------------------------------------------------------------------------
-# 6. Cost guard — the breaker refuses anonymous runs when tripped
-# ---------------------------------------------------------------------------
-def test_spend_feeds_breaker(fresh_db, monkeypatch):
-    from agent_team import metrics_store
-    from datetime import datetime, timezone
-    monkeypatch.setenv("PLATFORM_HOURLY_CAP_YUAN", "0.01")
-    platform_guard.record_spend("deepseek", 1.0, account_id=None)
-    hour_start = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    assert metrics_store.sum_platform_spend(hour_start) >= 1.0
-    allowed, reason = platform_guard.check()
-    assert allowed is False and reason
-
-
-def test_breaker_refuses_anonymous_chat(fresh_db, client, monkeypatch):
-    # Within the free quota, but the breaker is tripped → 503 (not a free answer).
-    monkeypatch.setenv("FUSION_FREE_ANON_TURNS", "3")   # enable the teaser (default is now 0)
-    monkeypatch.setattr(app.platform_guard, "check",
-                        lambda *a, **k: (False, "系统繁忙，请稍后再试"))
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    r = _anon_turn(client, "hi")
-    assert r.status_code == 503
-    assert "系统繁忙" in r.get_json()["error"]

@@ -1,4 +1,4 @@
-"""应收账款 /api/ar/* — HTTP surface: auth, ownership, customer-safe, quota, send.
+"""应收账款 /api/ar/* — HTTP surface: auth, ownership, customer-safe, send.
 
 Hermetic (no network); the model call is faked but still bills the real per-account
 path. Mirrors the 对账 route tests. SMS is out of scope; email send is mocked.
@@ -149,17 +149,6 @@ def test_ar_flags_classify_and_ledger(fresh_db, tmp_path):
     led = ca.get(f"/api/ar/ledger/{run_id}")
     assert led.status_code == 200
     assert "spreadsheetml" in led.headers["Content-Type"] and led.data[:2] == b"PK"
-
-
-# ---------------------------------------------------------------------------
-# Quota fold
-# ---------------------------------------------------------------------------
-def test_ar_folds_into_report_quota(fresh_db, monkeypatch):
-    monkeypatch.setenv("REPORT_QUOTA_ENABLED", "1")
-    cid = ms.get_or_create_company("boss@corp.com")
-    ms.create_run(cid, "经营周报")
-    ms.create_run(cid, "应收", kind=RUN_KIND_AR)
-    assert ms.count_runs_this_month(cid) == 2 and ms.count_runs_total(cid) == 2
 
 
 # ---------------------------------------------------------------------------

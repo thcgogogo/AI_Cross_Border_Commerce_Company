@@ -83,9 +83,9 @@ class ReportScheduler:
         for name, (func, cron) in self._system_jobs.items():
             self._add_system_locked(name, func, cron)
 
-    # -- built-in maintenance jobs (Phase 9) ---------------------------------
+    # -- built-in system jobs -------------------------------------------------
     def add_system_job(self, name, func, cron_expr):
-        """Register a built-in job (e.g. the subscription billing tick) that
+        """Register a built-in job (e.g. the daily 市场情报 collection) that
         SURVIVES reload(). Idempotent per `name`; safe before or after start()."""
         with self._lock:
             self._system_jobs[name] = (func, cron_expr)

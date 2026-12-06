@@ -6,9 +6,9 @@ per-account path):
   • the deterministic cash_position_engine — week roll, locked-vs-available split, multi-
     currency/FX, crunch detection, committed-inflow scheduling from the hub, data-completeness/
     staleness, graceful degradation, bridge self-audit;
-  • the /api/cash/* HTTP surface — plan-gating (basic+pro, free blocked), a full threaded run
-    that CONSUMES a seeded settlement report READ-ONLY, customer-safe payload, ownership, and the
-    run folding OUT of the report quota (RUN_KIND_CASH_POSITION).
+  • the /api/cash/* HTTP surface — sign-in required (no plan gate), a full threaded run that
+    CONSUMES a seeded settlement report READ-ONLY, customer-safe payload, ownership, and the run
+    recorded as RUN_KIND_CASH_POSITION.
 """
 import datetime
 import os
@@ -25,8 +25,7 @@ import app  # noqa: E402
 from agent_team import (cash_position_engine as eng, cash_position_orchestrator,  # noqa: E402
                         cash_templates as tpl, config, db, metrics_store as ms)
 from agent_team.customers import CustomerStore  # noqa: E402
-from agent_team.models import (QUOTA_RUN_KINDS, RUN_KIND_CASH_POSITION,  # noqa: E402
-                               RUN_KIND_RECON)
+from agent_team.models import RUN_KIND_CASH_POSITION, RUN_KIND_RECON  # noqa: E402
 
 AS_OF = datetime.date(2026, 6, 22)
 
@@ -205,10 +204,6 @@ def _login(store, email):
     return client
 
 
-def _paid(monkeypatch, plan="pro"):
-    monkeypatch.setattr(ms, "effective_plan", lambda *a, **k: (plan, None, False))
-
-
 class _FakeCashRouter:
     """The cash writer returns one-page markdown prose; the engine owns the numbers."""
     REPLY = ("# 现金位置与资金跑道\n\n## 核心结论\n- 可动用现金与在途已分开列示。\n"
@@ -255,15 +250,17 @@ def test_settings_get_requires_login(fresh_db, tmp_path):
     assert app.app.test_client().get("/api/cash/settings").status_code == 401
 
 
-def test_settings_save_requires_paid_plan(fresh_db, tmp_storage, tmp_path):
-    store = _store(tmp_path, **{"free@co.com": "pw"})   # free plan by default
-    r = _login(store, "free@co.com").post("/api/cash/settings",
-                                          json={"assumptions": {"buffer_cny": 1}})
-    assert r.status_code == 402
+def test_settings_save_needs_only_sign_in(fresh_db, tmp_storage, tmp_path):
+    # No plan gate: a fresh account saves its 现金位置 settings straight away.
+    store = _store(tmp_path, **{"new@co.com": "pw"})
+    r = _login(store, "new@co.com").post("/api/cash/settings",
+                                         json={"assumptions": {"buffer_cny": 1}})
+    assert r.status_code == 200
+    anon = app.app.test_client().post("/api/cash/settings", json={})
+    assert anon.status_code == 401
 
 
 def test_settings_roundtrip(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _paid(monkeypatch, "basic")     # basic ALSO has the feature
     store = _store(tmp_path, **{"boss@co.com": "pw"})
     c = _login(store, "boss@co.com")
     r = c.post("/api/cash/settings", json={
@@ -279,13 +276,11 @@ def test_settings_roundtrip(fresh_db, tmp_storage, tmp_path, monkeypatch):
     assert got["active"] is True
 
 
-def test_run_requires_paid_plan(fresh_db, tmp_storage, tmp_path):
-    store = _store(tmp_path, **{"free@co.com": "pw"})
-    assert _login(store, "free@co.com").post("/api/cash/run").status_code == 402
+def test_run_requires_sign_in(fresh_db, tmp_storage, tmp_path):
+    assert app.app.test_client().post("/api/cash/run").status_code == 401
 
 
 def test_full_cash_run_consumes_hub(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _paid(monkeypatch, "pro")
     monkeypatch.setattr(cash_position_orchestrator, "ModelRouter", _FakeCashRouter)
     store = _store(tmp_path, **{"boss@co.com": "pw"})
     cid = ms.get_or_create_company("boss@co.com", company_name="boss")
@@ -313,14 +308,12 @@ def test_full_cash_run_consumes_hub(fresh_db, tmp_storage, tmp_path, monkeypatch
     assert out["runway"]["weekly"], "expected a week-by-week runway"
     assert "现金位置" in (out["final_report"] or "")
 
-    # recorded as a cash_position run that does NOT consume report quota
+    # recorded as a cash_position run
     run = ms.get_run(run_id)
     assert run["kind"] == RUN_KIND_CASH_POSITION
-    assert RUN_KIND_CASH_POSITION not in QUOTA_RUN_KINDS
 
 
 def test_result_ownership(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _paid(monkeypatch, "pro")
     monkeypatch.setattr(cash_position_orchestrator, "ModelRouter", _FakeCashRouter)
     store = _store(tmp_path, **{"a@co.com": "pw", "b@co.com": "pw"})
     a = _login(store, "a@co.com")
@@ -331,7 +324,6 @@ def test_result_ownership(fresh_db, tmp_storage, tmp_path, monkeypatch):
 
 
 def test_payload_carries_no_machinery(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _paid(monkeypatch, "pro")
     monkeypatch.setattr(cash_position_orchestrator, "ModelRouter", _FakeCashRouter)
     store = _store(tmp_path, **{"boss@co.com": "pw"})
     c = _login(store, "boss@co.com")
@@ -462,7 +454,7 @@ def test_scenario_rebate_delay_shifts_pipeline():
 
 
 # ===========================================================================
-# Phase 2 — solver/scenario routes (synchronous, no run row, gated)
+# Phase 2 — solver/scenario routes (synchronous, no run row, sign-in required)
 # ===========================================================================
 def _company_run_count(company_id):
     from agent_team.models import Run
@@ -470,14 +462,13 @@ def _company_run_count(company_id):
         return s.query(Run).filter_by(company_id=company_id).count()
 
 
-def test_solve_requires_paid_plan(fresh_db, tmp_storage, tmp_path):
-    store = _store(tmp_path, **{"free@co.com": "pw"})
-    assert _login(store, "free@co.com").post("/api/cash/solve", json={}).status_code == 402
-    assert _login(store, "free@co.com").post("/api/cash/scenario", json={}).status_code == 402
+def test_solve_and_scenario_require_sign_in(fresh_db, tmp_storage, tmp_path):
+    anon = app.app.test_client()
+    assert anon.post("/api/cash/solve", json={}).status_code == 401
+    assert anon.post("/api/cash/scenario", json={}).status_code == 401
 
 
 def test_solve_is_synchronous_and_creates_no_run(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _paid(monkeypatch, "pro")
     store = _store(tmp_path, **{"boss@co.com": "pw"})
     cid = ms.get_or_create_company("boss@co.com", company_name="boss")
     _seed_settlement(cid)
@@ -496,7 +487,6 @@ def test_solve_is_synchronous_and_creates_no_run(fresh_db, tmp_storage, tmp_path
 
 
 def test_scenario_route_returns_baseline_vs_scenario(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _paid(monkeypatch, "basic")
     store = _store(tmp_path, **{"boss@co.com": "pw"})
     cid = ms.get_or_create_company("boss@co.com", company_name="boss")
     _seed_settlement(cid)

@@ -50,7 +50,6 @@ from agent_team import config  # noqa: E402 — first, so .env loads before the 
 config.load_env()
 
 from agent_team import (  # noqa: E402
-    alerts,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -63,11 +62,9 @@ from agent_team import (  # noqa: E402
     fusion_attachments,
     helpdocs,
     industry_packs,
-    lifecycle,
     market_intel_engine,
     metrics_store,
     onboarding,
-    platform_guard,
     providers,
     security,
     settlement_templates,
@@ -79,11 +76,9 @@ from agent_team.customers import CustomerStore
 from agent_team.file_tools import parse_file
 from agent_team.memory import SharedMemory
 from agent_team.models import (
-    AUDIT_ADMIN,
     AUDIT_DOWNLOAD,
     AUDIT_LOGIN,
     AUDIT_PASSWORD_CHANGE,
-    AUDIT_TOPUP,
     CODE_RESET,
     CODE_SIGNUP,
     DELIVERY_FAILED,
@@ -92,19 +87,10 @@ from agent_team.models import (
     DUNNING_STATE_DISMISSED,
     DUNNING_STATE_SENT,
     DUNNING_TIER_HANDOFF,
-    FAPIAO_ISSUED,
-    FAPIAO_REJECTED,
-    FAPIAO_REQUESTED,
     ONBOARDING_COMPLETED,
     ONBOARDING_LAST_STEP,
     ONBOARDING_SKIPPED,
     ONBOARDING_STARTED,
-    ORDER_CREATED,
-    ORDER_PAID,
-    ORDER_SINGLE_REPORT,
-    ORDER_SUBSCRIPTION,
-    ORDER_TOPUP,
-    QUOTA_RUN_KINDS,
     RUN_FAILED,
     RUN_KIND_CASH_POSITION,
     RUN_KIND_DEVICE,
@@ -302,8 +288,6 @@ _RPM_STORAGE = storage_from_string(config.ratelimit_storage_uri())
 _RPM_STRATEGY = MovingWindowRateLimiter(_RPM_STORAGE)
 
 
-
-
 # ---------------------------------------------------------------------------
 # Observability (Phase 7): error tracking (Sentry) + structured request logging
 # ---------------------------------------------------------------------------
@@ -429,12 +413,6 @@ def _request_log(response):
         }, ensure_ascii=False))
     response.headers["X-Request-Id"] = getattr(g, "request_id", "") or ""
     return response
-
-
-# First-party analytics (founder-only). Static assets serve at root
-# (static_url_path=""), so exclude them by file-extension, not request.endpoint.
-
-
 
 
 # Keep running jobs in memory so /api/status is instant. We also persist every
@@ -578,20 +556,14 @@ def _save_model_overrides():
         pass
 
 
-def _agents_payload(admin=False):
-    """The org chart for the UI. `name_cn` is the customer-facing Chinese role
-    name (redesign B1) — the restyled live feed shows it instead of the English
-    title. `model` (the EFFECTIVE model — UI pick wins) is machinery: the raw
-    "claude-..." ids ride along only for a founder session (Phase 8 A2
-    follow-up); the customer feed needs the rest of the row, never the model."""
-    rows = []
-    for a in config.AGENTS:
-        row = {"id": a["id"], "name": a["name"], "title": a["title"],
-               "name_cn": a.get("name_cn", ""), "reports_to": a["reports_to"]}
-        if admin:
-            row["model"] = config.effective_model(a["id"])
-        rows.append(row)
-    return rows
+def _agents_payload():
+    """The org chart for the UI. `name_cn` is the Chinese role name the live feed
+    shows; `model` is the EFFECTIVE model (a per-agent override wins over the
+    default and the domestic preset)."""
+    return [{"id": a["id"], "name": a["name"], "title": a["title"],
+             "name_cn": a.get("name_cn", ""), "reports_to": a["reports_to"],
+             "model": config.effective_model(a["id"])}
+            for a in config.AGENTS]
 
 
 _load_model_overrides()
@@ -756,11 +728,8 @@ def spa_page(run_id=None, tab=None):
 
 @app.route("/api/agents")
 def agents():
-    """The org chart, used by the UI to draw the team. Reachable by every
-    session — the customer report feed needs id/name/title/name_cn/reports_to
-    to label the live feed — but the per-agent model ids are machinery and are
-    stripped for everyone but the founder (Phase 8 A2 follow-up)."""
-    return jsonify(_agents_payload(admin=_is_admin(_current_customer())))
+    """The org chart, used by the UI to draw the team and label the live feed."""
+    return jsonify(_agents_payload())
 
 
 # ---------------------------------------------------------------------------
@@ -776,55 +745,20 @@ def agents():
 # — never a dict dump, which would leak `model` and any ¥ rates riding on the dict.
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 @app.route("/api/meta")
 def meta():
-    """Product identity + the copy knobs every customer surface needs.
-
-    Phase 10 (DoD sweep) — the model-function catalog metadata (kinds with
-    their "per 1M tokens" unit labels, kind_order), the US$→¥ conversion rate
-    and the trial's internal cost cap (START_BALANCE_CNY — the brief says
-    "never displayed") are machinery: only the founder 模型与定价 page reads
-    them (state.js kindMeta/kindLabel + founder/models.js), so they ride along
-    for founder sessions only and never reach a customer's devtools."""
-    payload = {
-        # Redesign B1 — product identity + the zero-prompt report templates, so
-        # every customer-facing surface brands and composes goals from config.
+    """Product identity + the copy knobs every surface needs."""
+    return jsonify({
         "product_name": config.product_name(),
         "product_tagline": config.product_tagline(),
         "product_byline": config.product_byline(),
         "report_goal_templates": config.REPORT_GOAL_TEMPLATES,
-        # Landing/pricing copy (purchasable from Phase 7 / B4 on).
-        "single_report_price_yuan": config.SINGLE_REPORT_PRICE_YUAN,
-        "currency": config.CURRENCY,
-        "currency_symbol": config.CURRENCY_SYMBOL,
         # So the sign-up/reset UI knows whether to ask for a phone + SMS code.
         "phone_verification": config.phone_verification_required(),
-        # Phase 10 — the 联系支持 popup's contact targets (both may be "").
+        # The 联系支持 popup's contact targets (both may be "").
         "support_email": config.support_email(),
         "support_qr_url": config.support_wechat_qr_url(),
-    }
-    if _is_admin(_current_customer()):
-        payload.update({
-            "usd_to_cny": config.USD_TO_CNY,
-            "start_balance_cny": config.START_BALANCE_CNY,
-            "kinds": config.KINDS,
-            "kind_order": config.KIND_ORDER,
-        })
-    return jsonify(payload)
-
-
+    })
 
 
 @app.route("/api/industries")
@@ -835,82 +769,9 @@ def industries():
     return jsonify(industry_packs.available_industries())
 
 
-
-
 # ---------------------------------------------------------------------------
 # Start a run
 # ---------------------------------------------------------------------------
-def _plan_gate(customer):
-    """B8 (redesign Phase 7) — THE billing decision for starting a billable run.
-    Returns (allowed, message, code); code ∈ {None, "locked", "no_balance",
-    "quota"} so the scheduled path can map skips to distinct last_status values.
-
-    The contract (brief: flat pricing, never per-token; plan §6 B8):
-      - a past_due subscription → LOCKED for everyone (data export stays open —
-        those are separate routes this gate never touches);
-      - FREE accounts (no active plan) stay BALANCE-gated on top of their
-        2-lifetime quota: START_BALANCE_CNY is the trial's invisible internal
-        cost cap, never displayed — so the refusal copy sells the upgrade and
-        never mentions ¥;
-      - SUBSCRIBERS (basic/pro) are gated by plan quota ONLY. The ¥ balance is
-        ignored — a ¥199/月 customer must never hit a 402 because the invisible
-        demo credit ran out. Cost is still metered per run (spent_yuan +
-        runs.total_cost_yuan) for COGS; per-run budgets and the platform
-        breaker keep protecting margin.
-    Quota metering is best-effort: if the brain DB hiccups we allow the run —
-    a metering outage must not take the product down.
-
-    NOTE (2026-06-15): report-delivery pricing is DISCARDED for now — the gate below is
-    DORMANT by default (config.report_quota_enabled() is False), so any signed-in account
-    can generate reports. The body is kept intact for later re-enabling via
-    REPORT_QUOTA_ENABLED=1. Auth + the ¥ wallet + platform_guard are orthogonal and still
-    enforced on /api/run. (Device runs never reach this gate — they use create_device_run.)"""
-    if not config.report_quota_enabled():
-        return True, "", None
-    plan_code, _sub, locked = metrics_store.effective_plan(customer["id"])
-    if locked:
-        return False, ("订阅已逾期，功能已锁定（仅可导出已有数据）。"
-                       "请续费后继续使用。"), "locked"
-    p = config.plan(plan_code)
-    # Phase 8 A1 — gate order matters: a FREE account holding purchased 单次
-    # 报告 credits is about to run on the customer's own money, not the demo
-    # cap, so the invisible-balance gate must not fire first (it used to refuse
-    # the run as "升级套餐" while the customer held a paid, unredeemable
-    # credit). Credit holders fall through to the quota check, where credits
-    # raise the effective ceiling.
-    if (plan_code == "free" and int(customer.get("report_credits") or 0) <= 0
-            and not CUSTOMERS.has_balance(customer)):
-        # The refusal copy offers BOTH paid paths: with A1 a purchased 单次
-        # credit is redeemable even on a spent trial cap, so it belongs here.
-        return False, ("免费体验额度已用完，升级套餐后可继续生成报告，"
-                       "或单次购买一份。"), "no_balance"
-    quota = int(p.get("monthly_report_quota") or 0)
-    if quota:
-        # B4 — purchased 单次报告 credits RAISE the effective ceiling; the run
-        # that lands beyond the base quota consumes one (metrics_store.
-        # consume_report_credit_if_over_quota, hooked into finish_run).
-        effective = quota + int(customer.get("report_credits") or 0)
-        try:
-            company_id = metrics_store.get_or_create_company(
-                customer.get("email"),
-                company_name=customer.get("company") or customer.get("name"))
-            if p.get("lifetime_quota"):
-                used = metrics_store.count_runs_total(company_id)
-            else:
-                used = metrics_store.count_runs_this_month(company_id)
-        except Exception:
-            return True, None, None
-        if used >= effective:
-            if p.get("lifetime_quota"):
-                return False, ("免费体验额度已用完（%d/%d 份报告）。"
-                               "升级套餐后可继续生成报告，或单次购买一份。"
-                               % (used, effective)), "quota"
-            return False, ("本月报告额度已用完（%d/%d · %s）。"
-                           "升级套餐可提高额度，或单次购买一份。"
-                           % (used, effective, p["label"])), "quota"
-    return True, None, None
-
-
 @app.route("/api/run", methods=["POST"])
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def run():
@@ -919,24 +780,10 @@ def run():
     # .env value always wins over any stale ANTHROPIC_API_KEY left in your shell.
     config.load_env()
 
-    # Runs require a signed-in customer; what gates them is the PLAN (B8).
+    # Runs require a signed-in account.
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再生成报告。"}), 401
-
-    # Phase 8 — platform spend circuit breaker (+ this account's daily ¥ cap). When
-    # the platform is over its rolling upstream-spend cap, refuse new runs with the
-    # standard "系统繁忙" message until an admin resets the breaker.
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-
-    # B8 — the plan-aware gate replaces the old blanket balance check:
-    # past_due → locked; free → invisible cost cap + lifetime quota;
-    # subscribers → plan quota only (never the ¥ balance).
-    plan_ok, plan_msg, _gate_code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
 
     goal = (request.form.get("goal") or "").strip()
     if not goal:
@@ -1037,8 +884,6 @@ def run():
     return jsonify({"job_id": job_id})
 
 
-
-
 def _local_remote_router():
     """In LOCAL_MODE, build a RemoteRouter so the local run's inference is proxied
     through the cloud /v1 gateway with THIS device's token — no provider keys on the
@@ -1061,68 +906,13 @@ def _local_remote_router():
     return providers.RemoteRouter(cloud, token, token_manager=TOKENS)
 
 
-def _free_run_rides_credit(customer_id):
-    """Phase 8 A1 — True when the FREE account's report run now starting is
-    funded by a purchased 单次报告 credit rather than the demo balance: the
-    account holds a credit AND either the invisible trial balance is already
-    spent (the credit is the only funding source) or the run lands beyond the
-    base quota (finish_run will consume a credit for it). The run row is opened
-    BEFORE the biller is built on every run path, so `used` includes this run —
-    "beyond the base quota" is used > quota, mirroring
-    consume_report_credit_if_over_quota. Best-effort: any lookup failure
-    answers False (keep charging — the conservative choice)."""
-    try:
-        customer = CUSTOMERS.get_by_id(customer_id)
-        if not customer or int(customer.get("report_credits") or 0) <= 0:
-            return False
-        if not CUSTOMERS.has_balance(customer):
-            return True
-        p = config.plan("free")
-        quota = int(p.get("monthly_report_quota") or 0)
-        if not quota:
-            return False
-        company_id = metrics_store.get_or_create_company(
-            customer.get("email"),
-            company_name=customer.get("company") or customer.get("name"))
-        used = (metrics_store.count_runs_total(company_id)
-                if p.get("lifetime_quota")
-                else metrics_store.count_runs_this_month(company_id))
-        return used > quota
-    except Exception:
-        return False
-
-
 def _make_biller(customer_id, run_kind=RUN_KIND_REPORT):
-    """A cost_listener that meters each model call to the account. Returns None
-    if there's no account to bill.
-
-    B8: the plan is resolved ONCE per run. FREE accounts keep today's behavior —
-    the balance is decremented and the run is cut off (BudgetExceededError) the
-    moment it's spent, so the invisible trial cost cap can never go negative.
-    SUBSCRIBERS (basic/pro) are flat-plan: their balance is never decremented
-    and never cuts a run off, while cost still lands in spent_yuan /
-    platform_spend / the usage log for COGS tracking. On a DB hiccup we default
-    to charging — the conservative choice (cost protection must not silently
-    un-gate).
-
-    Phase 8 A1: a credit-funded FREE report run (see _free_run_rides_credit) is
-    billed like a subscriber run — fully metered, balance untouched — so the
-    ¥ demo cap only ever meters genuine free-trial runs and can never cut off
-    a run the customer paid ¥29 for. Only quota-metered REPORT runs can ride a
-    credit: an import back-fill (run_kind="import") keeps the free trial's
-    balance cap, which is what bounds an import's spend."""
+    """A cost_listener that meters each model call to the account's balance and
+    cuts the run off (BudgetExceededError) once it is spent. Returns None if
+    there's no account to bill."""
     if not customer_id:
         return None
-    try:
-        plan_code, _sub, _locked = metrics_store.effective_plan(customer_id)
-    except Exception:
-        plan_code = "free"
-    charge_balance = (plan_code == "free")
-    # 对账 (RUN_KIND_RECON) folds into the report quota/credits, so a credit-funded
-    # free recon run is metered like a subscriber run too — QUOTA_RUN_KINDS covers both.
-    if (charge_balance and run_kind in QUOTA_RUN_KINDS
-            and _free_run_rides_credit(customer_id)):
-        charge_balance = False
+    charge_balance = True
 
     def bill(model, input_tokens, output_tokens):
         billed = CUSTOMERS.record_usage(customer_id, model, input_tokens, output_tokens,
@@ -1238,8 +1028,8 @@ def _collect_market_intel_pool():
 
 def _run_market_intel_daily():
     """The daily 08:00 system job: collect ONCE, then fan out a per-customer report +
-    delivery for every active watchlist on a 企业版 plan (market_intel feature). One
-    expensive collection + N cheap personalizations."""
+    delivery for every active watchlist. One expensive collection + N cheap
+    personalizations."""
     if not config.mi_enabled():
         return
     pool = _collect_market_intel_pool()
@@ -1253,11 +1043,7 @@ def _run_market_intel_daily():
         email = metrics_store.get_company_account_email(company_id)
         customer = CUSTOMERS.find_by_email(email) if email else None
         customer_id = (customer or {}).get("id")
-        # 企业版-only: skip a watchlist whose account doesn't have the daily-report feature.
         if not customer_id:
-            continue
-        plan_code, _sub, _locked = metrics_store.effective_plan(customer_id)
-        if not config.plan_has(plan_code, "market_intel"):
             continue
         company_name = (metrics_store.get_profile(company_id) or {}).get("company_name") or ""
         job_id = uuid.uuid4().hex[:12]
@@ -1323,8 +1109,7 @@ def _run_cash_position(memory, *, period_label=None, customer_id=None, company_i
                        run_id=None, account_id=None):
     """Background target for a 现金位置/资金跑道 run — the cash-capstone sibling of _run_recon.
     The capstone CONSUMES the 跨境财务 hub READ-ONLY (it reads persisted 对账/退税 results, never
-    re-reconciling). RUN_KIND_CASH_POSITION is a basic+pro subscription feature (NOT
-    report-quota-metered), like market-intel; COGS still meters per account."""
+    re-reconciling)."""
     try:
         CashPositionOrchestrator(
             memory, period_label=period_label, token_manager=TOKENS,
@@ -1361,8 +1146,8 @@ def _deliver_cash_position(company_id, run_id, company_name, memory):
 
 def _run_cash_position_cadence():
     """Scheduled system job: for every account opted into 现金位置 auto-delivery (an active
-    cash_position_settings row) on a basic/pro plan with the cash_position feature, recompute the
-    forward position from the hub READ-ONLY and deliver it. cadence ('weekly'|'daily') is
+    cash_position_settings row), recompute the forward position from the hub READ-ONLY and
+    deliver it. cadence ('weekly'|'daily') is
     per-account — a 'weekly' account fires only on Mondays. One headless run each, billed COGS."""
     if not config.cash_position_enabled():
         return
@@ -1381,9 +1166,6 @@ def _run_cash_position_cadence():
         customer = CUSTOMERS.find_by_email(email) if email else None
         customer_id = (customer or {}).get("id")
         if not customer_id:
-            continue
-        plan_code, _sub, _locked = metrics_store.effective_plan(customer_id)
-        if not config.plan_has(plan_code, "cash_position"):
             continue
         company_name = (metrics_store.get_profile(company_id) or {}).get("company_name") or ""
         job_id = uuid.uuid4().hex[:12]
@@ -1407,9 +1189,7 @@ def _run_cash_position_cadence():
 
 # ---------------------------------------------------------------------------
 # Scheduled runs ("定时任务") — the product shows up on its own cadence.
-# A fire reuses the EXACT interactive billing/run path: the same plan gate
-# (B8: subscribers quota-gated, free accounts balance-capped) and the same
-# per-call cost metering as an interactive run.
+# A fire reuses the EXACT interactive run path and per-call cost metering.
 # ---------------------------------------------------------------------------
 def _budget_capped_biller(customer_id, budget_cny):
     """Bill each model call to the account (the normal path) AND, if the job set a
@@ -1458,16 +1238,14 @@ def _scheduled_job_source_files(job, company_id):
 
 
 def _execute_scheduled_job(job, llm=None):
-    """Run one 定时任务 through the SAME billing/run path as an interactive run,
-    then deliver the finished report. Called by ReportScheduler on each cron fire
-    in production, or directly by a test with an injected `llm` (so no real API
-    call is made). `job` is a dict from metrics_store.
+    """Run one 定时任务 through the SAME run path as an interactive run, then
+    deliver the finished report. Called by ReportScheduler on each cron fire in
+    production, or directly by a test with an injected `llm` (so no real API call
+    is made). `job` is a dict from metrics_store.
 
-    Flow: resolve the account → PLAN GATE (B8: locked/quota/cap skips recorded
-    with their own last_status, nothing delivered — Phase 10 A6 retired the old
-    "余额不足" customer notice) → gather source files → open a run + build
-    shared memory → run the team headlessly (the branded PDF is rendered inside
-    the orchestrator's _finish_run) → deliver over the job's channels → stamp
+    Flow: resolve the account → gather source files → open a run + build shared
+    memory → run the team headlessly (the branded PDF is rendered inside the
+    orchestrator's _finish_run) → deliver over the job's channels → stamp
     last_status. Returns a small dict for tests."""
     job_id = job.get("id")
     company_id = job.get("company_id")
@@ -1484,38 +1262,6 @@ def _execute_scheduled_job(job, llm=None):
         result["status"] = "skipped_no_account"
         return result
     recipient_email = customer.get("email")
-
-    # D3 PLAN-FEATURE GATE (redesign B5) — scheduled auto-delivery is 企业版
-    # only. A still-active job whose account dropped the feature (pro→basic
-    # downgrade, lapsed subscription) is skipped and RECORDED, never silent.
-    # Resolved directly from the subscription — _plan_gate answers quota, not
-    # which plan the account is on.
-    plan_code, _sub, _locked = metrics_store.effective_plan(customer["id"])
-    if not config.plan_has(plan_code, "scheduled_delivery"):
-        metrics_store.mark_job_run(job_id, "skipped_plan_feature")
-        result["status"] = "skipped_plan_feature"
-        return result
-
-    # B8 BILLING GATE — one decision: locked / free-balance / quota. A
-    # subscriber with a spent demo balance RUNS (flat plan — the old blanket
-    # balance gate skipped exactly those customers' Monday reports); a locked,
-    # cap-spent or quota-exhausted plan skips with its own last_status
-    # (recorded, never silent).
-    #
-    # Phase 10 A6 — the old no_balance branch DELIVERED "余额不足，本次周报未
-    # 生成" to the customer's 企业微信/邮箱: machinery copy (customers have no
-    # visible ¥ balance to top up). Post-B8/D3 the branch is unreachable —
-    # free accounts (the only no_balance source) never pass the
-    # scheduled_delivery feature gate above — but gate order has changed once
-    # already, so the skip is kept distinct and auditable while the customer
-    # notification is retired outright.
-    plan_ok, _plan_msg, gate_code = _plan_gate(customer)
-    if not plan_ok:
-        status = ("skipped_no_balance" if gate_code == "no_balance"
-                  else "skipped_plan_limit")
-        metrics_store.mark_job_run(job_id, status)
-        result["status"] = status
-        return result
 
     # 跨境财务 auto-delivery: a job targeting an evidence engine (threeflow/rebate/invoice/
     # vatexempt) runs THAT engine on its role-keyed source files and delivers the read-only
@@ -1697,17 +1443,29 @@ _BUDGET_REACHED_PREFIX = "Token budget reached"
 _FRIENDLY_BUDGET_LINE = "已达本次生成上限，本次报告到此为止。"
 
 
-# Phase 10 (DoD sweep) — a failed run's raw error is machinery end to end
-# ("LLMError: Claude API error … overloaded_error … request_id"): provider
-# names and upstream plumbing must never reach a customer surface. Customers
-# get one friendly, actionable line; the founder keeps the raw error.
-_FRIENDLY_RUN_ERROR = "生成过程中遇到临时问题，本次未扣减额度 — 请稍后点击重试。"
+# A failed run shows its real error (a wrong key, an empty provider balance or an
+# unreachable endpoint is something the person running this install can fix), but
+# anything key-shaped is redacted and the text is capped. The UI escapes it.
+_RUN_ERROR_PREFIX = "生成失败："
+_RUN_ERROR_MAX_CHARS = 400
+_SECRETISH_RE = re.compile(
+    r"(?:sk|tng)-[A-Za-z0-9_\-]{6,}"                # sk-…, tng-sk-… style keys
+    r"|Bearer\s+\S+"                                 # auth headers echoed in errors
+    r"|[A-Za-z0-9_\-]{32,}",                          # long opaque tokens
+    re.IGNORECASE)
+
+
+def _public_run_error(text):
+    """A run error safe to show: key-shaped substrings redacted, length capped."""
+    msg = _SECRETISH_RE.sub("[redacted]", str(text or "").strip()) or "未知错误"
+    if len(msg) > _RUN_ERROR_MAX_CHARS:
+        msg = msg[:_RUN_ERROR_MAX_CHARS].rstrip() + "…"
+    return msg
 
 
 def _customer_safe_activity(activity):
-    """The activity feed with machinery entries removed (and the token-budget
-    warning / raw error lines replaced by friendly Chinese lines a customer
-    can understand)."""
+    """The activity feed with internal bookkeeping entries removed, the token-budget
+    warning replaced by a friendly line, and error lines redacted + capped."""
     out = []
     for a in activity or []:
         if not isinstance(a, dict):
@@ -1726,10 +1484,10 @@ def _customer_safe_activity(activity):
             out.append(friendly)
             continue
         if a.get("type") == "error":
-            friendly = dict(a)
-            friendly["agent"] = "system"
-            friendly["message"] = _FRIENDLY_RUN_ERROR
-            out.append(friendly)
+            shown = dict(a)
+            shown["agent"] = "system"
+            shown["message"] = _RUN_ERROR_PREFIX + _public_run_error(msg)
+            out.append(shown)
             continue
         out.append(a)
     return out
@@ -1774,14 +1532,11 @@ def status(job_id):
         refusal, code = _job_owner_check(job_id)
         if refusal is not None:
             return refusal, code
-    # Phase 5 (A1) — non-admin sessions get the customer-filtered feed; what is
-    # LOGGED is unchanged (founder/is_admin keeps the raw machinery lines).
-    # Phase 10 — the snapshot's top-level error gets the same treatment: the
-    # raw string names the provider and upstream error types.
-    if not _is_admin(customer):
-        snap["activity"] = _customer_safe_activity(snap.get("activity"))
-        if snap.get("error"):
-            snap["error"] = _FRIENDLY_RUN_ERROR
+    # The feed drops internal bookkeeping lines (prompt-echo debug, token
+    # accounting); errors are shown redacted + capped. What is LOGGED is unchanged.
+    snap["activity"] = _customer_safe_activity(snap.get("activity"))
+    if snap.get("error"):
+        snap["error"] = _public_run_error(snap["error"])
     return jsonify(snap)
 
 
@@ -1811,23 +1566,6 @@ def download_file(job_id, filename):
 
 
 # ---------------------------------------------------------------------------
-# Token Manager (the "CFO") — the founder cost console reads and configures
-# these. All five are founder-gated server-side (Phase 8 A2 follow-up): the
-# status read is raw platform COGS (¥ budget/used/remaining) and the POSTs
-# MUTATE the shared platform spend cap — yet none of them had any auth; only
-# the client's isAdmin() kept them out of the customer UI.
-# ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------------------
 # UNIFIED API — the "get your own API key" storefront + OpenAI-compatible gateway
 # ---------------------------------------------------------------------------
 # A customer picks models in the store and gets ONE key. They then call any of
@@ -1836,38 +1574,17 @@ def download_file(job_id, filename):
 # layers in customers.py (auth -> billing -> access control).
 
 
-
-
 def _account_view(customer):
-    """public_view enriched with a per-model `available` flag (live vs. waiting on a key)
-    and the founder-mode flag (redesign B2): is_admin marks the account's email as
-    being on the $ADMIN_EMAILS allow-list. UI gating only — every /admin* route
-    keeps its own server-side authorization check.
-
-    Phase 8 A2 — the machinery fields are founder-only in the PAYLOAD, not just
-    unrendered: ¥ balance, gateway-key fragments, spend/request metering, the
-    per-call usage log and per-model ¥ pricing never leave the server for a
-    customer session (devtools is a customer-visible surface). The founder
-    storefront keeps the full view."""
+    """The signed-in account as the UI sees it: customers.public_view minus the
+    legacy gateway/billing fields (balance, key fragments, usage metering), which
+    no surface uses."""
     view = CUSTOMERS.public_view(customer)
-    for m in view["models"]:
-        m["available"] = providers.model_available(m["id"])
-    is_admin = (customer.get("email") or "").strip().lower() in _admin_emails()
-    view["is_admin"] = is_admin
-    if not is_admin:
-        for field in ("balance", "spent", "requests", "usage",
-                      "key_prefix", "key_last4"):
-            view.pop(field, None)
-        # Phase 10 A5 — the per-model rows are machinery end to end: besides
-        # the per-MTok pricing, the raw model id / label / provider / tier /
-        # context size must not ride along either. Inert today (customers keep
-        # models == []), but one future set_models call away from a devtools
-        # leak — so keep only the harmless display-kind fields.
-        view["models"] = [
-            {k: v for k, v in m.items()
-             if k in ("kind", "kind_label", "approx", "available")}
-            for m in view["models"]
-        ]
+    for field in ("balance", "spent", "requests", "usage", "key_prefix", "key_last4"):
+        view.pop(field, None)
+    view["models"] = [
+        {k: v for k, v in m.items() if k in ("kind", "kind_label", "approx")}
+        for m in view.get("models") or []
+    ]
     return view
 
 
@@ -1888,16 +1605,6 @@ def _current_customer():
     return customer
 
 
-
-
-
-
-
-
-
-
-
-
 def _login_session(customer):
     """Establish a logged-in session for `customer` with session-fixation defense:
     clear any pre-login session contents, then stamp the account id AND its current
@@ -1909,30 +1616,6 @@ def _login_session(customer):
         session["sid"] = token
     session.permanent = False
     return customer
-
-
-def _admin_emails():
-    """The founder allow-list from $ADMIN_EMAILS (comma/space/semicolon separated),
-    lower-cased. Read fresh each call so .env edits apply without a restart. Empty
-    when unset — which means NOBODY is an admin (the dashboard stays locked)."""
-    raw = os.environ.get("ADMIN_EMAILS", "") or ""
-    return {e.strip().lower() for e in re.split(r"[,;\s]+", raw) if e.strip()}
-
-
-def _is_admin(customer):
-    """True only for a logged-in account whose email is in $ADMIN_EMAILS.
-
-    LOCAL_MODE (the desktop daemon) is the single chokepoint that locks ALL founder
-    machinery on the customer's machine: every founder route already inlines
-    `if not _is_admin(...): return 403`, so forcing False here keeps the model
-    catalog / ¥ pricing / token manager / fusion / model picker behind a 403 with
-    no per-route edits — the device is "just another non-admin caller"."""
-    if LOCAL_MODE:
-        return False
-    if not customer:
-        return False
-    email = (customer.get("email") or "").strip().lower()
-    return bool(email) and email in _admin_emails()
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -1986,82 +1669,6 @@ def _client_ip():
     fwd = request.headers.get("X-Forwarded-For", "")
     ip = fwd.split(",")[0].strip() if fwd else (request.remote_addr or "")
     return ip[:64]
-
-
-
-
-# ---------------------------------------------------------------------------
-# PAYMENTS (Phase 9) — real Alipay / WeChat Pay replace the demo top-up.
-#
-# The money path: POST /api/pay/create opens an order (status=created) + the
-# provider-side trade and hands back a pay_url / QR. The PROVIDER later calls
-# /pay/notify/<provider>; the handler verifies the signature FIRST, then runs the
-# idempotent created→paid transition (metrics_store.mark_order_paid — one
-# transaction that also credits the wallet or activates the subscription). A
-# replayed notify is a successful no-op; a tampered one changes nothing. Amounts
-# are only ever read from the VERIFIED payload, compared against the stored order.
-# ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# 统一社会信用代码 is 18 chars, legacy 税号 15/20 — accept 6–25 alphanumerics.
-
-
-
-
-# ---------------------------------------------------------------------------
-# Phase 11 — paired-device management (the desktop "Tangent Agent" daemon).
-# The web app mints a one-time pairing code; the daemon redeems it for a per-device
-# token. Three routes are session-gated; /exchange is intentionally unauthenticated
-# (possession of the one-time code IS the proof — the daemon holds no token yet).
-# ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------------------
-# Phase 11 — device run telemetry. A paired desktop daemon reports a run SUMMARY
-# (no file bytes) so local + cloud runs share ONE runs table / ONE 历史 list, badged
-# origin='device'. A device run NEVER consumes a ¥29 credit, never counts against the
-# plan quota, and never renders a cloud PDF (report_path stays NULL) — the existing
-# kind=='report' guards already exclude kind='device_run'. cost_yuan is a SUMMARY of
-# the user's OWN already-metered /v1 spend: it is NOT routed through the breaker/wallet.
-# ---------------------------------------------------------------------------
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -2150,13 +1757,6 @@ def signup():
         return jsonify({"error": str(e)}), 400
     customer = CUSTOMERS.get_by_id(out["customer"]["id"])
     _login_session(customer)                  # log them straight in (rotated session)
-    # Phase 10 — the welcome email (3-step quickstart). Deduped + best-effort
-    # inside lifecycle; the extra guard keeps signup alive through ANY hiccup.
-    try:
-        lifecycle.send_welcome_email(customer["id"], customer.get("email"),
-                                     customer.get("name"))
-    except Exception:
-        pass
     return jsonify({"api_key": out["api_key"], "customer": _account_view(customer)})
 
 
@@ -2654,34 +2254,12 @@ def _job_next_run_at(job):
 
 def _jobs_payload(company_id, customer=None):
     """The account's jobs, each enriched with next_run_at (every jobs response
-    carries it so the UI can re-render from any CRUD reply). budget_cny is the
-    per-run internal cost cap — machinery, so it ships to founder sessions
-    only (the customer UI already hid it; the API leaked it, Phase 6 E2)."""
+    carries it so the UI can re-render from any CRUD reply)."""
     jobs = metrics_store.list_scheduled_jobs(company_id)
-    admin = _is_admin(customer)
     for j in jobs:
         j["next_run_at"] = _job_next_run_at(j)
-        if not admin:
-            j.pop("budget_cny", None)
+        j.pop("budget_cny", None)   # retired per-job ¥ cap
     return jobs
-
-
-def _scheduling_plan_gate(customer):
-    """D3 (redesign B5) — scheduled auto-delivery is 企业版 (pro) only. Returns
-    (allowed, refusal_response): the refusal is a structured, friendly 402 the
-    schedule page and the wizard both render as the upgrade explainer."""
-    plan_code, _sub, _locked = metrics_store.effective_plan(customer["id"])
-    if config.plan_has(plan_code, "scheduled_delivery"):
-        return True, None
-    pro = config.plan("pro")
-    return False, (jsonify({
-        "error": ("定时自动送达是%s专属功能。升级后，每周一早上 8 点经营报告自动"
-                  "生成并送达企业微信和邮箱 — 你什么都不用做。" % pro["label"]),
-        "code": "upgrade_required",
-        "feature": "scheduled_delivery",
-        "required_plan": pro["code"],
-        "required_plan_label": pro["label"],
-    }), 402)
 
 
 def _cleanup_sched_pinned_files(job):
@@ -2708,8 +2286,7 @@ def _cleanup_sched_pinned_files(job):
 
 @app.route("/api/scheduled-jobs", methods=["GET", "POST"])
 def scheduled_jobs():
-    """List (GET) or create (POST) the logged-in account's 定时任务. Creation is
-    plan-gated per D3 — only plans with the scheduled_delivery feature."""
+    """List (GET) or create (POST) the logged-in account's 定时任务."""
     customer, company_id = _brain_company()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
@@ -2718,9 +2295,6 @@ def scheduled_jobs():
     if request.method == "GET":
         return jsonify({"jobs": _jobs_payload(company_id, customer)})
 
-    allowed, refusal = _scheduling_plan_gate(customer)
-    if not allowed:
-        return refusal
 
     data = request.get_json(silent=True) or {}
     name_cn = (data.get("name_cn") or "").strip()
@@ -2730,9 +2304,6 @@ def scheduled_jobs():
     if not _valid_cron(cron_expr):
         return jsonify({"error": "频率无效（cron 表达式无法解析）。"}), 400
     source_mode = data.get("source_mode") or SOURCE_LATEST_UPLOAD
-    # budget_cny is the internal per-run cost cap — machinery. It has been
-    # read-redacted for customers since Phase 6 (E2); the WRITE is founder-only
-    # too, or any logged-in account could set its own cap (Phase 7 A5).
     # engine_kind targets a 跨境财务 evidence engine (else "" = the report team). Only
     # the report-style kinds auto-deliver; an unknown kind is dropped to the default.
     engine_kind = (data.get("engine_kind") or "").strip()
@@ -2745,7 +2316,6 @@ def scheduled_jobs():
         industry_override=data.get("industry_override"),
         fixed_file_paths=data.get("fixed_file_paths") or [],
         delivery_channels=_clean_channels(data.get("delivery_channels")),
-        budget_cny=(data.get("budget_cny") if _is_admin(customer) else None),
         active=bool(data.get("active", True)),
         engine_kind=engine_kind,
     )
@@ -2765,19 +2335,10 @@ def scheduled_jobs_update():
     fields = {k: data[k] for k in (
         "name_cn", "cron_expr", "industry_override", "goal_template",
         "source_mode", "fixed_file_paths", "delivery_channels",
-        "budget_cny", "active", "engine_kind") if k in data}
+        "active", "engine_kind") if k in data}
     if "engine_kind" in fields:
         ek = (fields["engine_kind"] or "").strip()
         fields["engine_kind"] = ek if crossborder_orchestrator.is_kind(ek) else None
-    # budget_cny stays founder-only on write, same as the create route (A5).
-    if not _is_admin(customer):
-        fields.pop("budget_cny", None)
-    # D3 — RE-ACTIVATING a job is gated like creating one (deactivating, editing
-    # fields, or deleting stays open so a downgraded account can manage its rows).
-    if fields.get("active"):
-        allowed, refusal = _scheduling_plan_gate(customer)
-        if not allowed:
-            return refusal
     if "cron_expr" in fields and not _valid_cron((fields.get("cron_expr") or "").strip()):
         return jsonify({"error": "频率无效（cron 表达式无法解析）。"}), 400
     if "delivery_channels" in fields:
@@ -3019,7 +2580,7 @@ def list_reports():
     out = []
     # Show cloud reports AND device (desktop) runs; both carry `origin` so the UI can
     # badge a device run and never offer a (nonexistent) PDF. Import back-fill rows stay
-    # hidden, and device runs still never count toward the plan quota (count_runs_*).
+    # hidden.
     for r in metrics_store.list_runs(company_id, limit=100,
                                      kind=(RUN_KIND_REPORT, RUN_KIND_DEVICE,
                                            RUN_KIND_FUSION_SEED)):
@@ -3142,12 +2703,6 @@ def recon_run():
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再对账。"}), 401
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-    plan_ok, plan_msg, _code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
 
     platform_key = (request.form.get("platform_key") or "").strip()
     period_label = (request.form.get("period") or "").strip()
@@ -3319,9 +2874,6 @@ def market_intel_delivery_save():
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
-    plan_code, _sub, _locked = metrics_store.effective_plan(customer["id"])
-    if not config.plan_has(plan_code, "market_intel"):
-        return jsonify({"error": "跨境市场情报日报是企业版功能。"}), 402
     company_id = metrics_store.get_or_create_company(
         customer.get("email"), company_name=customer.get("company") or customer.get("name"))
     body = request.get_json(silent=True) or {}
@@ -3353,18 +2905,11 @@ def market_intel_delivery_save():
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def market_intel_run():
     """On-demand '立即生成': personalize the LATEST shared pool for this account (no new
-    web search). 跨境市场情报日报 is a 企业版 SUBSCRIPTION feature (plan_has 'market_intel'),
-    NOT per-report-quota-metered — so this gates on the plan feature, not _plan_gate."""
+    web search)."""
     config.load_env()
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再生成跨境市场情报日报。"}), 401
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-    plan_code, _sub, _locked = metrics_store.effective_plan(customer["id"])
-    if not config.plan_has(plan_code, "market_intel"):
-        return jsonify({"error": "跨境市场情报日报是企业版功能，升级后每天早 8 点自动送达。"}), 402
 
     company_id = metrics_store.get_or_create_company(
         customer.get("email"),
@@ -3449,12 +2994,13 @@ def market_intel_reports_list():
 
 
 @app.route("/api/market-intel/collect", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def market_intel_collect():
-    """FOUNDER-ONLY manual trigger of the shared weekly collection (for testing /
-    backfilling a week's pool). Customers never reach this."""
-    customer = _current_customer()
-    if not _is_admin(customer):
-        return jsonify({"error": "无权访问。"}), 403
+    """Run the shared web-search collection now (instead of waiting for the daily
+    08:00 job), so 立即生成 has a fresh pool to personalize."""
+    config.load_env()
+    if not _current_customer():
+        return jsonify({"error": "请先登录。"}), 401
     pool = _collect_market_intel_pool()
     if not pool:
         return jsonify({"error": "没有任何启用的关注列表，无法采集。"}), 409
@@ -3465,14 +3011,8 @@ def market_intel_collect():
 
 
 # ---------------------------------------------------------------------------
-# 现金位置 / 资金跑道 — the 跨境财务 capstone. A READ-ONLY consumer of the hub; gated to
-# basic+pro (plan_has "cash_position"), NOT report-quota-metered. Customer-safe throughout
-# (no models / tokens / ¥ COGS). The interactive affordability solver + scenarios are Phase 2.
+# 现金位置 / 资金跑道 — the 跨境财务 capstone. A READ-ONLY consumer of the hub.
 # ---------------------------------------------------------------------------
-def _cash_feature_ok(customer):
-    """(allowed, plan_code) — True only on a plan that includes the cash_position feature."""
-    plan_code, _sub, _locked = metrics_store.effective_plan(customer["id"])
-    return config.plan_has(plan_code, "cash_position"), plan_code
 
 
 @app.route("/api/cash/settings", methods=["GET"])
@@ -3501,13 +3041,10 @@ def cash_settings_get():
 
 @app.route("/api/cash/settings", methods=["POST"])
 def cash_settings_save():
-    """Save the editable assumptions / manual inputs / prefs (partial update). 企业版+基础版 only."""
+    """Save the editable assumptions / manual inputs / prefs (partial update)."""
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
-    ok, _plan = _cash_feature_ok(customer)
-    if not ok:
-        return jsonify({"error": "现金位置 / 资金跑道是基础版及以上版本的功能。"}), 402
     company_id = metrics_store.get_or_create_company(
         customer.get("email"), company_name=customer.get("company") or customer.get("name"))
     body = request.get_json(silent=True) or {}
@@ -3521,18 +3058,11 @@ def cash_settings_save():
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def cash_run():
     """On-demand '立即计算': recompute the forward position/runway from the hub READ-ONLY +
-    current settings. 现金位置 is a basic+pro SUBSCRIPTION feature (NOT per-report-quota-metered),
-    so this gates on the plan feature, not _plan_gate."""
+    current settings."""
     config.load_env()
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再生成现金位置报告。"}), 401
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-    ok, _plan = _cash_feature_ok(customer)
-    if not ok:
-        return jsonify({"error": "现金位置 / 资金跑道是基础版及以上版本的功能。"}), 402
 
     company_id = metrics_store.get_or_create_company(
         customer.get("email"),
@@ -3617,9 +3147,6 @@ def cash_solve():
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
-    ok, _plan = _cash_feature_ok(customer)
-    if not ok:
-        return jsonify({"error": "现金位置 / 资金跑道是基础版及以上版本的功能。"}), 402
     company_id = metrics_store.get_or_create_company(
         customer.get("email"), company_name=customer.get("company") or customer.get("name"))
     body = request.get_json(silent=True) or {}
@@ -3647,9 +3174,6 @@ def cash_scenario():
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
-    ok, _plan = _cash_feature_ok(customer)
-    if not ok:
-        return jsonify({"error": "现金位置 / 资金跑道是基础版及以上版本的功能。"}), 402
     company_id = metrics_store.get_or_create_company(
         customer.get("email"), company_name=customer.get("company") or customer.get("name"))
     body = request.get_json(silent=True) or {}
@@ -3761,12 +3285,6 @@ def ar_run():
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再核算应收。"}), 401
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-    plan_ok, plan_msg, _code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
 
     format_key = (request.form.get("format_key") or "").strip()
     period_label = (request.form.get("period") or "").strip()
@@ -4088,12 +3606,6 @@ def crossborder_run(kind):
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再使用核验。"}), 401
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-    plan_ok, plan_msg, _code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
 
     cfg = crossborder_orchestrator.REGISTRY[kind]
     period_label = (request.form.get("period") or "").strip()
@@ -4245,9 +3757,6 @@ def crossborder_schedule(kind):
         return jsonify({"error": "请先登录。"}), 401
     if not company_id:
         return jsonify({"error": "公司大脑暂不可用。"}), 503
-    allowed, refusal = _scheduling_plan_gate(customer)   # 企业版-only
-    if not allowed:
-        return refusal
 
     cfg = crossborder_orchestrator.REGISTRY[kind]
     name_cn = (request.form.get("name") or cfg["label"]).strip() or cfg["label"]
@@ -4349,37 +3858,6 @@ def feedback_save_preference():
     pref_id = metrics_store.add_report_preference(company_id, instruction)
     return jsonify({"ok": True, "preference_id": pref_id,
                     "preferences": metrics_store.list_report_preferences(company_id)})
-
-
-# ---- Founder feedback dashboard (Phase 6) — gated by $ADMIN_EMAILS --------
-
-
-
-
-
-
-# ---- Platform spend circuit breaker (Phase 8) — gated by $ADMIN_EMAILS -----
-
-
-
-
-# ---- Phase 9 admin: orders & refunds, fapiao worklist, reconciliation ------
-# All three share the breaker page's plain server-rendered style and the same
-# $ADMIN_EMAILS gate; every dynamic value is escaped.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -4582,16 +4060,6 @@ def onboarding_generate():
         return jsonify({"error": "请先登录。"}), 401
     if not company_id:
         return jsonify({"error": "公司档案暂不可用。"}), 503
-    allowed, reason = platform_guard.check(customer["id"],
-                                           customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-    # B8 — the plan-aware gate (locked / free cost-cap / quota) replaces the
-    # old "余额不足，请先充值" check: a subscriber's first report must never be
-    # blocked by the invisible demo credit, and customers are never told to 充值.
-    plan_ok, plan_msg, _gate_code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
 
     latest = metrics_store.latest_upload_dir(company_id)
     files = metrics_store.list_files(latest) if latest else []
@@ -4639,9 +4107,6 @@ def onboarding_schedule():
         return jsonify({"error": "请先登录。"}), 401
     if not company_id:
         return jsonify({"error": "公司档案暂不可用。"}), 503
-    allowed, refusal = _scheduling_plan_gate(customer)
-    if not allowed:
-        return refusal
     data = request.get_json(silent=True) or {}
     channels = _clean_channels(data.get("channels")) or ["email"]
 
@@ -4817,8 +4282,8 @@ def changelog_state():
 @app.route("/api/support", methods=["POST"])
 @limiter.limit(config.auth_rate_limit)
 def support_request():
-    """Log one 联系支持 message (works logged-in or out) + best-effort admin
-    alert. The message is stored verbatim and ALWAYS escaped on render."""
+    """Log one 联系支持 message (works logged-in or out). The message is stored
+    verbatim and ALWAYS escaped on render."""
     data = request.get_json(silent=True) or {}
     message = (data.get("message") or "").strip()
     if not message:
@@ -4832,27 +4297,7 @@ def support_request():
         message, page=(data.get("page") or "").strip() or None)
     if not rid:
         return jsonify({"error": "留言未能保存，请稍后再试。"}), 400
-    try:
-        who = (customer or {}).get("email") or email or "匿名访客"
-        alerts.send_admin_alert(
-            "新的支持请求 #%s" % rid,
-            "来自：%s\n页面：%s\n\n%s" % (who, data.get("page") or "-", message[:500]))
-    except Exception:
-        pass  # the DB row is the system of record; the alert is best-effort
     return jsonify({"ok": True, "id": rid})
-
-
-# ---------------------------------------------------------------------------
-# ADMIN OPS DASHBOARD (Phase 10) — the business in one screen.
-# ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
 
 
 # ---- Onboarding import (导入历史数据) -------------------------------------
@@ -4927,10 +4372,6 @@ def brain_import_estimate():
     out = {"file_count": len(parsed),
            "estimated_seconds": IMPORT_EST_SECONDS_PER_FILE * len(parsed),
            "estimated_cost": round(total, 4), "files": items}
-    if not _is_admin(customer):
-        out.pop("estimated_cost")
-        for item in out["files"]:
-            item.pop("cost")
     return jsonify(out)
 
 
@@ -4943,12 +4384,6 @@ def brain_import_start():
         return jsonify({"error": "请先登录。"}), 401
     if not company_id:
         return jsonify({"error": "公司大脑暂不可用。"}), 503
-    # B8 — plan-aware gate: a subscriber's history import is never blocked by
-    # the invisible balance (cost still metered; the free trial keeps its
-    # balance cost cap, which is what actually bounds an import's spend).
-    plan_ok, plan_msg, _gate_code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
     try:
         parsed = _parse_import_files(request.files.getlist("files"))
     except _ImportUploadRejected as e:
@@ -4996,8 +4431,6 @@ def brain_import_status(job_id):
         return jsonify({"error": "未知的导入任务。"}), 404
     out = dict(job)
     out.pop("company_id", None)  # internal bookkeeping, not payload
-    if not _is_admin(customer):
-        out.pop("cost", None)
     return jsonify(out)
 
 
@@ -5075,10 +4508,6 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
 
     if job["status"] == "running":
         job["status"] = "done"
-
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -5201,18 +4630,8 @@ def _clamp_messages_chars(messages, max_chars):
 
 
 def _fusion_full_tier(customer):
-    """True when the account gets the full Fusion fan-out: a PAID plan (basic/pro), or a
-    founder/admin. Founders are never tier-clamped — they fan out across every model they
-    configured, not just the cheap free allowlist (otherwise a selected model is silently
-    dropped before the run). FREE customers get the cheaper model split. Best-effort: any
-    lookup hiccup → free."""
-    try:
-        if _is_admin(customer):
-            return True
-        plan_code, _sub, _locked = metrics_store.effective_plan(customer["id"])
-        return plan_code in ("basic", "pro")
-    except Exception:  # noqa: BLE001 — a plan-lookup blip must never block a free chat
-        return False
+    """Every signed-in user gets the full Fusion fan-out (no paid tier)."""
+    return bool(customer)
 
 
 def _fusion_history_messages(prior):
@@ -5301,31 +4720,12 @@ def _fusion_public_message(m):
     return pub
 
 
-def _record_anonymous_fusion_spend(answers, fused):
-    """Feed the platform spend breaker for a server-paid (anonymous teaser) fusion run.
-    Billed to NO account — just metered in ¥ so the global hourly/daily caps can trip.
-    Best-effort: a metering hiccup must never fail the response."""
-    try:
-        for a in answers:
-            if a.get("ok"):
-                cost = config.cost_cny(a["model"], a.get("input_tokens", 0), a.get("output_tokens", 0))
-                platform_guard.record_spend(a.get("provider") or config.provider_for(a["model"]),
-                                            cost, account_id=None)
-        if fused and fused.get("input_tokens") is not None:
-            cost = config.cost_cny(fused["by"], fused.get("input_tokens", 0), fused.get("output_tokens", 0))
-            platform_guard.record_spend(config.provider_for(fused["by"]), cost, account_id=None)
-    except Exception:  # noqa: BLE001
-        pass
-
-
 def _fusion_anon_free_remaining(anon_id=None):
     """Free anonymous teaser turns left for this visitor — read from the SERVER-SIDE
     counter (keyed on the long-lived anon_id cookie), not the editable session cookie."""
     if anon_id is None:
         anon_id = getattr(g, "anon_id", None)
     return metrics_store.anon_fusion_remaining(anon_id, config.fusion_free_anon_turns())
-
-
 
 
 @app.route("/api/fusion/chat", methods=["POST"])
@@ -5374,12 +4774,6 @@ def _fusion_chat_anonymous():
         return jsonify({"error": "免费体验已用完，登录后可免费继续对话。",
                         "login_required": True}), 401
 
-    # Global spend breaker (anonymous → the server pays on its own keys).
-    ok, reason = platform_guard.check()
-    if not ok:
-        metrics_store.refund_anon_fusion_turn(anon_id)
-        return jsonify({"error": reason}), 503
-
     messages = messages[-config.fusion_anon_max_history_msgs():]
     messages = _clamp_messages_chars(messages, config.fusion_anon_max_chars())
     # Same provider-valid-context guarantee as the signed-in path (the client-supplied
@@ -5408,7 +4802,6 @@ def _fusion_chat_anonymous():
     with ThreadPoolExecutor(max_workers=min(len(picked), 5)) as pool:
         answers = list(pool.map(run_one, picked))
     fused = _fuse_answers(messages[-1]["content"], answers, fuser, history=messages[:-1])
-    _record_anonymous_fusion_spend(answers, fused)
 
     # A turn where every model failed produced no answer → give the reserved turn back, so
     # the visitor isn't gated to login having answered nothing.
@@ -5427,13 +4820,6 @@ def _fusion_chat_member(customer):
     """The signed-in flow: load prior turns from the (encrypted) conversation, append the
     new user turn, fan out + fuse, persist both turns, bill COGS to the account (never the
     balance — Fusion is free). Body: {"conversation_id"?, "text", "models", "fuser"}."""
-    # Per-account spend gate: the platform breaker + this account's daily ¥ cap (the
-    # same backstop the founder /api/fusion uses). The free tier's primary throttle is
-    # the per-account rate limit above; this caps runaway COGS.
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-
     data = request.get_json(silent=True) or {}
     # The new user turn: explicit `text`, or the last user message of a `messages[]` body.
     text = (data.get("text") or "").strip()
@@ -5880,9 +5266,7 @@ def fusion_conversation_handoff(conversation_id):
     background and renders the encrypted PDF exactly like /api/run. Returns {job_id, run_id}
     so the SPA polls /api/status/<job_id> then downloads /api/reports/<run_id>/download.
 
-    Gated by the REPORT PRODUCT's economics (platform breaker + plan quota), NOT the Fusion
-    free-vs-paid council split — a generated report consumes the same quota/credit a /api/run
-    report does (RUN_KIND_FUSION_SEED ∈ QUOTA_RUN_KINDS)."""
+    Requires sign-in, like /api/run."""
     config.load_env()
     customer = _current_customer()
     if not customer:
@@ -5891,13 +5275,6 @@ def fusion_conversation_handoff(conversation_id):
     if err:
         return err
 
-    # Same gates as /api/run: the platform spend breaker, then this account's plan quota.
-    allowed, reason = platform_guard.check(customer["id"], customer.get("daily_cap_yuan"))
-    if not allowed:
-        return jsonify({"error": reason}), 503
-    plan_ok, plan_msg, _gate_code = _plan_gate(customer)
-    if not plan_ok:
-        return jsonify({"error": plan_msg}), 402
 
     msgs = metrics_store.get_fusion_messages(conversation_id)
     if not any(m.get("role") == "user" and (m.get("content") or "").strip() for m in msgs):

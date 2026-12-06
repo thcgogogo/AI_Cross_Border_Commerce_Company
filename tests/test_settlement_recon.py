@@ -12,11 +12,10 @@ through the real per-account path (the model call is faked but still meters ¥):
     6. a shared platform template + a per-account 费率 override.
     7. a learned classification reclassifies the same line on the next run.
 
-  Store + web (customer-safe, ownership-enforced, quota-folded):
+  Store + web (customer-safe, ownership-enforced):
     8. one-tap classify writes a learned rule; the next run drops the residual.
     9. a faked-but-billed orchestrator run persists the result + bills the account.
    10. /api/recon/* auth, validation, ownership, classify, ledger, platforms.
-   11. 对账 folds into the report quota (RUN_KIND_RECON counts).
 """
 import csv
 import io
@@ -401,19 +400,6 @@ def test_recon_worklist_classify_and_ledger(fresh_db, tmp_path):
     assert led.status_code == 200
     assert "spreadsheetml" in led.headers["Content-Type"]
     assert led.data[:2] == b"PK"                          # a zip/xlsx magic
-
-
-# ---------------------------------------------------------------------------
-# (11) 对账 folds into the report quota
-# ---------------------------------------------------------------------------
-def test_recon_folds_into_report_quota(fresh_db, monkeypatch):
-    monkeypatch.setenv("REPORT_QUOTA_ENABLED", "1")
-    cid = metrics_store.get_or_create_company("boss@corp.com")
-    metrics_store.create_run(cid, "经营周报")                       # a report run
-    metrics_store.create_run(cid, "对账", kind=RUN_KIND_RECON)      # a recon run
-    # Both count against the shared monthly quota (the QUOTA_RUN_KINDS fold).
-    assert metrics_store.count_runs_this_month(cid) == 2
-    assert metrics_store.count_runs_total(cid) == 2
 
 
 # ---------------------------------------------------------------------------

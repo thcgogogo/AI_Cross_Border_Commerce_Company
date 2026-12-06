@@ -289,60 +289,6 @@ def _env_int(name, default):
         return default
 
 
-# ---- Platform spend circuit breaker --------------------------------------
-# Rolling ¥ we spend on UPSTREAM provider keys. 0 (the default) disables a cap so
-# dev/tests never trip it; set a real ceiling in production to bound a runaway bill.
-def platform_hourly_cap_yuan():
-    """¥ ceiling on platform-wide upstream spend per hour (0 = no cap)."""
-    return _env_float("PLATFORM_HOURLY_CAP_YUAN", 0.0)
-
-
-def platform_daily_cap_yuan():
-    """¥ ceiling on platform-wide upstream spend per day (0 = no cap)."""
-    return _env_float("PLATFORM_DAILY_CAP_YUAN", 0.0)
-
-
-# A single account can spend at most this much ¥/day on upstream calls before its
-# new runs are refused (its own balance still applies independently). Overridable
-# per account via accounts.daily_cap_yuan. 0 disables the per-account day cap.
-ACCOUNT_DAILY_CAP_YUAN_DEFAULT = 200.0
-
-
-def account_daily_cap_yuan():
-    """Default per-account daily ¥ cap (accounts.daily_cap_yuan overrides per row)."""
-    return _env_float("ACCOUNT_DAILY_CAP_YUAN", ACCOUNT_DAILY_CAP_YUAN_DEFAULT)
-
-
-# Phase 11 — a paired desktop device gets its OWN daily ¥ sub-cap, the tighter of a
-# fraction of the account's daily cap and a flat ceiling (locked 2026-06-15). Cheap
-# insurance: a stolen device token can't drain the whole account wallet. Tunable.
-DEVICE_DAILY_CAP_FRACTION = _env_float("DEVICE_DAILY_CAP_FRACTION", 0.3)
-DEVICE_DAILY_CAP_MAX_YUAN = _env_float("DEVICE_DAILY_CAP_MAX_YUAN", 20.0)
-
-
-def admin_alert_webhook():
-    """A webhook URL the circuit breaker POSTs to when it trips (e.g. a 企业微信
-    群机器人), or None. The admin email list reuses ADMIN_EMAILS."""
-    return _env("ADMIN_ALERT_WEBHOOK") or None
-
-
-def admin_emails():
-    """The founder allow-list from ADMIN_EMAILS (comma/semicolon/whitespace
-    separated), lower-cased, or [] when unset. Used both to gate the admin pages
-    and to address circuit-breaker alert emails. Read fresh so .env edits apply."""
-    raw = _env("ADMIN_EMAILS")
-    if not raw:
-        return []
-    parts = raw.replace(";", ",").replace("\n", ",").split(",")
-    seen, out = set(), []
-    for p in parts:
-        e = p.strip().lower()
-        if e and e not in seen:
-            seen.add(e)
-            out.append(e)
-    return out
-
-
 # ---- Phone (SMS) verification ---------------------------------------------
 SMS_CODE_TTL_SECS = 5 * 60       # a verification code is valid for 5 minutes
 SMS_MAX_SENDS_PER_HOUR = 3       # max codes sent to one phone per rolling hour
@@ -613,156 +559,19 @@ def phone_verification_required():
     return val.lower() in _TRUE
 
 
-def report_quota_enabled():
-    """Whether the report-delivery quota/credit gate (_plan_gate) is ENFORCED.
-
-    DISCARDED for now (2026-06-15 product decision — the product is pivoting to the
-    deployable-agent marketplace): defaults OFF, so any signed-in account can generate
-    reports without a flat-plan quota or ¥29 credit. The PLANS config stays in place and
-    the full gate body stays intact; set REPORT_QUOTA_ENABLED=1 to re-enable it. Auth,
-    the ¥ wallet, per-run budgets and the platform breaker are orthogonal and unaffected."""
-    return _env("REPORT_QUOTA_ENABLED").lower() in _TRUE
-
-
-# ===========================================================================
-# PAYMENTS, SUBSCRIPTIONS & FAPIAO (Phase 9)
-# ===========================================================================
-# Real Alipay / WeChat Pay replace the demo top-up. Everything below is read from
-# the environment with dev-safe defaults: with NO provider configured, the Mock
-# provider takes over (signed local notifies, a fake cashier page), so the whole
-# money path — orders, idempotent paid-notify, subscriptions, refunds, fapiao —
-# is exercisable locally and in CI with zero config and zero real money.
-
 def app_base_url():
-    """The public base URL of this deployment (no trailing slash). Used to build
-    payment notify_url callbacks and the pay links in renewal notices."""
+    """The public base URL of this deployment (no trailing slash). Used for the
+    links in delivered reports and emails."""
     return (_env("APP_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
-
-
-# ---- Subscription plans ----------------------------------------------------
-# The plan contract the gating middleware reads, aligned with the product brief
-# (redesign B3). Internal codes stay free/basic/pro — no data migration; only
-# labels/quotas/features changed. monthly_report_quota caps how many agent-team
-# reports (runs) an account may start per calendar month — EXCEPT when
-# lifetime_quota is true (the 免费体验 trial): then it is a lifetime total, not
-# a monthly allowance. seats is the number of team members the plan contracts
-# for (surfaced on the plans page now; enforced when multi-user login lands).
-# features holds the plan-gated capability flags, read through plan_has() —
-# scheduled_delivery (定时自动送达), contract_review (合同审查 add-on),
-# priority_models (优先模型).
-PLANS = {
-    "free":  {"code": "free",  "label": "免费体验", "monthly_price_yuan": 0.0,
-              "monthly_report_quota": 2,   "lifetime_quota": True,  "seats": 1,
-              "features": []},
-    "basic": {"code": "basic", "label": "基础版", "monthly_price_yuan": 199.0,
-              "monthly_report_quota": 20,  "lifetime_quota": False, "seats": 1,
-              "features": ["cash_position"]},
-    "pro":   {"code": "pro",   "label": "企业版", "monthly_price_yuan": 599.0,
-              "monthly_report_quota": 500, "lifetime_quota": False, "seats": 5,
-              "features": ["scheduled_delivery", "contract_review",
-                           "priority_models", "market_intel", "cash_position"]},
-}
-PURCHASABLE_PLANS = ("basic", "pro")   # what /api/pay/create accepts as plan_code
-SUBSCRIPTION_PERIOD_DAYS = 30          # one paid period = 30 days ("a month")
-
-# 单次报告 price (the brief's commitment-free bridge to subscription). Shown on
-# the landing/pricing pages now; becomes purchasable in Phase 7 (B4).
-SINGLE_REPORT_PRICE_YUAN = 29.0
-
-
-def plan(code):
-    """The PLANS row for `code`, falling back to the free plan."""
-    return PLANS.get((code or "").strip().lower()) or PLANS["free"]
-
-
-def plan_has(code, feature):
-    """True when `code`'s plan includes `feature` (e.g. "scheduled_delivery")."""
-    return feature in (plan(code).get("features") or ())
-
-
-def subscription_renewal_lead_days():
-    """Days BEFORE period end when the renewal order + pay-link notice go out
-    (the spec's T-3d; China flows favor user-confirmed renewal over auto-charge)."""
-    return _env_int("SUB_RENEWAL_LEAD_DAYS", 3)
-
-
-def subscription_grace_days():
-    """Days of grace AFTER period end during which features keep working."""
-    return _env_int("SUB_GRACE_DAYS", 3)
-
-
-def subscription_past_due_cancel_days():
-    """How long a subscription may sit past_due (locked) before it is canceled."""
-    return _env_int("SUB_PAST_DUE_CANCEL_DAYS", 30)
-
-
-# ---- Top-up bounds (an order's ¥ amount must fall inside these) ------------
-TOPUP_MIN_YUAN = 1.0
-TOPUP_MAX_YUAN = 50000.0
-
-
-# ---- Payment providers ------------------------------------------------------
-def alipay_settings():
-    """Alipay open-platform credentials from env, or None when not configured.
-    The two keys accept a full PEM (with literal \\n escapes) or the bare base64
-    body exactly as the Alipay console hands it out."""
-    app_id = _env("ALIPAY_APP_ID")
-    if not app_id:
-        return None
-    return {
-        "app_id": app_id,
-        "app_private_key": os.environ.get("ALIPAY_APP_PRIVATE_KEY") or "",
-        "alipay_public_key": os.environ.get("ALIPAY_PUBLIC_KEY") or "",
-        "gateway": _env("ALIPAY_GATEWAY") or "https://openapi.alipay.com/gateway.do",
-    }
-
-
-def wechatpay_settings():
-    """WeChat Pay APIv3 merchant credentials from env, or None when not configured."""
-    mchid = _env("WECHATPAY_MCHID")
-    if not mchid:
-        return None
-    return {
-        "mchid": mchid,
-        "appid": _env("WECHATPAY_APPID"),
-        "api_v3_key": os.environ.get("WECHATPAY_API_V3_KEY") or "",
-        "serial_no": _env("WECHATPAY_SERIAL_NO"),
-        "private_key": os.environ.get("WECHATPAY_PRIVATE_KEY") or "",
-        "platform_cert": os.environ.get("WECHATPAY_PLATFORM_CERT") or "",
-        "api_base": _env("WECHATPAY_API_BASE") or "https://api.mch.weixin.qq.com",
-    }
-
-
-def payment_providers_available():
-    """Names of the configured payment providers, in display order. With NONE
-    configured this returns ["mock"] — the zero-config dev/test fallback. As soon
-    as a real provider is configured, mock is NOT in the list (and its notify
-    endpoint + cashier go dead), so a known dev secret can never pay a real order."""
-    out = []
-    if alipay_settings():
-        out.append("alipay")
-    if wechatpay_settings():
-        out.append("wechat")
-    return out or ["mock"]
-
-
-def payment_mock_secret():
-    """HMAC secret signing the Mock provider's notifies (dev/test only — see
-    payment_providers_available for why the default can't reach production money)."""
-    return _env("PAYMENT_MOCK_SECRET") or "mock-pay-secret-dev"
 
 
 # ===========================================================================
 # ONBOARDING, SUPPORT & OPS DASHBOARD (Phase 10)
 # ===========================================================================
 def support_email():
-    """The mailto target of the 联系支持 button. SUPPORT_EMAIL, else the first
-    admin email, else "" (the UI then shows only the QR + message form)."""
-    explicit = _env("SUPPORT_EMAIL")
-    if explicit:
-        return explicit
-    admins = admin_emails()
-    return admins[0] if admins else ""
+    """The mailto target of the 联系支持 button: SUPPORT_EMAIL, or "" (the UI then
+    shows only the QR + message form)."""
+    return _env("SUPPORT_EMAIL")
 
 
 def support_wechat_qr_url():

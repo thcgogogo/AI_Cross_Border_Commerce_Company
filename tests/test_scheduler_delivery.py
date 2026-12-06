@@ -7,17 +7,13 @@ Run from the project root:
 
     .venv/bin/python -m pytest tests/test_scheduler_delivery.py -v
 
-These mirror the four acceptance tests from the Phase 5 spec, verbatim:
+These mirror the acceptance tests from the Phase 5 spec:
 
   (a) a scheduled job (cron "*/2 * * * *") with an uploaded file RUNS through
-      the same billing path as an interactive run — a PDF is produced, the cost
-      is metered (B8: a subscriber's balance stays untouched), and an email
-      delivery row is recorded (the email is actually received by a local
-      aiosmtpd debug server);
+      the same path as an interactive run — a PDF is produced, the run's model
+      cost is recorded, and an email delivery row is recorded (the email is
+      actually received by a local aiosmtpd debug server);
   (b) the rendered PDF embeds the bundled CJK font (so Chinese renders, not tofu);
-  (c) B8 (Phase 7, deliberate inversion): a ¥0 SUBSCRIBER still runs — the flat
-      plan is quota-gated, never balance-gated; (c2) an exhausted plan quota
-      skips the fire with last_status "skipped_plan_limit";
   (d) a logged-in account fetching ANOTHER account's report URL gets 403.
 
 Every DB-touching test runs against its OWN throwaway SQLite file and redirects
@@ -143,25 +139,8 @@ def _fund_account(store_path, email, balance):
     return store
 
 
-def _subscribe_pro(account_id):
-    """Give the account an active 企业版 subscription. Scheduled auto-delivery is
-    plan-gated per redesign D3 (Phase 5/B5): without the scheduled_delivery
-    feature a fire skips as "skipped_plan_feature" before any other gate, so the
-    fixtures below subscribe their accounts to reach the behavior under test."""
-    from datetime import datetime, timedelta
-
-    from agent_team.models import SUB_ACTIVE, Subscription
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        s.add(Subscription(account_id=str(account_id), plan_code="pro",
-                           status=SUB_ACTIVE, current_period_start=now,
-                           current_period_end=now + timedelta(days=30),
-                           cancel_at_period_end=False,
-                           created_at=now, updated_at=now))
-
-
 # ---------------------------------------------------------------------------
-# (a) A funded scheduled job RUNS: PDF produced, balance dropped, email delivered.
+# (a) A scheduled job RUNS: PDF produced, cost recorded, email delivered.
 # ---------------------------------------------------------------------------
 def test_scheduled_job_runs_produces_pdf_bills_and_delivers(
         fresh_db, tmp_storage, tmp_path, monkeypatch):
@@ -170,9 +149,6 @@ def test_scheduled_job_runs_produces_pdf_bills_and_delivers(
     cid = metrics_store.get_or_create_company("owner@corp.com", company_name="OwnerCo")
 
     store = _fund_account(tmp_path / "customers.json", "owner@corp.com", 50_000.0)
-    cust = store.find_by_email("owner@corp.com")
-    cust_id, start_balance = cust["id"], cust["balance"]
-    _subscribe_pro(cust_id)                  # D3 — scheduling is 企业版-only
     monkeypatch.setattr(app, "CUSTOMERS", store)
     # The orchestrator imports ModelRouter at module scope, so patch it THERE; with
     # llm=None the orchestrator builds our fake with the real biller wired in.
@@ -235,12 +211,8 @@ def test_scheduled_job_runs_produces_pdf_bills_and_delivers(
         assert os.path.isfile(pdf_path)
         assert os.path.getsize(pdf_path) > 0
 
-        # B8 (redesign Phase 7) — deliberately updated: this account is a PRO
-        # SUBSCRIBER, so the flat plan means its invisible ¥ balance is never
-        # decremented; cost is still fully metered (spent_yuan) for COGS.
-        acct = store.get_by_id(cust_id)
-        assert acct["balance"] == start_balance
-        assert acct["spent"] > 0
+        # The run's model cost is recorded on the run row.
+        assert metrics_store.get_run(run_id)["total_cost_yuan"] > 0
 
         # An email delivery row was recorded with SENT status...
         deliveries = metrics_store.list_deliveries(company_id=cid)
@@ -281,73 +253,6 @@ def test_pdf_embeds_cjk_font(tmp_path):
     assert b"NotoSansSC" in data
     # An embedded font subset makes a real (non-empty) document.
     assert len(data) > 5000
-
-
-# ---------------------------------------------------------------------------
-# (c) DELIBERATELY INVERTED by B8 (redesign Phase 7): a ¥0 SUBSCRIBER now RUNS.
-#     This test used to assert the opposite ("a ¥0 account does NOT run") —
-#     which is precisely the bug B8 fixes: a ¥599/月 customer's Monday report
-#     was skipped because an invisible demo credit ran out. Subscribers are
-#     quota-gated; the skip path now belongs to an exhausted plan quota.
-# ---------------------------------------------------------------------------
-def test_zero_balance_subscriber_still_runs(
-        fresh_db, tmp_storage, tmp_path, monkeypatch):
-    cid = metrics_store.get_or_create_company("broke@corp.com", company_name="BrokeCo")
-
-    store = _fund_account(tmp_path / "customers.json", "broke@corp.com", 0.0)
-    _subscribe_pro(store.find_by_email("broke@corp.com")["id"])
-    monkeypatch.setattr(app, "CUSTOMERS", store)
-    monkeypatch.setattr(orchestrator, "ModelRouter", _BillingChineseRouter)
-    monkeypatch.delenv("SMTP_HOST", raising=False)
-
-    job_id = metrics_store.create_scheduled_job(
-        cid, "每周经营周报", "0 8 * * mon",
-        goal_template="生成上周经营周报",
-        delivery_channels=["email"])
-    job = metrics_store.get_scheduled_job(job_id)
-    result = app._execute_scheduled_job(job)
-
-    # The fire RAN despite the ¥0 balance (flat plan), and cost was recorded.
-    assert result["ran"] is True
-    assert result["status"] == RUN_SUCCEEDED
-    assert result["run_id"]
-    acct = store.find_by_email("broke@corp.com")
-    assert acct["balance"] == 0.0   # untouched, still never negative
-    assert acct["spent"] > 0        # COGS metering intact
-
-
-# ---------------------------------------------------------------------------
-# (c2) The skip+notify pattern now guards the QUOTA: an exhausted plan quota
-#      skips the fire with its own last_status — recorded, never silent.
-# ---------------------------------------------------------------------------
-def test_quota_exhausted_subscriber_skips_run(
-        fresh_db, tmp_storage, tmp_path, monkeypatch):
-    cid = metrics_store.get_or_create_company("maxed@corp.com", company_name="MaxedCo")
-
-    store = _fund_account(tmp_path / "customers.json", "maxed@corp.com", 0.0)
-    _subscribe_pro(store.find_by_email("maxed@corp.com")["id"])
-    monkeypatch.setattr(app, "CUSTOMERS", store)
-    monkeypatch.delenv("SMTP_HOST", raising=False)
-
-    # Exhaust the pro plan's monthly quota with already-finished report runs.
-    quota = config.plan("pro")["monthly_report_quota"]
-    for _ in range(quota):
-        rid = metrics_store.create_run(cid, "生成上周经营周报")
-        metrics_store.finish_run(rid, RUN_SUCCEEDED)
-    runs_before = quota
-
-    job_id = metrics_store.create_scheduled_job(
-        cid, "每周经营周报", "0 8 * * mon",
-        goal_template="生成上周经营周报",
-        delivery_channels=["email"])
-    job = metrics_store.get_scheduled_job(job_id)
-    result = app._execute_scheduled_job(job)
-
-    assert result["ran"] is False
-    assert result["status"] == "skipped_plan_limit"
-    assert result["run_id"] is None
-    # The gate fires BEFORE a run row is opened — nothing new was created.
-    assert metrics_store.count_runs_this_month(cid) == runs_before
 
 
 # ---------------------------------------------------------------------------
@@ -407,7 +312,6 @@ def test_crossborder_scheduled_job_runs_and_delivers(
 
     cid = metrics_store.get_or_create_company("cb@corp.com", company_name="CBCo")
     store = _fund_account(tmp_path / "customers.json", "cb@corp.com", 50_000.0)
-    _subscribe_pro(store.find_by_email("cb@corp.com")["id"])   # 企业版-only
     monkeypatch.setattr(app, "CUSTOMERS", store)
 
     updir = tmp_path / "cbfiles"

@@ -21,8 +21,7 @@ from agent_team import (config, db, market_intel_engine as eng,  # noqa: E402
                         market_intel_orchestrator, market_intel_search,
                         metrics_store as ms)
 from agent_team.customers import CustomerStore  # noqa: E402
-from agent_team.models import (QUOTA_RUN_KINDS, RUN_KIND_MARKET_INTEL,  # noqa: E402
-                               RUN_KIND_MI_COLLECT)
+from agent_team.models import RUN_KIND_MARKET_INTEL  # noqa: E402
 
 TODAY = datetime.date(2026, 6, 22)
 WL = {"platforms": ["amazon"], "markets": ["US"], "category": "家居", "keywords": []}
@@ -77,11 +76,6 @@ class _FakeRouter:
         return self.REPLY
 
 
-def _pro(monkeypatch):
-    """Make the logged-in account a 企业版 subscriber (the daily report's plan feature)."""
-    monkeypatch.setattr(ms, "effective_plan", lambda *a, **k: ("pro", None, False))
-
-
 def _seed_pool(monkeypatch, items):
     monkeypatch.setenv("MI_SEARCH_BACKEND", "mock")
     monkeypatch.setattr(config, "current_date_str", lambda: TODAY.isoformat())
@@ -101,15 +95,6 @@ _FRESH = [{"title": "关税更新 截止 2026-07-10", "url": "https://www.custom
 # ---------------------------------------------------------------------------
 # Engine rules
 # ---------------------------------------------------------------------------
-def test_market_intel_is_pro_feature_not_quota():
-    # 跨境市场情报日报 is a 企业版 subscription feature, NOT per-report-quota-metered.
-    assert RUN_KIND_MARKET_INTEL not in QUOTA_RUN_KINDS
-    assert RUN_KIND_MI_COLLECT not in QUOTA_RUN_KINDS
-    assert config.plan_has("pro", "market_intel") is True
-    assert config.plan_has("free", "market_intel") is False
-    assert config.plan_has("basic", "market_intel") is False
-
-
 def test_local_mode_blocks_market_intel():
     assert "/api/market-intel" in app._LOCAL_MODE_BLOCKED_PREFIXES
 
@@ -237,21 +222,13 @@ def test_run_requires_login(fresh_db, tmp_path):
     assert app.app.test_client().post("/api/market-intel/run").status_code == 401
 
 
-def test_run_requires_pro_plan(fresh_db, tmp_storage, tmp_path):
-    """A non-企业版 account can't generate — the daily report is a plan feature (402)."""
-    store = _store(tmp_path, **{"free@corp.com": "pw"})   # default plan = free
-    assert _login(store, "free@corp.com").post("/api/market-intel/run").status_code == 402
-
-
 def test_run_without_watchlist_is_400(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _pro(monkeypatch)
     store = _store(tmp_path, **{"a@corp.com": "pw"})
     r = _login(store, "a@corp.com").post("/api/market-intel/run")
     assert r.status_code == 400
 
 
 def test_run_without_pool_is_409(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _pro(monkeypatch)
     store = _store(tmp_path, **{"a@corp.com": "pw"})
     c = _login(store, "a@corp.com")
     c.post("/api/market-intel/watchlist", json={"platforms": ["amazon"], "markets": ["US"],
@@ -290,7 +267,6 @@ def _wait_done(client, job_id, tries=80):
 
 
 def test_full_market_intel_run(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _pro(monkeypatch)
     monkeypatch.setattr(market_intel_orchestrator, "ModelRouter", _FakeRouter)
     store = _store(tmp_path, **{"boss@corp.com": "pw"})
     c = _login(store, "boss@corp.com")
@@ -344,15 +320,35 @@ def test_delivery_defaults_to_email(fresh_db, tmp_storage, tmp_path):
     assert d["channels"] == ["email"] and d["paused"] is False
 
 
-def test_delivery_save_requires_pro(fresh_db, tmp_storage, tmp_path):
-    store = _store(tmp_path, **{"free@corp.com": "pw"})
-    r = _login(store, "free@corp.com").post("/api/market-intel/delivery",
-                                            json={"channels": ["email", "wechat"]})
-    assert r.status_code == 402
+def test_delivery_save_needs_only_sign_in(fresh_db, tmp_storage, tmp_path):
+    # No plan gate: any signed-in account saves its 送达设置.
+    store = _store(tmp_path, **{"new@corp.com": "pw"})
+    r = _login(store, "new@corp.com").post("/api/market-intel/delivery",
+                                           json={"channels": ["email"]})
+    assert r.status_code == 200
+    anon = app.app.test_client().post("/api/market-intel/delivery", json={})
+    assert anon.status_code == 401
+
+
+def test_collect_now_is_open_to_signed_in_users(fresh_db, tmp_storage, tmp_path, monkeypatch):
+    """立即采集: a signed-in user can run the shared collection without waiting for 08:00."""
+    assert app.app.test_client().post("/api/market-intel/collect").status_code == 401
+    store = _store(tmp_path, **{"a@corp.com": "pw"})
+    c = _login(store, "a@corp.com")
+    # No active watchlist yet → nothing to collect.
+    assert c.post("/api/market-intel/collect").status_code == 409
+    monkeypatch.setenv("MI_SEARCH_BACKEND", "mock")
+    monkeypatch.setattr(config, "current_date_str", lambda: TODAY.isoformat())
+    monkeypatch.setattr(market_intel_search, "_MOCK_RESULTS", lambda q: list(_FRESH))
+    c.post("/api/market-intel/watchlist", json={"platforms": ["amazon"], "markets": ["US"],
+                                                "category": "家居"})
+    r = c.post("/api/market-intel/collect")
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()["period_label"]
+    assert ms.get_latest_mi_pool() is not None
 
 
 def test_delivery_save_and_read_and_pause(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _pro(monkeypatch)
     store = _store(tmp_path, **{"boss@corp.com": "pw"})
     c = _login(store, "boss@corp.com")
     c.post("/api/market-intel/watchlist", json={"platforms": ["amazon"], "markets": ["US"],
@@ -372,7 +368,6 @@ def test_delivery_save_and_read_and_pause(fresh_db, tmp_storage, tmp_path, monke
 
 
 def test_delivery_rejects_bad_webhook(fresh_db, tmp_storage, tmp_path, monkeypatch):
-    _pro(monkeypatch)
     store = _store(tmp_path, **{"boss@corp.com": "pw"})
     r = _login(store, "boss@corp.com").post("/api/market-intel/delivery",
                                             json={"wechat_webhook": "https://evil.example.com/x"})

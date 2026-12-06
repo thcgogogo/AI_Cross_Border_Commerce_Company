@@ -187,35 +187,19 @@ def test_payload_carries_no_machinery(fresh_db, tmp_storage, tmp_path):
         assert needle not in text
 
 
-# --- schedule endpoint (auto-delivery job creation, 企业版-gated) --------------
-def _subscribe_pro(account_id):
-    from datetime import datetime, timedelta
-
-    from agent_team.models import SUB_ACTIVE, Subscription
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        s.add(Subscription(account_id=str(account_id), plan_code="pro",
-                           status=SUB_ACTIVE, current_period_start=now,
-                           current_period_end=now + timedelta(days=30),
-                           cancel_at_period_end=False, created_at=now, updated_at=now))
-
-
-def test_schedule_requires_pro(fresh_db, tmp_storage, tmp_path):
-    store = _store(tmp_path, **{"free@co.com": "pw"})
-    client = _login(store, "free@co.com")
+# --- schedule endpoint (auto-delivery job creation) ---------------------------
+def test_schedule_requires_sign_in(fresh_db, tmp_storage, tmp_path):
     data = _threeflow_files()
     data.update({"name": "每周三流", "cron": "0 8 * * mon", "channels": "email"})
-    res = client.post("/api/crossborder/threeflow/schedule", data=data,
-                      content_type="multipart/form-data")
-    assert res.status_code == 402
-    assert res.get_json().get("code") == "upgrade_required"
+    res = app.app.test_client().post("/api/crossborder/threeflow/schedule", data=data,
+                                     content_type="multipart/form-data")
+    assert res.status_code == 401
 
 
 def test_schedule_creates_crossborder_job(fresh_db, tmp_storage, tmp_path):
     import os as _os
     store = _store(tmp_path, **{"boss@co.com": "pw"})
     ms.get_or_create_company("boss@co.com", company_name="boss")
-    _subscribe_pro(store.find_by_email("boss@co.com")["id"])
     client = _login(store, "boss@co.com")
     data = _threeflow_files()
     data.update({"name": "每周三流核验", "cron": "0 8 * * mon", "channels": "email,wechat"})
@@ -234,7 +218,6 @@ def test_schedule_creates_crossborder_job(fresh_db, tmp_storage, tmp_path):
 
 def test_schedule_bad_cron_400(fresh_db, tmp_storage, tmp_path):
     store = _store(tmp_path, **{"boss@co.com": "pw"})
-    _subscribe_pro(store.find_by_email("boss@co.com")["id"])
     client = _login(store, "boss@co.com")
     data = _threeflow_files()
     data.update({"name": "x", "cron": "not-a-cron", "channels": "email"})
@@ -244,7 +227,6 @@ def test_schedule_bad_cron_400(fresh_db, tmp_storage, tmp_path):
 
 def test_schedule_unknown_kind_404(fresh_db, tmp_storage, tmp_path):
     store = _store(tmp_path, **{"boss@co.com": "pw"})
-    _subscribe_pro(store.find_by_email("boss@co.com")["id"])
     client = _login(store, "boss@co.com")
     assert client.post("/api/crossborder/nonsense/schedule",
                        data={"cron": "0 8 * * mon", "channels": "email"},
@@ -253,7 +235,6 @@ def test_schedule_unknown_kind_404(fresh_db, tmp_storage, tmp_path):
 
 def test_schedule_missing_required_file_400(fresh_db, tmp_storage, tmp_path):
     store = _store(tmp_path, **{"boss@co.com": "pw"})
-    _subscribe_pro(store.find_by_email("boss@co.com")["id"])
     client = _login(store, "boss@co.com")
     data = _threeflow_files()
     del data["customs_file"]                              # required for threeflow
@@ -266,7 +247,6 @@ def test_schedule_missing_required_file_400(fresh_db, tmp_storage, tmp_path):
 def test_delete_schedule_gcs_pinned_files(fresh_db, tmp_storage, tmp_path):
     import os as _os
     store = _store(tmp_path, **{"boss@co.com": "pw"})
-    _subscribe_pro(store.find_by_email("boss@co.com")["id"])
     client = _login(store, "boss@co.com")
     data = _threeflow_files()
     data.update({"name": "x", "cron": "0 8 * * mon", "channels": "email"})

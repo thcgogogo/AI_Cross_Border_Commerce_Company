@@ -55,7 +55,6 @@ def env(tmp_path, monkeypatch):
     dbpath = str(tmp_path / "fusion.db")
     db.init_db(dbpath)
     monkeypatch.setattr(metrics_store, "DATA_DIR", str(tmp_path / "data"))  # attachments → tmp
-    monkeypatch.setenv("ADMIN_EMAILS", "")
     store = CustomerStore(store_path=str(tmp_path / "customers.json"))
     store.create_customer([], name="Alice", starting_balance=1000.0,
                           email=A_EMAIL, password="password1")
@@ -185,54 +184,29 @@ def test_history_trim_keeps_db_but_bounds_context(env, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 5. Free-tier model split clamps premium requests; paid keeps the full fan-out
+# 5. Every signed-in user keeps the full fan-out
 # ---------------------------------------------------------------------------
-def test_free_tier_model_split(env, monkeypatch):
-    captured = {}
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
-    client = _client_for(env["store"], A_EMAIL)  # free account (no subscription)
-    client.post("/api/fusion/chat", json={
-        "text": "hi", "models": ["gpt-5.1", "gemini-2.5-pro", "claude-opus-4-7"]})
-    called = {c["model"] for c in captured["calls"]}
-    free_allow = set(config.fusion_free_models())
-    assert called and called <= free_allow, f"premium leaked into free fan-out: {called}"
-    assert not called & {"gpt-5.1", "gemini-2.5-pro", "claude-opus-4-7"}
-    # candidate count is capped at the free cap
-    cands = [c for c in captured["calls"] if c["model"] in free_allow]
-    assert len({c["model"] for c in cands}) <= config.fusion_free_model_cap() + 1  # +fuser
 
 
-def test_paid_tier_keeps_premium(env, monkeypatch):
+def test_signed_in_gets_full_fan_out(env, monkeypatch):
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    monkeypatch.setattr(app.metrics_store, "effective_plan",
-                        lambda *a, **k: ("pro", None, False))
     captured = {}
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
     client = _client_for(env["store"], A_EMAIL)
     client.post("/api/fusion/chat", json={
         "text": "hi", "models": ["gpt-5.1", "gemini-2.5-pro"]})
     called = {c["model"] for c in captured["calls"]}
-    assert {"gpt-5.1", "gemini-2.5-pro"} <= called, "paid fan-out was wrongly clamped"
+    assert {"gpt-5.1", "gemini-2.5-pro"} <= called, "signed-in fan-out was wrongly clamped"
 
 
 def test_models_cap_reflects_tier(env, monkeypatch):
-    """The public picker advertises the cap the server will actually honor, so the UI can't
-    silently cap a paid account at the free council size: free/anon → free cap, paid → full
-    cap."""
+    """The picker advertises the cap the server will honor: every signed-in user gets the
+    full cap (there is no paid tier)."""
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    free_cap, full_cap = config.fusion_free_model_cap(), config.fusion_full_model_cap()
-    assert full_cap > free_cap  # the bug only matters when paid is genuinely wider
-    # anonymous → free cap
-    anon = app.app.test_client().get("/api/fusion/models").get_json()
-    assert anon["model_cap"] == free_cap and anon["account_tier"] == "free"
-    # free signed-in account → free cap
     client = _client_for(env["store"], A_EMAIL)
-    assert client.get("/api/fusion/models").get_json()["model_cap"] == free_cap
-    # paid account → full cap
-    monkeypatch.setattr(app.metrics_store, "effective_plan",
-                        lambda *a, **k: ("pro", None, False))
-    paid = client.get("/api/fusion/models").get_json()
-    assert paid["model_cap"] == full_cap and paid["account_tier"] == "full"
+    resp = client.get("/api/fusion/models").get_json()
+    assert resp["model_cap"] == config.fusion_full_model_cap()
+    assert resp["account_tier"] == "full"
 
 
 # ---------------------------------------------------------------------------
@@ -502,8 +476,6 @@ def test_bad_models_dont_create_orphan_conversation(env, monkeypatch):
     """A paid request whose models are all invalid 400s WITHOUT leaving an orphan empty
     conversation behind in the rail."""
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    monkeypatch.setattr(app.metrics_store, "effective_plan",
-                        lambda *a, **k: ("pro", None, False))  # paid: no allowlist fallback
     client = _client_for(env["store"], A_EMAIL)
     r = client.post("/api/fusion/chat", json={"text": "hi", "models": ["no-such-model-xyz"]})
     assert r.status_code == 400
@@ -546,10 +518,6 @@ def test_import_marks_failed_turn(env, monkeypatch):
     assert [m["content"] for m in app._fusion_history_messages(msgs)] == ["q1", "q2", "real answer"]
 
 
-
-
-
-
 def test_reserve_and_refund_anon_turns(env):
     """The server-side teaser counter caps at the limit and refunds a returned turn; with
     no anon_id it never blocks (the per-IP limit + spend breaker are the backstops)."""
@@ -565,15 +533,13 @@ def test_reserve_and_refund_anon_turns(env):
     assert metrics_store.anon_fusion_remaining(None, 2) == 2
 
 
-def test_admin_gets_full_fusion_fanout(env, monkeypatch):
-    """A founder/admin is NOT tier-clamped: a custom selection of models OUTSIDE the cheap
-    free allowlist fans out across ALL of them (not silently reduced to one), and the picker
-    advertises the full cap. (Regression for the founder seeing only DeepSeek answer.)"""
-    monkeypatch.setenv("ADMIN_EMAILS", A_EMAIL)
+def test_custom_selection_fans_out_across_all_models(env, monkeypatch):
+    """A custom selection of models fans out across ALL of them (not silently reduced to
+    one), and the picker advertises the full cap."""
     captured = {}
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
     client = _client_for(env["store"], A_EMAIL)
-    # the picker advertises full tier for the admin
+    # the picker advertises the full tier
     resp = client.get("/api/fusion/models").get_json()
     assert resp["account_tier"] == "full" and resp["model_cap"] == config.fusion_full_model_cap()
     # a custom selection of models OUTSIDE the free allowlist all run (no clamp)
@@ -729,7 +695,6 @@ def test_attach_rejects_fake_image(env, monkeypatch):
 def test_vision_routes_image_only_to_vision_models(env, monkeypatch):
     """An attached image reaches a vision model as a content-array image part; a non-vision
     model in the same fan-out gets the plain text turn (no image)."""
-    monkeypatch.setattr(app.metrics_store, "effective_plan", lambda *a, **k: ("pro", None, False))
     captured = {}
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
     client = _client_for(env["store"], A_EMAIL)
@@ -753,7 +718,6 @@ def test_vision_routes_image_only_to_vision_models(env, monkeypatch):
 
 
 def test_image_without_vision_model_errors(env, monkeypatch):
-    monkeypatch.setattr(app.metrics_store, "effective_plan", lambda *a, **k: ("pro", None, False))
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
     client = _client_for(env["store"], A_EMAIL)
     cid = _create_convo(client)
@@ -852,22 +816,19 @@ def test_openai_chat_enable_search_only_for_qwen(env, monkeypatch):
     assert "extra_body" not in captured["kwargs"]
 
 
-def test_fusion_web_search_full_tier_only(env, monkeypatch):
-    """Live web search is forwarded only on the paid/founder tier; free ignores the flag."""
+def test_fusion_web_search_for_every_signed_in_user(env, monkeypatch):
+    """Live web search is forwarded for any signed-in user who asks for it, and only then."""
     captured = {}
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
-    monkeypatch.setenv("ADMIN_EMAILS", A_EMAIL)          # founder → full tier
     client = _client_for(env["store"], A_EMAIL)
     cid = _create_convo(client)
     client.post("/api/fusion/chat", json={"conversation_id": cid, "text": "今天的新闻",
                                           "models": ["qwen-plus"], "web_search": True})
     assert any(c.get("web_search") for c in captured["calls"])
-    # free tier: the flag is dropped even if requested
-    monkeypatch.setenv("ADMIN_EMAILS", "")
     captured["calls"].clear()
     cid2 = _create_convo(client)
     client.post("/api/fusion/chat", json={"conversation_id": cid2, "text": "今天的新闻",
-                                          "models": ["qwen-plus"], "web_search": True})
+                                          "models": ["qwen-plus"]})
     assert not any(c.get("web_search") for c in captured["calls"])
 
 
@@ -901,7 +862,6 @@ def _fake_openai_tool_then_text(tool_name, tool_args):
 def test_fusion_agent_mode_generates_downloadable_file(env, monkeypatch):
     """Agent mode: the model calls a deliverables tool → a real .xlsx is built, stored as a
     FusionAttachment on the assistant turn, and downloads decrypted. Ownership-gated."""
-    monkeypatch.setenv("ADMIN_EMAILS", A_EMAIL)          # full tier
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")   # the agent model has a key
     import openai
     args = {"title": "销售报表", "sheets": [{"name": "S", "headers": ["月份", "销售额"],
@@ -927,18 +887,6 @@ def test_fusion_agent_mode_generates_downloadable_file(env, monkeypatch):
     # account B cannot download it
     assert _client_for(env["store"], B_EMAIL).get(
         f"/api/fusion/conversations/{cid}/attachments/{aid}/download").status_code == 404
-
-
-def test_agent_mode_is_full_tier_only(env, monkeypatch):
-    """On the free tier the agent flag is ignored — it runs the normal council, no files."""
-    captured = {}
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
-    client = _client_for(env["store"], A_EMAIL)          # free (ADMIN_EMAILS="")
-    cid = _create_convo(client)
-    r = client.post("/api/fusion/chat", json={"conversation_id": cid, "text": "hi",
-                                              "models": ["deepseek-v4-flash"], "agent": True})
-    assert r.status_code == 200
-    assert captured.get("calls") and not r.get_json().get("files")   # council ran, no agent files
 
 
 # ---------------------------------------------------------------------------

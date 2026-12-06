@@ -1,16 +1,13 @@
 """Phase 8 — security & abuse-hardening acceptance tests.
 
-The five checks below mirror the Phase 8 spec's acceptance criteria, in order:
+The checks below mirror the Phase 8 spec's acceptance criteria, in order:
 
   1. Sign-up is impossible without a valid SMS code, and a code is invalidated after
      the max wrong attempts (the next correct guess is rejected).
   2. The 11th run-start within the hour is rejected with HTTP 429 + a Chinese message.
-  3. Simulated upstream spend over the hourly cap trips the breaker (new runs refused
-     with the verbatim 系统繁忙 message + a one-shot admin alert); an admin reset
-     restores service.
-  4. An uploaded file is ciphertext on disk (magic bytes differ from the plaintext);
+  3. An uploaded file is ciphertext on disk (magic bytes differ from the plaintext);
      downloading it returns bytes with the ORIGINAL checksum.
-  5. Audit rows are written for login + topup + download.
+  4. Audit rows are written for login + topup + download.
 
 Isolation: each test gets a throwaway SQLite DB (the `fresh_db` fixture) and its own
 CustomerStore wired into `app.CUSTOMERS`, and every env tweak goes through
@@ -29,7 +26,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import app  # noqa: E402 — module-level boot is one-time & idempotent
-from agent_team import config, crypto, db, metrics_store, platform_guard  # noqa: E402
+from agent_team import config, crypto, db, metrics_store  # noqa: E402
 from agent_team.customers import CustomerStore  # noqa: E402
 from agent_team.models import (  # noqa: E402
     AUDIT_DOWNLOAD, AUDIT_LOGIN, AUDIT_TOPUP, CODE_SIGNUP)
@@ -126,41 +123,6 @@ def test_eleventh_run_start_per_hour_returns_429_chinese(
     assert r.status_code == 429
     assert r.get_json()["error"] == "请求过于频繁，请稍后再试"
     app.limiter.reset()
-
-
-# ---------------------------------------------------------------------------
-# (3) Platform spend over the hourly cap trips the breaker (+ alert); admin reset
-#     restores service.
-# ---------------------------------------------------------------------------
-def test_platform_spend_breaker_trips_alerts_and_admin_reset_restores(
-        fresh_db, tmp_path, monkeypatch):
-    monkeypatch.setenv("PLATFORM_HOURLY_CAP_YUAN", "1")
-    monkeypatch.setenv("PLATFORM_DAILY_CAP_YUAN", "0")
-    monkeypatch.setenv("ADMIN_EMAILS", "founder@corp.com")
-    # Capture the admin alert instead of really sending email / hitting a webhook.
-    fired = []
-    monkeypatch.setattr(platform_guard.alerts, "send_admin_alert",
-                        lambda subject, body: fired.append((subject, body)))
-
-    store = _store(tmp_path, **{"spender@corp.com": "password1",
-                                "founder@corp.com": "password1"})
-    client = app.app.test_client()
-    with client.session_transaction() as sess:
-        sess["customer_id"] = store.find_by_email("spender@corp.com")["id"]
-
-    # Before any over-cap spend, a run-start passes the breaker (400 on empty goal).
-    assert client.post("/api/run", data={"goal": ""}).status_code == 400
-
-    # Simulate upstream spend OVER the ¥1 hourly cap.
-    platform_guard.record_spend("anthropic", 5.0)
-
-    # New runs are now refused with the verbatim Chinese busy message (503), the
-    # breaker has latched tripped, and exactly one admin alert fired.
-    r = client.post("/api/run", data={"goal": "做个经营周报"})
-    assert r.status_code == 503
-    assert r.get_json()["error"] == platform_guard.BUSY_MESSAGE
-    assert platform_guard.status()["breaker"]["tripped"] is True
-    assert len(fired) == 1
 
 
 # ---------------------------------------------------------------------------
