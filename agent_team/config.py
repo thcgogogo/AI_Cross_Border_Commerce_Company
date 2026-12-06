@@ -445,10 +445,6 @@ def fusion_retention_days():
     return _env_int("FUSION_RETENTION_DAYS", 0) or None
 
 
-# Default gateway requests-per-minute for a key with no explicit accounts.rpm_limit.
-DEFAULT_KEY_RPM = 60
-
-
 # ---- Upload caps -----------------------------------------------------------
 MAX_UPLOAD_BYTES_PER_FILE = 25 * 1024 * 1024   # 25 MB per uploaded file
 MAX_UPLOAD_FILES_PER_RUN = 8                   # at most 8 files attached to one run
@@ -476,19 +472,14 @@ def app_base_url():
 
 
 # ===========================================================================
-# ONBOARDING, SUPPORT & OPS DASHBOARD (Phase 10)
+# PROJECT LINKS
 # ===========================================================================
-def support_email():
-    """The mailto target of the 联系支持 button: SUPPORT_EMAIL, or "" (the UI then
-    shows only the QR + message form)."""
-    return _env("SUPPORT_EMAIL")
+DEFAULT_ISSUES_URL = "https://github.com/thcgogogo/AI_Cross_Border_Commerce_Company/issues"
 
 
-def support_wechat_qr_url():
-    """An image URL for the 企业微信 support-group QR shown in the 联系支持
-    popup, or "" (the UI then shows a placeholder telling the operator to set
-    SUPPORT_WECHAT_QR_URL)."""
-    return _env("SUPPORT_WECHAT_QR_URL")
+def issues_url():
+    """Where the 问题反馈 links point: ISSUES_URL, else this project's GitHub Issues."""
+    return _env("ISSUES_URL") or DEFAULT_ISSUES_URL
 
 
 # ===========================================================================
@@ -1088,34 +1079,6 @@ def get_workers():
     return [a for a in AGENTS if a["reports_to"] is not None]
 
 
-# Ids of agents merged in at runtime by the local desktop daemon's registry loader
-# (agent_team/runner/registry.py). Tracked so register_runtime_agents() can prune its
-# OWN entries on a re-sync without ever touching the static built-in agents.
-_REGISTERED_AGENT_IDS = set()
-
-
-def register_runtime_agents(agent_dicts):
-    """Merge externally-provided agent dicts (from the local registry loader) into
-    AGENTS, upserting by id. Static built-in agents are NEVER removed or shadowed by
-    this; only entries previously registered through here are replaced/pruned. Used
-    ONLY by the local daemon (agent_team/runner) — the cloud server never calls it.
-    A registered dict carries BEHAVIOR only (no model/¥); model/provider/¥ still
-    resolve via effective_model() server-side. Idempotent + re-runnable. Returns the
-    agent_ids now present from the registry."""
-    static_ids = {a["id"] for a in AGENTS if a["id"] not in _REGISTERED_AGENT_IDS}
-    incoming = {}
-    for d in (agent_dicts or []):
-        aid = d.get("id")
-        if not aid or aid in static_ids:
-            continue                      # never shadow a built-in agent
-        incoming[aid] = d
-    statics = [a for a in AGENTS if a["id"] not in _REGISTERED_AGENT_IDS]
-    AGENTS[:] = statics + list(incoming.values())   # mutate in place — holders see it
-    _REGISTERED_AGENT_IDS.clear()
-    _REGISTERED_AGENT_IDS.update(incoming.keys())
-    return list(incoming.keys())
-
-
 # ---------------------------------------------------------------------------
 # Per-agent MODEL OVERRIDES (set live from the UI dropdowns)
 # ---------------------------------------------------------------------------
@@ -1134,10 +1097,6 @@ def set_model_override(agent_id, model):
     if model not in _VALID_MODEL_IDS:
         raise ValueError(f"Unknown model: {model!r}")
     MODEL_OVERRIDES[agent_id] = model
-
-
-def clear_model_override(agent_id):
-    MODEL_OVERRIDES.pop(agent_id, None)
 
 
 def team_model_preset():

@@ -28,15 +28,12 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from html import escape as _h
-from urllib.parse import urlparse
 
 from flask import (Flask, Response, g, jsonify, redirect, request, send_file,
                    send_from_directory, session)
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from limits import RateLimitItemPerMinute
-from limits.storage import storage_from_string
-from limits.strategies import MovingWindowRateLimiter
 from sqlalchemy import text
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import safe_join
@@ -93,7 +90,6 @@ from agent_team.models import (
     ONBOARDING_STARTED,
     RUN_FAILED,
     RUN_KIND_CASH_POSITION,
-    RUN_KIND_DEVICE,
     RUN_KIND_IMPORT,
     RUN_KIND_AR,
     RUN_KIND_CROSSBORDER,
@@ -131,26 +127,6 @@ if _base and "api.anthropic.com" not in _base:
     os.environ.pop("ANTHROPIC_BASE_URL", None)
     # Drop the matching proxy bearer token so only your .env key (x-api-key) is used.
     os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
-
-# ---------------------------------------------------------------------------
-# LOCAL_MODE — the desktop daemon ("Tangent Agent", agent_team/runner). When set,
-# the SAME app runs as a loopback server on the customer's own machine. Three
-# differences from the cloud server (all inert when LOCAL_MODE is off, so the
-# production server + the full test suite behave identically):
-#   1. founder machinery is fully locked (the desktop user is never an admin),
-#   2. the server-only payment/scheduler surfaces are hidden (404),
-#   3. mutating /api/* calls require a per-session CSRF/origin token, so a
-#      malicious local page can't drive the paired daemon to spend the account.
-# Read once at import; the supervisor sets the env BEFORE importing this module.
-LOCAL_MODE = os.environ.get("LOCAL_MODE", "").strip().lower() in ("1", "true", "yes")
-LOCAL_CSRF_TOKEN = os.environ.get("LOCAL_CSRF_TOKEN", "").strip() or None
-# The privacy posture shown in the desktop UI. Plain and non-overclaiming: file
-# CONTENT still transits to the model via the cloud proxy (same as the web product).
-LOCAL_PRIVACY_NOTICE = (
-    "Tangent Agent 在你的电脑上运行，本地读取你选择的文件。为了分析，所选文件的内容会"
-    "（经加密传输）发送到我们的 AI 服务与模型供应商——与网页版完全相同。文件不会被上传或"
-    "保存到我们的服务器；只有一份运行摘要（不含文件内容）会同步到你的账户。如需完全离线、"
-    "数据不出本机的分析，请启用「本地模型」模式（质量较低、无联网检索）。")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # On-disk state; each folder can be moved with the env var of the same name.
@@ -275,18 +251,6 @@ def _too_many_requests(e):
 
 
 # ---------------------------------------------------------------------------
-# Phase 8 — per-key gateway requests-per-minute cap. flask-limiter (above) covers
-# auth + run-starts; the gateway needs a PER-KEY rate that honours each account's
-# accounts.rpm_limit (default config.DEFAULT_KEY_RPM). It rides the SAME storage as
-# flask-limiter (config.ratelimit_storage_uri()) via the `limits` lib: a moving 60s
-# window that is in-process for dev (memory://) but GLOBAL across gunicorn workers
-# when pointed at redis — so a 4-worker deploy enforces the per-key RPM once, not 4×.
-# ---------------------------------------------------------------------------
-_RPM_STORAGE = storage_from_string(config.ratelimit_storage_uri())
-_RPM_STRATEGY = MovingWindowRateLimiter(_RPM_STORAGE)
-
-
-# ---------------------------------------------------------------------------
 # Observability (Phase 7): error tracking (Sentry) + structured request logging
 # ---------------------------------------------------------------------------
 # Sentry is OPT-IN — it only initialises when SENTRY_DSN is set, so local dev and
@@ -331,58 +295,6 @@ if not _ACCESS_LOG.handlers:
 def _request_start():
     g.request_id = uuid.uuid4().hex[:12]
     g.request_started = time.perf_counter()
-
-
-# Server-only product surfaces hidden on the desktop build (they should look ABSENT,
-# not forbidden — so 404, not 403). Matched by path prefix.
-_LOCAL_MODE_BLOCKED_PREFIXES = (
-    "/api/pay", "/pay/", "/api/orders", "/api/plans",
-    "/api/subscription", "/api/fapiao", "/api/scheduled-jobs",
-    # 对账 + 应收账款 are cloud-only for the MVP (they ingest sensitive financial files
-    # through the cloud run path); revisit when the local-agents path takes them on.
-    "/api/recon",
-    "/api/ar",
-    "/api/crossborder",
-    "/api/cross-border",   # the hyphenated 贸易方式 settings route — same cloud-only surface
-    "/api/market-intel",   # 跨境市场情报日报 — cloud-only (server-side web search + per-account scope)
-    # Sign-in-required Fusion (multi-turn memory) is a cloud SaaS surface — accounts +
-    # encrypted conversation storage don't apply to the single-user desktop daemon.
-    # (The public model list /api/fusion/models stays reachable; it's just names.)
-    "/api/fusion/chat",
-    "/api/fusion/conversations",
-)
-_LOCAL_MUTATING_METHODS = ("POST", "PUT", "PATCH", "DELETE")
-
-
-@app.before_request
-def _local_mode_guard():
-    """Loopback hardening for the desktop daemon (LOCAL_MODE). A localhost HTTP
-    server is reachable by any local process or browser tab, so:
-      1. hide the payment/scheduler surfaces (404);
-      2. require a per-session CSRF token on every mutating /api/* call — a
-         cross-origin page can't read the token injected into our loopback HTML
-         (CORS), so it can't forge a valid mutating call to spend the account;
-      3. reject any present cross-origin Origin/Referer (DNS-rebinding defense).
-    Entirely inert when LOCAL_MODE is off — the production server is unaffected."""
-    if not LOCAL_MODE:
-        return None
-    path = request.path or ""
-    if any(path.startswith(pfx) for pfx in _LOCAL_MODE_BLOCKED_PREFIXES):
-        return jsonify({"error": "not found"}), 404
-    if request.method in _LOCAL_MUTATING_METHODS and path.startswith("/api/"):
-        origin = request.headers.get("Origin") or request.headers.get("Referer") or ""
-        if origin:
-            try:
-                netloc = urlparse(origin).netloc
-            except Exception:
-                netloc = ""
-            if netloc and netloc != request.host:
-                return jsonify({"error": "forbidden"}), 403
-        if LOCAL_CSRF_TOKEN:
-            token = request.headers.get("X-Tangent-Local-Token", "")
-            if not secrets.compare_digest(token, LOCAL_CSRF_TOKEN):
-                return jsonify({"error": "forbidden"}), 403
-    return None
 
 
 @app.after_request
@@ -587,27 +499,9 @@ def _spa_shell():
     path = os.path.join(app.static_folder, "index.html")
     with open(path, encoding="utf-8") as f:
         html = f.read()
-    # LOCAL_MODE (desktop daemon): inject the per-session CSRF token the SPA echoes
-    # on mutating /api/* calls, and the plain privacy banner. Both collapse to inert
-    # values on the cloud server (token "", banner "", mode false), so the shared
-    # index.html serves identically there.
-    banner = ("" if not LOCAL_MODE else
-              '<div class="local-privacy-banner" role="note" style="background:#eef3ff;'
-              'border-bottom:1px solid #c9d8ff;color:#1f3a6e;font-size:13px;line-height:1.5;'
-              'padding:8px 16px;text-align:center;">' + _h(LOCAL_PRIVACY_NOTICE) + '</div>')
-    # The VALUE placeholders are distinct from the JS property names
-    # (window.__LOCAL_MODE__ / window.__LOCAL_TOKEN__) so the replace can't clobber
-    # the identifiers themselves.
-    # Desktop build: the cloud base (auth + /v1) the local daemon points at — from
-    # TANGENT_CLOUD_URL in LOCAL_MODE, else "" (the cloud server uses relative URLs).
-    cloud_base = (os.environ.get("TANGENT_CLOUD_URL") or "").strip() if LOCAL_MODE else ""
     html = (html.replace("__PRODUCT_NAME__", config.product_name())
                 .replace("__PRODUCT_TAGLINE__", config.product_tagline())
-                .replace("__BASE_URL__", request.url_root)
-                .replace("__LOCAL_BANNER__", banner)
-                .replace("__TANGENT_LOCAL_TOKEN__", LOCAL_CSRF_TOKEN or "")
-                .replace("__TANGENT_LOCAL_MODE__", "true" if LOCAL_MODE else "false")
-                .replace("__TANGENT_CLOUD_BASE__", cloud_base))
+                .replace("__BASE_URL__", request.url_root))
     return Response(html, mimetype="text/html")
 
 
@@ -672,7 +566,6 @@ def company_brain_page():
 @app.route("/cross-border/<tab>/<int:run_id>")
 @app.route("/schedule")
 @app.route("/brain")
-@app.route("/account")
 def spa_page(run_id=None, tab=None):
     """Serve the SPA shell for the redesigned customer pages.
 
@@ -691,19 +584,6 @@ def agents():
     return jsonify(_agents_payload())
 
 
-# ---------------------------------------------------------------------------
-# Phase 11 — the agent CATALOG (the desktop "agent supermarket"). A founder
-# publishes a config.AGENTS dict as a RUNNER-VISIBLE manifest; an account installs
-# agents; a paired device pulls the manifests of what its account installed. The
-# manifest carries BEHAVIOR only — model id, provider routing and per-token ¥ COGS
-# resolve server-side and are NEVER serialized to a device (so this works on a
-# fully-domestic China cloud with no Anthropic key).
-# ---------------------------------------------------------------------------
-# The ONLY config.AGENTS keys ever serialized into a device manifest (the device is
-# a non-admin caller, like _agents_payload's non-admin branch). Built from a WHITELIST
-# — never a dict dump, which would leak `model` and any ¥ rates riding on the dict.
-
-
 @app.route("/api/meta")
 def meta():
     """Product identity + the copy knobs every surface needs."""
@@ -717,9 +597,8 @@ def meta():
         "signup": {"mode": _signup_mode()},
         # Whether sign-up and password reset use an SMS code (PHONE_VERIFICATION=1).
         "phone_verification": config.phone_verification_required(),
-        # The 联系支持 popup's contact targets (both may be "").
-        "support_email": config.support_email(),
-        "support_qr_url": config.support_wechat_qr_url(),
+        # Where 问题反馈 links point (ISSUES_URL, default: the project's GitHub Issues).
+        "issues_url": config.issues_url(),
     })
 
 
@@ -2454,12 +2333,9 @@ def list_reports():
     if not company_id:
         return jsonify({"reports": []})
     out = []
-    # Show cloud reports AND device (desktop) runs; both carry `origin` so the UI can
-    # badge a device run and never offer a (nonexistent) PDF. Import back-fill rows stay
-    # hidden.
+    # Report runs and Fusion hand-offs; import back-fill rows stay hidden.
     for r in metrics_store.list_runs(company_id, limit=100,
-                                     kind=(RUN_KIND_REPORT, RUN_KIND_DEVICE,
-                                           RUN_KIND_FUSION_SEED)):
+                                     kind=(RUN_KIND_REPORT, RUN_KIND_FUSION_SEED)):
         rid = r.get("id")
         has_pdf = os.path.isfile(metrics_store.report_pdf_path(company_id, rid))
         job_id = (r.pop("report_path", "") or "").strip()
@@ -2689,10 +2565,8 @@ def recon_reports_list():
 
 # ---------------------------------------------------------------------------
 # 跨境市场情报日报 — watchlist config + on-demand generate + result + history.
-# Cloud-only (see _LOCAL_MODE_BLOCKED_PREFIXES). The watchlist is the paid INPUT;
-# the EXPENSIVE web search runs ONCE in the weekly system job (or the founder collect
-# trigger), and an on-demand run only personalizes the latest pool (COGS-safe).
-# Customer surfaces NEVER expose models / tokens / ¥.
+# The web search runs ONCE per day in the shared collection job (or on POST
+# /api/market-intel/collect); an on-demand run only personalizes the latest pool.
 # ---------------------------------------------------------------------------
 @app.route("/api/market-intel/watchlist", methods=["GET"])
 def market_intel_watchlist_get():
@@ -4015,7 +3889,7 @@ def onboarding_schedule():
 
 
 # ---------------------------------------------------------------------------
-# HELP CENTER, CHANGELOG & SUPPORT (Phase 10)
+# HELP CENTER & CHANGELOG (Phase 10)
 # ---------------------------------------------------------------------------
 _PUBLIC_CSS = (
     # Explicit light theme: these pages must look the same regardless of the
@@ -4035,67 +3909,12 @@ _PUBLIC_CSS = (
     ".topnav a{text-decoration:none;padding:5px 10px;border-radius:8px;border:1px solid #e5e7eb}"
     ".topnav a.active{background:#1D9E75;border-color:#1D9E75;color:#fff}"
     ".topnav .home{margin-left:auto}"
-    ".support-fab{position:fixed;right:22px;bottom:22px;background:#1D9E75;color:#fff;"
-    "border:0;border-radius:999px;padding:12px 18px;font-size:14px;cursor:pointer;"
-    "box-shadow:0 6px 18px rgba(0,0,0,.18)}"
-    ".support-pop{position:fixed;right:22px;bottom:74px;width:300px;background:#fff;"
-    "border:1px solid #e5e7eb;border-radius:14px;padding:16px;"
-    "box-shadow:0 12px 32px rgba(0,0,0,.16);display:none}"
-    ".support-pop.open{display:block}"
-    ".support-pop h3{margin:0 0 8px;font-size:15px}"
-    ".support-pop textarea{width:100%;box-sizing:border-box;height:74px;border:1px solid #d1d5db;"
-    "border-radius:8px;padding:7px;font-size:13px;resize:vertical}"
-    ".support-pop input{width:100%;box-sizing:border-box;border:1px solid #d1d5db;"
-    "border-radius:8px;padding:7px;font-size:13px;margin-top:6px}"
-    ".support-pop button{margin-top:8px;background:#1f2937;color:#fff;border:0;"
-    "padding:8px 12px;border-radius:8px;font-size:13px;cursor:pointer}"
-    ".support-qr{width:128px;height:128px;border:1px dashed #d1d5db;border-radius:10px;"
-    "display:flex;align-items:center;justify-content:center;color:#9ca3af;"
-    "font-size:12px;text-align:center;margin:6px 0}"
-    ".support-ok{color:#047857;font-size:13px;margin-top:6px}"
 )
-
-
-def _support_widget_html():
-    """The floating 联系支持 button + popup (企业微信 QR + mailto + a message form
-    that logs to /api/support). Self-contained; embedded on every public page."""
-    qr_url = config.support_wechat_qr_url()
-    qr = ('<img class="support-qr" src="%s" alt="企业微信群二维码" '
-          'style="object-fit:contain">' % _h(qr_url)) if qr_url else \
-         '<div class="support-qr">企业微信群二维码<br>(待配置 SUPPORT_WECHAT_QR_URL)</div>'
-    email = config.support_email()
-    mailto = ('<p style="font-size:13px;margin:6px 0">邮件：<a href="mailto:%s">%s</a></p>'
-              % (_h(email), _h(email))) if email else ""
-    return (
-        '<button class="support-fab" id="supportFab" type="button">💬 联系支持</button>'
-        '<div class="support-pop" id="supportPop">'
-        '<h3>联系支持</h3>'
-        '<p style="font-size:13px;margin:4px 0">扫码加入企业微信支持群：</p>'
-        + qr + mailto +
-        '<form id="supportForm">'
-        '<textarea id="supportMsg" placeholder="或者在这里留言，我们会尽快回复…"></textarea>'
-        '<input id="supportEmail" type="email" placeholder="你的邮箱（选填，便于回复）">'
-        '<button type="submit">发送留言</button>'
-        '<div class="support-ok" id="supportOk" hidden>已收到，我们会尽快联系你。</div>'
-        '</form></div>'
-        "<script>(function(){"
-        "var fab=document.getElementById('supportFab'),pop=document.getElementById('supportPop');"
-        "fab.addEventListener('click',function(){pop.classList.toggle('open');});"
-        "document.getElementById('supportForm').addEventListener('submit',function(e){"
-        "e.preventDefault();"
-        "var msg=document.getElementById('supportMsg').value.trim();if(!msg)return;"
-        "fetch('/api/support',{method:'POST',headers:{'Content-Type':'application/json'},"
-        "body:JSON.stringify({message:msg,email:document.getElementById('supportEmail').value,"
-        "page:location.pathname})}).then(function(){"
-        "document.getElementById('supportOk').hidden=false;"
-        "document.getElementById('supportMsg').value='';});});"
-        "})();</script>"
-    )
 
 
 def _public_page(title, body_html, active=None, extra_nav=""):
     """A standalone server-rendered page (help docs, changelog) with the shared
-    top nav + the floating 联系支持 widget."""
+    top nav (which links to the project's issue tracker)."""
     nav_links = "".join(
         '<a href="/help/%s"%s>%s</a>'
         % (d["slug"], ' class="active"' if d["slug"] == active else "", _h(d["title"]))
@@ -4104,13 +3923,14 @@ def _public_page(title, body_html, active=None, extra_nav=""):
            + '<a href="/changelog"%s>更新日志</a>'
              % (' class="active"' if active == "changelog" else "")
            + extra_nav
+           + '<a href="%s" target="_blank" rel="noopener">问题反馈</a>' % _h(config.issues_url())
            + '<a class="home" href="/">← 返回控制台</a></nav>')
     return Response(
         "<!doctype html><html lang=zh><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width, initial-scale=1'>"
         "<title>" + _h(title) + " · " + _h(config.product_name()) + "</title>"
         "<style>" + _PUBLIC_CSS + "</style></head><body>"
-        + nav + body_html + _support_widget_html() + "</body></html>",
+        + nav + body_html + "</body></html>",
         mimetype="text/html; charset=utf-8")
 
 
@@ -4152,27 +3972,6 @@ def changelog_state():
     seen = metrics_store.get_changelog_seen(customer["id"]) if customer else None
     has_new = bool(customer and latest and seen != latest)
     return jsonify({"latest": latest, "seen": seen, "has_new": has_new})
-
-
-@app.route("/api/support", methods=["POST"])
-@limiter.limit(config.auth_rate_limit)
-def support_request():
-    """Log one 联系支持 message (works logged-in or out). The message is stored
-    verbatim and ALWAYS escaped on render."""
-    data = request.get_json(silent=True) or {}
-    message = (data.get("message") or "").strip()
-    if not message:
-        return jsonify({"error": "请填写留言内容。"}), 400
-    email = (data.get("email") or "").strip()
-    if email and not _valid_email(email):
-        return jsonify({"error": "请填写有效的邮箱。"}), 400
-    customer = _current_customer()
-    rid = metrics_store.record_support_request(
-        (customer or {}).get("id"), email or (customer or {}).get("email"),
-        message, page=(data.get("page") or "").strip() or None)
-    if not rid:
-        return jsonify({"error": "留言未能保存，请稍后再试。"}), 400
-    return jsonify({"ok": True, "id": rid})
 
 
 # ---- Onboarding import (导入历史数据) -------------------------------------

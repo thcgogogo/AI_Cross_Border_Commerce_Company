@@ -8,7 +8,6 @@
 // ===========================================================================
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import { esc } from "./components.js";
-import * as api from "./api.js";
 import * as auth from "./views/auth.js";
 import * as onboarding from "./views/onboarding.js";
 import * as landing from "./views/landing.js";
@@ -220,13 +219,13 @@ function renderNavSheet() {
   let html = navLinkHTML({ path: "/", label: "Fusion" }, current);
   if (state.account) {
     html += navLinkHTML({ path: "/workflow", label: "工作流" }, current);
-    html += navLinkHTML({ path: "/account", label: "账户与套餐" }, current);
   } else {
     html += navLinkHTML({ path: "/agents", label: "工作流" }, current);
   }
   html += `<div class="nav-sheet-group">帮助</div>
     <a class="nav-link" href="/help">帮助中心</a>
-    <a class="nav-link" href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>`;
+    <a class="nav-link" href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>
+    ${issuesLinkHTML("nav-link")}`;
   sheet.innerHTML = html;
 }
 
@@ -253,12 +252,20 @@ function closeNavSheet() {
 function renderFooter() {
   const byline = (state.meta && state.meta.product_byline)
     || `由 ${productName()} AI 团队生成 · 每个数字可溯源`;
+  const issues = issuesLinkHTML("");
   $("footer").innerHTML = `
     <div class="footer-brandline">${esc(byline)}</div>
     <div>
       <a href="/help">帮助中心</a>·
-      <a href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>
+      <a href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>${issues ? "·" + issues : ""}
     </div>`;
+}
+
+// 问题反馈 → the project's issue tracker (META.issues_url; "" before META loads).
+function issuesLinkHTML(cls) {
+  const url = state.meta && state.meta.issues_url;
+  if (!url) return "";
+  return `<a${cls ? ` class="${cls}"` : ""} href="${esc(url)}" target="_blank" rel="noopener">问题反馈</a>`;
 }
 
 function renderShell() {
@@ -266,53 +273,6 @@ function renderShell() {
   renderNav();
   auth.renderAccountWidget();
   renderFooter();
-}
-
-// ---------------------------------------------------------------------------
-// 联系支持 — floating button + popover (ported; needs META)
-// ---------------------------------------------------------------------------
-function wireSupport() {
-  const fab = $("supportFab");
-  const pop = $("supportPop");
-  if (!fab || !pop) return;
-  const email = (state.meta && state.meta.support_email) || "";
-  const qrUrl = (state.meta && state.meta.support_qr_url) || "";
-  const qr = qrUrl
-    ? `<img class="support-qr-img" src="${esc(qrUrl)}" alt="企业微信群二维码">`
-    : `<div class="support-qr-ph">企业微信群二维码<br>(待配置)</div>`;
-  const mail = email
-    ? `<p class="support-mail">邮件：<a href="mailto:${esc(email)}">${esc(email)}</a></p>` : "";
-  pop.innerHTML = `
-    <h3>联系支持</h3>
-    <p class="muted" style="margin:0 0 4px">扫码加入企业微信支持群：</p>
-    ${qr}
-    ${mail}
-    <textarea id="supportMsg" placeholder="或者在这里留言，我们会尽快回复…"></textarea>
-    <input id="supportEmail" type="email" placeholder="你的邮箱（选填，便于回复）">
-    <button class="support-send" id="supportSend" type="button">发送留言</button>
-    <div class="support-ok" id="supportOk" hidden>已收到，我们会尽快联系你。</div>`;
-  fab.hidden = false;
-  fab.addEventListener("click", () => pop.classList.toggle("open"));
-  $("supportSend").addEventListener("click", async () => {
-    const msg = ($("supportMsg").value || "").trim();
-    if (!msg) return;
-    const send = $("supportSend");
-    send.disabled = true; send.textContent = "发送中…";
-    try {
-      await api.sendSupport({
-        message: msg,
-        email: ($("supportEmail").value || "").trim(),
-        page: location.pathname,
-      });
-      $("supportOk").hidden = false;
-      $("supportOk").textContent = "已收到，我们会尽快联系你。";
-      $("supportMsg").value = "";
-    } catch (e) {
-      $("supportOk").hidden = false;
-      $("supportOk").textContent = e.message;
-    }
-    send.disabled = false; send.textContent = "发送留言";
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -340,7 +300,6 @@ async function boot() {
   });
   onboarding.init();
   renderShell();
-  wireSupport();
   $("backBtn").addEventListener("click", goBack);
 
   // Shell chrome reacts to session / badge changes.

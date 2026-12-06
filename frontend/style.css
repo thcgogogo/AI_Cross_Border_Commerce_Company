@@ -648,52 +648,12 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .ob-report-preview { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; text-align: left; }
 
 /* ===========================================================================
-   联系支持 — floating button + popover
-   =========================================================================== */
-.support-fab {
-  position: fixed; right: 22px; bottom: 22px; z-index: 55;
-  background: var(--accent); color: #fff; border: 0; border-radius: 999px;
-  padding: 12px 18px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: var(--shadow);
-}
-.support-fab:hover { background: var(--accent-2); }
-.support-pop {
-  position: fixed; right: 22px; bottom: 76px; z-index: 56; width: 300px; max-width: calc(100vw - 44px);
-  background: var(--card); border: 1px solid var(--line); border-radius: 14px;
-  padding: 16px; box-shadow: var(--shadow); display: none;
-}
-.support-pop.open { display: block; }
-.support-pop h3 { margin: 0 0 8px; font-size: 15px; }
-.support-pop textarea {
-  width: 100%; height: 74px; background: var(--card); color: var(--ink);
-  border: 1px solid var(--line); border-radius: 8px; padding: 7px; font: inherit; font-size: 13px; resize: vertical;
-}
-.support-pop input {
-  width: 100%; background: var(--card); color: var(--ink);
-  border: 1px solid var(--line); border-radius: 8px; padding: 7px; font: inherit; font-size: 13px; margin-top: 6px;
-}
-.support-send {
-  margin-top: 8px; background: var(--accent); color: #fff; border: 0;
-  padding: 8px 12px; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer;
-}
-.support-send:hover { background: var(--accent-2); }
-.support-qr-img { width: 128px; height: 128px; border-radius: 10px; object-fit: contain; background: #fff; border: 1px solid var(--line); margin: 6px 0; }
-.support-qr-ph {
-  width: 128px; height: 128px; border: 1px dashed var(--line); border-radius: 10px;
-  display: flex; align-items: center; justify-content: center;
-  color: var(--muted); font-size: 12px; text-align: center; margin: 6px 0;
-}
-.support-mail { font-size: 13px; margin: 6px 0; }
-.support-ok { color: var(--green); font-size: 13px; margin-top: 6px; }
-
-/* ===========================================================================
    RESPONSIVE
    =========================================================================== */
 @media (max-width: 720px) {
   .page { padding: 22px 16px 48px; }
   .hero { padding: 44px 16px 30px; }
   .card { padding: 16px; }
-  .support-fab { right: 14px; bottom: 14px; }
-  .support-pop { right: 14px; bottom: 68px; }
 }
 
 /* ===========================================================================
@@ -1472,7 +1432,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
    cannot reveal closed <details> content.)
    =========================================================================== */
 @media print {
-  .topbar, .support-fab, .support-pop, .footer, .nav-sheet, .sheet-backdrop,
+  .topbar, .footer, .nav-sheet, .sheet-backdrop,
   .report-toc, .report-actions, .forward-hint, .fb-bar, .confirm-banner,
   .brandbar-dl, .bsheet, .bsheet-backdrop { display: none !important; }
   body { background: #fff; }

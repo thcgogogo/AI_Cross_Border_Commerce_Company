@@ -7,10 +7,9 @@ pin down the backend/server-side part of its acceptance criteria:
      (js/main.js), and none of the old "AI model platform" hero copy (Get API
      Key / One API key for every model) — the shell must not resurrect the
      machinery pitch for customers.
-  2. The SPA path router (§5): /new /reports /reports/<id> /schedule /brain
-     /account and the founder pages serve the same shell to a logged-in
-     session, and 302 logged-out visitors to /login — the /company-brain
-     pattern, extended to the new IA.
+  2. The SPA path router (§5): /workflow /new /reports /reports/<id> /schedule
+     /brain serve the same shell to a logged-in session, and 302 logged-out
+     visitors to /login — the /company-brain pattern, extended to the new IA.
   3. Unknown /founder/* pages 404 instead of silently serving the shell.
 
 Same isolation pattern as the other redesign suites: a fresh CustomerStore

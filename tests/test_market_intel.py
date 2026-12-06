@@ -93,10 +93,6 @@ _FRESH = [{"title": "关税更新 截止 2026-07-10", "url": "https://www.custom
 # ---------------------------------------------------------------------------
 # Engine rules
 # ---------------------------------------------------------------------------
-def test_local_mode_blocks_market_intel():
-    assert "/api/market-intel" in app._LOCAL_MODE_BLOCKED_PREFIXES
-
-
 def test_policy_section_hard_filtered_to_official(monkeypatch):
     monkeypatch.setenv("MI_SEARCH_BACKEND", "mock")
     monkeypatch.setattr(config, "current_date_str", lambda: TODAY.isoformat())

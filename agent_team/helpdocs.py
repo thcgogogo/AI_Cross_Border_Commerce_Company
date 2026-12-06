@@ -35,7 +35,6 @@ HELP_DOCS = (
     ("quickstart", "快速上手"),
     ("faq", "常见问题"),
     ("data-security", "数据安全说明"),
-    ("fapiao", "发票说明"),
 )
 _SLUGS = {slug for slug, _ in HELP_DOCS}
 

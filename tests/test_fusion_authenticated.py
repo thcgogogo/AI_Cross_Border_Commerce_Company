@@ -18,8 +18,7 @@ Asserts the contract:
   - each reply stores the turn's ¥ cost; nothing is charged to the account;
   - a partial failure persists the per-model breakdown; a TOTAL failure writes a
     'failed' marker (never a half-saved success);
-  - rename + soft-delete (a deleted conversation is hidden from the list + 404 on fetch);
-  - LOCAL_MODE hides the persistent Fusion routes (404).
+  - rename + soft-delete (a deleted conversation is hidden from the list + 404 on fetch).
 
 Network-free: providers.gateway_chat is monkeypatched. Run from the project root:
 
@@ -411,20 +410,6 @@ def test_rename_and_soft_delete(env, monkeypatch):
     assert client.delete(f"/api/fusion/conversations/{cid}").status_code == 200
     assert client.get("/api/fusion/conversations").get_json()["conversations"] == []
     assert client.get(f"/api/fusion/conversations/{cid}").status_code == 404
-
-
-# ---------------------------------------------------------------------------
-# 11. LOCAL_MODE hides the persistent Fusion surface (cloud-only)
-# ---------------------------------------------------------------------------
-def test_local_mode_blocks_persistent_fusion(env, monkeypatch):
-    monkeypatch.setattr(app, "LOCAL_MODE", True)
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    client = _client_for(env["store"], A_EMAIL)
-    assert client.post("/api/fusion/chat",
-                       json={"text": "hi", "models": ["deepseek-v4-flash"]}).status_code == 404
-    assert client.get("/api/fusion/conversations").status_code == 404
-    # the public model list stays reachable (names only)
-    assert client.get("/api/fusion/models").status_code == 200
 
 
 # ---------------------------------------------------------------------------
