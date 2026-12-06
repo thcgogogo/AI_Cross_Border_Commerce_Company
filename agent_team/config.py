@@ -119,11 +119,6 @@ USD_TO_CNY = 7.2
 CURRENCY = "CNY"
 CURRENCY_SYMBOL = "¥"
 
-# A new account's starting demo credit, in ¥. Generous on purpose so a customer
-# can run the team / Fusion a few times and watch their balance draw down.
-START_BALANCE_CNY = 200.0
-
-
 def usd_to_cny(usd):
     """Convert a US$ amount to ¥ at the app's single configured rate."""
     return float(usd or 0.0) * USD_TO_CNY
@@ -460,13 +455,18 @@ MAX_UPLOAD_FILES_PER_RUN = 8                   # at most 8 files attached to one
 
 
 def phone_verification_required():
-    """Whether signup/reset require an SMS code. On by default (China norm); the
-    code is delivered by the Console provider in dev so this stays usable locally.
-    Set PHONE_VERIFICATION=0 only for environments that truly need it off."""
-    val = _env("PHONE_VERIFICATION")
-    if not val:
-        return True
-    return val.lower() in _TRUE
+    """Whether sign-up and password reset need an SMS code. Off unless
+    PHONE_VERIFICATION=1 (which also needs an SMS provider, see sms.py; the console
+    provider just prints codes, for development)."""
+    return _env("PHONE_VERIFICATION").lower() in _TRUE
+
+
+def signup_allowed_emails():
+    """Emails that may sign up once the owner account exists, from
+    SIGNUP_ALLOWED_EMAILS (separated by commas, semicolons or spaces; matched
+    case-insensitively). Empty means sign-up is closed."""
+    raw = _env("SIGNUP_ALLOWED_EMAILS").replace(";", ",").replace(" ", ",")
+    return frozenset(e.strip().lower() for e in raw.split(",") if e.strip())
 
 
 def app_base_url():

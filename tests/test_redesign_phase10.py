@@ -39,9 +39,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "OUTPUT_DIR", str(tmp_path / "outputs"))
     monkeypatch.setattr(metrics_store, "UPLOADS_DIR", str(tmp_path / "uploads"))
     monkeypatch.setattr(metrics_store, "REPORTS_DIR", str(tmp_path / "reports"))
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="Owner", starting_balance=1000.0,
-                          email=OWNER, password="password1")
+    store = CustomerStore()
+    store.create_account(name="Owner", email=OWNER, password="password1")
     monkeypatch.setattr(app, "CUSTOMERS", store)
     company_id = metrics_store.get_or_create_company(OWNER, company_name="OwnerCo")
     return {"store": store, "company_id": company_id,

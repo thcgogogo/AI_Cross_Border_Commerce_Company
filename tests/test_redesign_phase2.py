@@ -35,9 +35,8 @@ def logged_in_client(tmp_path):
     """A test client with a fresh account's session cookie established, on a
     throwaway SQLite DB (same isolation pattern as the Phase 1 suite)."""
     db.init_db(str(tmp_path / "phase2.db"))
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="boss", starting_balance=100.0,
-                          email="boss@corp.com", password="password1")
+    store = CustomerStore()
+    store.create_account(name="boss", email="boss@corp.com", password="password1")
     app.CUSTOMERS = store
     client = app.app.test_client()
     with client.session_transaction() as sess:

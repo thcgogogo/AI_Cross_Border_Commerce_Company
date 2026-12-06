@@ -7,7 +7,7 @@ The checks below mirror the Phase 8 spec's acceptance criteria, in order:
   2. The 11th run-start within the hour is rejected with HTTP 429 + a Chinese message.
   3. An uploaded file is ciphertext on disk (magic bytes differ from the plaintext);
      downloading it returns bytes with the ORIGINAL checksum.
-  4. Audit rows are written for login + topup + download.
+  4. Audit rows are written for login + download.
 
 Isolation: each test gets a throwaway SQLite DB (the `fresh_db` fixture) and its own
 CustomerStore wired into `app.CUSTOMERS`, and every env tweak goes through
@@ -29,7 +29,7 @@ import app  # noqa: E402 — module-level boot is one-time & idempotent
 from agent_team import config, crypto, db, metrics_store  # noqa: E402
 from agent_team.customers import CustomerStore  # noqa: E402
 from agent_team.models import (  # noqa: E402
-    AUDIT_DOWNLOAD, AUDIT_LOGIN, AUDIT_TOPUP, CODE_SIGNUP)
+    AUDIT_DOWNLOAD, AUDIT_LOGIN, CODE_SIGNUP)
 
 
 @pytest.fixture
@@ -42,10 +42,9 @@ def fresh_db(tmp_path):
 
 def _store(tmp_path, **accounts):
     """A fresh CustomerStore wired into the app, pre-loaded with {email: password}."""
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
+    store = CustomerStore()
     for email, password in accounts.items():
-        store.create_customer([], name=email.split("@")[0], starting_balance=100.0,
-                              email=email, password=password)
+        store.create_account(name=email.split("@")[0], email=email, password=password)
     app.CUSTOMERS = store
     return store
 
@@ -76,12 +75,13 @@ def test_signup_requires_sms_code_and_code_burns_after_max_attempts(
     assert r.status_code == 400
     assert store.find_by_email("z@corp.com") is None
 
-    # Correct code → account created and the gateway key is returned exactly once.
+    # Correct code → account created and signed in (no key of any kind is returned).
     r = client.post("/api/signup", json={
         "name": "Z", "email": "z@corp.com", "password": "password1",
         "phone": phone, "code": "123456"})
     assert r.status_code == 200
-    assert r.get_json().get("api_key")
+    assert r.get_json()["customer"]["email"] == "z@corp.com"
+    assert "api_key" not in r.get_json()
     assert store.find_by_email("z@corp.com") is not None
 
     # A NEW code, then exhaust the attempt cap: each wrong guess fails, and the

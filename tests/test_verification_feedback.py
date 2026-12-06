@@ -229,9 +229,8 @@ def test_auditor_failure_is_silent(fresh_db):
 def test_down_then_save_preference_reaches_next_run_context(fresh_db, tmp_path, monkeypatch):
     cid = metrics_store.get_or_create_company("boss@corp.com", company_name="BossCo")
 
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="Boss", starting_balance=100.0,
-                          email="boss@corp.com", password="pw")
+    store = CustomerStore()
+    store.create_account(name="Boss", email="boss@corp.com", password="pw")
     cust = store.find_by_email("boss@corp.com")
     monkeypatch.setattr(app, "CUSTOMERS", store)
 
@@ -271,9 +270,8 @@ def test_feedback_rejects_cross_account_run(fresh_db, tmp_path, monkeypatch):
     other = metrics_store.get_or_create_company("rival@corp.com")
     other_run = metrics_store.create_run(other, "别人的报告")
 
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="Me", starting_balance=10.0,
-                          email="me@corp.com", password="pw")
+    store = CustomerStore()
+    store.create_account(name="Me", email="me@corp.com", password="pw")
     monkeypatch.setattr(app, "CUSTOMERS", store)
 
     client = app.app.test_client()

@@ -42,7 +42,7 @@ if ROOT not in sys.path:
 import app  # noqa: E402 — one-time, idempotent module boot
 from agent_team import config, crypto, db, metrics_store, providers  # noqa: E402
 from agent_team.customers import CustomerStore  # noqa: E402
-from agent_team.models import Account, FusionMessage, RUN_KIND_FUSION_SEED  # noqa: E402
+from agent_team.models import FusionMessage, RUN_KIND_FUSION_SEED  # noqa: E402
 
 A_EMAIL = "alice@corp.com"
 B_EMAIL = "bob@corp.com"
@@ -56,11 +56,9 @@ def env(tmp_path, monkeypatch):
     dbpath = str(tmp_path / "fusion.db")
     db.init_db(dbpath)
     monkeypatch.setattr(metrics_store, "DATA_DIR", str(tmp_path / "data"))  # attachments → tmp
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="Alice", starting_balance=1000.0,
-                          email=A_EMAIL, password="password1")
-    store.create_customer([], name="Bob", starting_balance=1000.0,
-                          email=B_EMAIL, password="password1")
+    store = CustomerStore()
+    store.create_account(name="Alice", email=A_EMAIL, password="password1")
+    store.create_account(name="Bob", email=B_EMAIL, password="password1")
     monkeypatch.setattr(app, "CUSTOMERS", store)
     # The gateway is faked, so treat every catalog model as configured; the picker tests
     # below narrow this to exercise the key filter.
@@ -93,11 +91,7 @@ def _fake_gateway(captured=None, fail=()):
 
 
 def _account(store, email):
-    acc_id = store.find_by_email(email)["id"]
-    with db.session_scope() as s:
-        a = s.get(Account, acc_id)
-        return {"id": a.id, "balance": float(a.balance_yuan),
-                "spent": float(a.spent_yuan or 0)}
+    return store.find_by_email(email)
 
 
 # ---------------------------------------------------------------------------

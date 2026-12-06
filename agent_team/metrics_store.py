@@ -16,9 +16,6 @@ This is the glue between the agent pipeline and the long-term memory:
         glossary + recent metrics) into a compact string the CEO and Report
         Writer can read, capped to ~4000 tokens.
 
-  migrate_accounts_to_companies(customers_json_path)
-        on app start, back-fill a companies row for every existing JSON account.
-
 All public functions return plain values (ints / strings / counts), never live
 ORM objects, so results are safe to pass across the background job threads.
 """
@@ -1041,36 +1038,6 @@ def parse_unknown_terms(text):
             seen.add(t)
             out.append(t)
     return out
-
-
-# ---------------------------------------------------------------------------
-# One-time migration: JSON accounts -> companies rows
-# ---------------------------------------------------------------------------
-def migrate_accounts_to_companies(customers_json_path):
-    """Create a companies row for every existing JSON account. Idempotent — skips
-    accounts that already have a company. Returns the number of NEW rows created.
-
-    Reads the JSON store directly because customers.py exposes no iterate-all API.
-    """
-    try:
-        with open(customers_json_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (FileNotFoundError, ValueError, OSError):
-        return 0
-
-    accounts = (data or {}).get("customers") or []
-    created = 0
-    with db.session_scope() as s:
-        for rec in accounts:
-            email = (rec.get("email") or "").strip().lower()
-            if not email:
-                continue
-            if s.query(Company.id).filter(Company.account_email == email).first():
-                continue  # already migrated
-            name = (rec.get("company") or rec.get("name") or "").strip() or None
-            s.add(Company(account_email=email, company_name=name))
-            created += 1
-    return created
 
 
 # ---------------------------------------------------------------------------

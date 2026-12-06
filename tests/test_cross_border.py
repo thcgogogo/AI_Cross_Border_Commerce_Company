@@ -30,10 +30,9 @@ def fresh_db(tmp_path):
 
 
 def _store(tmp_path, **accounts):
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
+    store = CustomerStore()
     for email, password in accounts.items():
-        store.create_customer([], name=email.split("@")[0], starting_balance=100.0,
-                              email=email, password=password)
+        store.create_account(name=email.split("@")[0], email=email, password=password)
     app.CUSTOMERS = store
     return store
 

@@ -178,26 +178,3 @@ def test_build_memory_block_includes_verbatim_header(fresh_db):
     block = metrics_store.build_memory_block(cid)
     assert block.startswith(metrics_store.MEMORY_HEADER)
     assert "公司历史记忆" in block
-
-
-# ---------------------------------------------------------------------------
-def test_migration_is_idempotent(fresh_db, tmp_path):
-    """Migrating the JSON account store creates one company per account, and
-    re-running it creates none (idempotent)."""
-    customers_path = tmp_path / "customers.json"
-    customers_path.write_text(json.dumps({
-        "customers": [
-            {"id": "cus_1", "email": "a@x.com", "company": "Alpha", "name": "Al"},
-            {"id": "cus_2", "email": "b@x.com", "company": None, "name": "Bee"},
-            {"id": "cus_3", "email": "", "name": "no-email"},  # skipped (no email)
-        ],
-    }), encoding="utf-8")
-
-    created = metrics_store.migrate_accounts_to_companies(str(customers_path))
-    assert created == 2  # the two with emails
-
-    again = metrics_store.migrate_accounts_to_companies(str(customers_path))
-    assert again == 0  # idempotent
-
-    with db.session_scope() as s:
-        assert s.query(Company).count() == 2

@@ -131,10 +131,9 @@ def _free_port():
     return port
 
 
-def _fund_account(store_path, email, balance):
-    store = CustomerStore(store_path=str(store_path))
-    store.create_customer([], name="Acct", starting_balance=balance,
-                          email=email, password="pw")
+def _make_account(email):
+    store = CustomerStore()
+    store.create_account(name="Acct", email=email, password="pw")
     return store
 
 
@@ -147,7 +146,7 @@ def test_scheduled_job_runs_produces_pdf_bills_and_delivers(
 
     cid = metrics_store.get_or_create_company("owner@corp.com", company_name="OwnerCo")
 
-    store = _fund_account(tmp_path / "customers.json", "owner@corp.com", 50_000.0)
+    store = _make_account("owner@corp.com")
     monkeypatch.setattr(app, "CUSTOMERS", store)
     # The orchestrator imports ModelRouter at module scope, so patch it THERE; with
     # llm=None the orchestrator builds our fake with the real biller wired in.
@@ -246,7 +245,7 @@ class _ExpensiveRouter(_BillingChineseRouter):
 def test_expensive_scheduled_run_is_never_cut_off_for_spend(
         fresh_db, tmp_storage, tmp_path, monkeypatch):
     cid = metrics_store.get_or_create_company("owner@corp.com", company_name="OwnerCo")
-    store = _fund_account(tmp_path / "customers.json", "owner@corp.com", 0.0)
+    store = _make_account("owner@corp.com")
     monkeypatch.setattr(app, "CUSTOMERS", store)
     monkeypatch.setattr(orchestrator, "ModelRouter", _ExpensiveRouter)
     batch = metrics_store.new_upload_batch_dir(cid)
@@ -303,11 +302,9 @@ def test_cross_account_report_download_is_forbidden(
         f.write(b"%PDF-1.4 owner-only report body")
 
     # Two real accounts: the owner and an intruder (a different logged-in account).
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="Owner", starting_balance=100.0,
-                          email="owner@a.com", password="pw")
-    store.create_customer([], name="Intruder", starting_balance=100.0,
-                          email="intruder@b.com", password="pw")
+    store = CustomerStore()
+    store.create_account(name="Owner", email="owner@a.com", password="pw")
+    store.create_account(name="Intruder", email="intruder@b.com", password="pw")
     monkeypatch.setattr(app, "CUSTOMERS", store)
 
     client = app.app.test_client()
@@ -344,7 +341,7 @@ def test_crossborder_scheduled_job_runs_and_delivers(
     from agent_team import crypto
 
     cid = metrics_store.get_or_create_company("cb@corp.com", company_name="CBCo")
-    store = _fund_account(tmp_path / "customers.json", "cb@corp.com", 50_000.0)
+    store = _make_account("cb@corp.com")
     monkeypatch.setattr(app, "CUSTOMERS", store)
 
     updir = tmp_path / "cbfiles"

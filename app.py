@@ -72,7 +72,7 @@ from agent_team import (  # noqa: E402
     trends,
     workflow_chassis,
 )
-from agent_team.customers import CustomerStore
+from agent_team.customers import CustomerStore, SignupClosed
 from agent_team.file_tools import parse_file
 from agent_team.memory import SharedMemory
 from agent_team.models import (
@@ -420,38 +420,13 @@ IMPORT_EST_OUTPUT_TOKENS = 700  # rough JSON-array size per file, for the ¥ est
 IMPORT_EST_SECONDS_PER_FILE = 15  # rough wall-clock per file — the customer-facing
                                   # estimate (customers never see the ¥ figures)
 
-# The unified-API "storefront" ledger — issues customer gateway keys, tracks each
-# account's chosen models + balance + usage. Persists to memory_store/customers.json.
-CUSTOMERS = CustomerStore(store_path=os.path.join(MEMORY_DIR, "customers.json"))
+# Website accounts (the `accounts` table): the owner plus anyone they invite.
+CUSTOMERS = CustomerStore()
 
-# Phase 11 — per-device tokens for the desktop "Tangent Agent" daemon. DB-backed
-# (the devices table), same secret discipline as CUSTOMERS (mint once / store sha256
-# / verify by hash). A device token resolves to its OWNING account at /v1 call time.
-
-# The persistent "company brain" — a SQLite DB (data/company_brain.db) that
-# remembers what every PAST run learned (metrics, profile, glossary, report
-# preferences), keyed on the account email. Initialise it, then back-fill a
-# company row for each existing account (idempotent) so memory works for them too.
+# The persistent "company brain": the database (SQLite at data/company_brain.db by
+# default, Postgres via DATABASE_URL) that remembers what every PAST run learned
+# (metrics, profile, glossary, report preferences), keyed on the account email.
 db.init_db()
-_migrated_companies = metrics_store.migrate_accounts_to_companies(
-    os.path.join(MEMORY_DIR, "customers.json"))
-if _migrated_companies:
-    print(f"  [i]  Company brain: created {_migrated_companies} company record(s) "
-          f"from existing accounts.")
-
-# Phase 7: accounts now live in the DB (the `accounts` table). If a legacy
-# memory_store/customers.json survives from before the migration, absorb it ONCE
-# (idempotent — accounts that already exist by id/email are skipped). Best-effort:
-# a missing or unreadable file must never stop the site from booting.
-try:
-    _imported_accounts = CUSTOMERS.import_legacy_json()
-except Exception as _imp_err:  # noqa: BLE001 — boot must survive any import failure
-    _imported_accounts = 0
-    print(f"  [i]  Legacy account import skipped "
-          f"({type(_imp_err).__name__}: {_imp_err}).")
-if _imported_accounts:
-    print(f"  [i]  Accounts: imported {_imported_accounts} legacy account(s) "
-          f"from customers.json into the database.")
 
 
 # Vertical template packs (Phase 4) — fail LOUDLY at app start if any pack on disk
@@ -737,7 +712,10 @@ def meta():
         "product_tagline": config.product_tagline(),
         "product_byline": config.product_byline(),
         "report_goal_templates": config.REPORT_GOAL_TEMPLATES,
-        # So the sign-up/reset UI knows whether to ask for a phone + SMS code.
+        # Who may sign up right now (first_owner / invite_only / closed) — never
+        # the invite list itself.
+        "signup": {"mode": _signup_mode()},
+        # Whether sign-up and password reset use an SMS code (PHONE_VERIFICATION=1).
         "phone_verification": config.phone_verification_required(),
         # The 联系支持 popup's contact targets (both may be "").
         "support_email": config.support_email(),
@@ -1451,28 +1429,8 @@ def download_file(job_id, filename):
 
 
 # ---------------------------------------------------------------------------
-# UNIFIED API — the "get your own API key" storefront + OpenAI-compatible gateway
+# SESSIONS
 # ---------------------------------------------------------------------------
-# A customer picks models in the store and gets ONE key. They then call any of
-# those models through /v1/chat/completions (drop-in OpenAI-compatible), and we
-# route to the real provider, charge their balance, and log usage — the three
-# layers in customers.py (auth -> billing -> access control).
-
-
-def _account_view(customer):
-    """The signed-in account as the UI sees it: customers.public_view minus the
-    legacy gateway/billing fields (balance, key fragments, usage metering), which
-    no surface uses."""
-    view = CUSTOMERS.public_view(customer)
-    for field in ("balance", "spent", "requests", "usage", "key_prefix", "key_last4"):
-        view.pop(field, None)
-    view["models"] = [
-        {k: v for k, v in m.items() if k in ("kind", "kind_label", "approx")}
-        for m in view.get("models") or []
-    ]
-    return view
-
-
 def _current_customer():
     """The logged-in customer for this browser session, or None.
 
@@ -1557,15 +1515,41 @@ def _client_ip():
 
 
 # ---------------------------------------------------------------------------
-# ACCOUNTS — website login (email + password). Separate from the gateway key:
-# this signs a human into the dashboard; the tng-sk-… key authenticates machine
-# calls to /v1/chat/completions. Passwords are only ever stored as a salted hash.
+# ACCOUNTS — website login (email + password; only a bcrypt hash is stored).
 #
-# Phase 8 (China launch): sign-up and password reset are gated by an SMS code —
-# /api/send-code issues a 6-digit code (stored only as a hash, 5-min expiry, max 3
-# sends/phone/hour), and signup/reset verify it (max 5 attempts, then the code is
-# burned). The auth endpoints are rate-limited 5/min/IP.
+# Who may sign up (one seller, self-hosted): on a fresh install the first account
+# is the owner; after that only emails in SIGNUP_ALLOWED_EMAILS. SMS verification
+# is OFF unless PHONE_VERIFICATION=1: then /api/send-code issues a 6-digit code
+# (stored only as a hash, 5-min expiry, max 3 sends/phone/hour) that sign-up and
+# reset verify (max 5 attempts, then the code is burned). With SMS off, a forgotten
+# password is reset on the server: python scripts/reset_password.py <email>.
+# The auth endpoints are rate-limited per IP.
 # ---------------------------------------------------------------------------
+def _signup_mode():
+    """How sign-up works right now: "first_owner" (no accounts yet, so the first
+    sign-up becomes the owner), "invite_only" (only emails in SIGNUP_ALLOWED_EMAILS)
+    or "closed"."""
+    if CUSTOMERS.count_accounts() == 0:
+        return "first_owner"
+    return "invite_only" if config.signup_allowed_emails() else "closed"
+
+
+def _signup_closed():
+    return jsonify({
+        "error": "这个站点已关闭注册。请让站点所有者把你的邮箱加入邀请名单"
+                 "（SIGNUP_ALLOWED_EMAILS）后再试。",
+        "code": "signup_closed",
+    }), 403
+
+
+def _sms_disabled():
+    return jsonify({
+        "error": "短信验证未开启。忘记密码请让站点所有者在服务器上运行 "
+                 "python scripts/reset_password.py <你的邮箱>。",
+        "code": "sms_disabled",
+    }), 404
+
+
 @app.route("/api/send-code", methods=["POST"])
 @limiter.limit(config.auth_rate_limit)
 def send_code():
@@ -1575,7 +1559,9 @@ def send_code():
     {"email": "..."} instead and we route the code to the phone on that account.
     Always answers 200 {"ok": true} on success; we never reveal whether a phone or
     email is registered. The per-phone hourly cap returns 429 with a Chinese
-    message."""
+    message. 404 sms_disabled unless PHONE_VERIFICATION=1."""
+    if not config.phone_verification_required():
+        return _sms_disabled()
     data = request.get_json(silent=True) or {}
     purpose = (data.get("purpose") or CODE_SIGNUP).strip().lower()
     if purpose not in (CODE_SIGNUP, CODE_RESET):
@@ -1603,13 +1589,12 @@ def send_code():
 @app.route("/api/signup", methods=["POST"])
 @limiter.limit(config.auth_rate_limit)
 def signup():
-    """Create a full account (name + email + password + SMS-verified phone, company
-    optional), log them in, and return the key ONCE.
+    """Create an account and log it in.
 
-    Model selection is deliberately NOT part of sign-up — a new account starts
-    with no models and the customer picks them afterwards on their dashboard
-    (POST /api/account/models). The key is minted now and unlocks whatever models
-    they later choose."""
+    On a fresh install the first person to sign up becomes the owner; after that
+    only emails listed in SIGNUP_ALLOWED_EMAILS may sign up, and everyone else gets
+    403 {"code": "signup_closed"}. With PHONE_VERIFICATION=1 a verified SMS code is
+    also required."""
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
     email = (data.get("email") or "").strip()
@@ -1624,8 +1609,11 @@ def signup():
     if len(password) < 8:
         return jsonify({"error": "Password must be at least 8 characters."}), 400
 
-    # Phone + SMS code are required by default (the China norm). PHONE_VERIFICATION=0
-    # turns this off for environments that genuinely don't need it.
+    # Policy before the SMS check, so a closed site never spends an SMS code.
+    invited = email.lower() in config.signup_allowed_emails()
+    if not invited and CUSTOMERS.count_accounts() > 0:
+        return _signup_closed()
+
     if config.phone_verification_required():
         if not phone:
             return jsonify({"error": "请输入有效的手机号"}), 400
@@ -1634,15 +1622,16 @@ def signup():
         if not verdict.get("ok"):
             return jsonify({"error": verdict.get("reason") or "验证码错误"}), 400
     try:
-        # Accounts start with no models; the dashboard's picker adds them.
-        out = CUSTOMERS.create_customer([], name=name, email=email,
-                                        password=password, company=company,
-                                        phone=phone or None)
+        # Not invited → allowed only as the first account, re-checked atomically.
+        customer = CUSTOMERS.create_account(name, email, password, company=company,
+                                            phone=phone or None,
+                                            only_if_first=not invited)
+    except SignupClosed:
+        return _signup_closed()
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    customer = CUSTOMERS.get_by_id(out["customer"]["id"])
     _login_session(customer)                  # log them straight in (rotated session)
-    return jsonify({"api_key": out["api_key"], "customer": _account_view(customer)})
+    return jsonify({"customer": CUSTOMERS.public_view(customer)})
 
 
 @app.route("/api/login", methods=["POST"])
@@ -1657,7 +1646,7 @@ def login():
         return jsonify({"error": "Email or password is incorrect."}), 401
     _login_session(customer)
     metrics_store.write_audit(customer["id"], AUDIT_LOGIN, _client_ip())
-    return jsonify({"customer": _account_view(customer)})
+    return jsonify({"customer": CUSTOMERS.public_view(customer)})
 
 
 @app.route("/api/logout", methods=["POST"])
@@ -1689,7 +1678,10 @@ def reset_password():
     must have been requested with purpose="reset". On success the password is
     re-hashed (bcrypt) and the account's session token is rotated, so every existing
     session is logged out. Returns a generic message either way — we never reveal
-    whether an account exists for the given phone/email."""
+    whether an account exists for the given phone/email. 404 sms_disabled unless
+    PHONE_VERIFICATION=1 (then use scripts/reset_password.py on the server)."""
+    if not config.phone_verification_required():
+        return _sms_disabled()
     data = request.get_json(silent=True) or {}
     code = (data.get("code") or "").strip()
     new_password = data.get("new_password") or data.get("password") or ""
@@ -1725,19 +1717,18 @@ def reset_password():
 @app.route("/api/me")
 def me():
     """The logged-in account for this browser session, or {"customer": null}."""
-    config.load_env()  # so `available` reflects keys you may have just added
     customer = _current_customer()
     if not customer:
         return jsonify({"customer": None})
-    return jsonify({"customer": _account_view(customer)})
+    return jsonify({"customer": CUSTOMERS.public_view(customer)})
 
 
 # ---------------------------------------------------------------------------
 # COMPANY BRAIN (企业大脑) — the persistent profile / KPI map / glossary / prefs
 # ---------------------------------------------------------------------------
 # Every section is keyed on the logged-in account's company row (SQLite), which is
-# get-or-created from the account email. The JSON account store stays the source of
-# truth for auth + billing; the brain just hangs long-term memory off the email.
+# get-or-created from the account email: accounts handle sign-in, and the brain
+# hangs long-term memory off the email.
 def _brain_company():
     """The logged-in customer and their persistent company-brain id, or (None, None)
     when not logged in. Best-effort get-or-create of the company row (keyed on email)."""
