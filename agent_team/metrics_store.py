@@ -337,9 +337,8 @@ def catalog_for_account(account_id):
 # The Phase 5 on-disk layout, anchored at the project root (same root db.py uses
 # for data/company_brain.db). Kept here so the scheduler + orchestrator wiring
 # agree on where uploads and rendered PDFs live without importing app.py.
-_PKG_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(_PKG_DIR)
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
+PROJECT_ROOT = config.PROJECT_ROOT
+DATA_DIR = config.data_path("DATA_DIR", "data")      # $DATA_DIR moves all of it
 UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")     # data/uploads/<company_id>/<batch>/
 REPORTS_DIR = os.path.join(DATA_DIR, "reports")     # data/reports/<company_id>/<run_id>.pdf
 

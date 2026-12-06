@@ -30,7 +30,6 @@ from datetime import datetime, timezone
 from html import escape as _h
 from urllib.parse import urlparse
 
-from dotenv import load_dotenv
 from flask import (Flask, Response, g, jsonify, redirect, request, send_file,
                    send_from_directory, session)
 from flask_limiter import Limiter
@@ -42,7 +41,15 @@ from sqlalchemy import text
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import safe_join
 
-from agent_team import (
+from agent_team import config  # noqa: E402 — first, so .env loads before the rest
+
+# The .env file is authoritative (override=True), so a stale ANTHROPIC_API_KEY left
+# over in your shell (a very common cause of "401 invalid key") can't shadow it.
+# Loaded before the other package imports so module-level paths (DATA_DIR) see it.
+# SKIP_DOTENV=1 (tests, smoke runs) skips the file entirely.
+config.load_env()
+
+from agent_team import (  # noqa: E402
     alerts,
     ar_templates,
     cash_position_engine,
@@ -126,10 +133,6 @@ from agent_team.settlement_orchestrator import SettlementOrchestrator
 from agent_team.scheduler import ReportScheduler
 from agent_team.token_manager import BudgetExceededError, TokenManager
 
-# override=True makes the .env file authoritative, so a stale ANTHROPIC_API_KEY
-# left over in your shell (a very common cause of "401 invalid key") can't shadow it.
-load_dotenv(override=True)
-
 # This app talks to Anthropic's Claude API. If your shell points the Anthropic SDK
 # somewhere else — e.g. a DeepSeek/proxy redirect via ANTHROPIC_BASE_URL (common in
 # "use model X with Claude Code" guides, usually added to ~/.zshrc) — then a perfectly
@@ -166,9 +169,10 @@ LOCAL_PRIVACY_NOTICE = (
     "数据不出本机的分析，请启用「本地模型」模式（质量较低、无联网检索）。")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
-MEMORY_DIR = os.path.join(BASE_DIR, "memory_store")
-OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")  # real files the team generates
+# On-disk state; each folder can be moved with the env var of the same name.
+UPLOAD_DIR = config.data_path("UPLOAD_DIR", "uploads")
+MEMORY_DIR = config.data_path("MEMORY_DIR", "memory_store")
+OUTPUT_DIR = config.data_path("OUTPUT_DIR", "outputs")  # real files the team generates
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(MEMORY_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -913,7 +917,7 @@ def run():
     # Re-read .env on every run so editing your key + clicking "Start the team"
     # picks it up immediately — no server restart needed. override=True means the
     # .env value always wins over any stale ANTHROPIC_API_KEY left in your shell.
-    load_dotenv(override=True)
+    config.load_env()
 
     # Runs require a signed-in customer; what gates them is the PLAN (B8).
     customer = _current_customer()
@@ -2236,7 +2240,7 @@ def reset_password():
 @app.route("/api/me")
 def me():
     """The logged-in account for this browser session, or {"customer": null}."""
-    load_dotenv(override=True)  # so `available` reflects keys you may have just added
+    config.load_env()  # so `available` reflects keys you may have just added
     customer = _current_customer()
     if not customer:
         return jsonify({"customer": None})
@@ -3134,7 +3138,7 @@ def recon_platforms():
 def recon_run():
     """Start a 对账 run on uploaded platform/bank/ledger files. Clones /api/run's
     auth + breaker + plan gate + upload screening, then dispatches _run_recon."""
-    load_dotenv(override=True)
+    config.load_env()
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再对账。"}), 401
@@ -3351,7 +3355,7 @@ def market_intel_run():
     """On-demand '立即生成': personalize the LATEST shared pool for this account (no new
     web search). 跨境市场情报日报 is a 企业版 SUBSCRIPTION feature (plan_has 'market_intel'),
     NOT per-report-quota-metered — so this gates on the plan feature, not _plan_gate."""
-    load_dotenv(override=True)
+    config.load_env()
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再生成跨境市场情报日报。"}), 401
@@ -3519,7 +3523,7 @@ def cash_run():
     """On-demand '立即计算': recompute the forward position/runway from the hub READ-ONLY +
     current settings. 现金位置 is a basic+pro SUBSCRIPTION feature (NOT per-report-quota-metered),
     so this gates on the plan feature, not _plan_gate."""
-    load_dotenv(override=True)
+    config.load_env()
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再生成现金位置报告。"}), 401
@@ -3753,7 +3757,7 @@ def ar_run():
     """Start an 应收账款 run on uploaded invoice/payment/customer files. Clones
     /api/recon/run's auth + breaker + plan gate + upload screening, then dispatches
     _run_ar."""
-    load_dotenv(override=True)
+    config.load_env()
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再核算应收。"}), 401
@@ -4078,7 +4082,7 @@ def crossborder_config(kind):
 def crossborder_run(kind):
     """Start a 跨境财务 engine run on the uploaded documents. Clones /api/ar/run's
     auth + breaker + plan gate + upload screening, then dispatches _run_crossborder."""
-    load_dotenv(override=True)
+    config.load_env()
     if not _cb_kind_or_404(kind):
         return jsonify({"error": "未知的核验类型。"}), 404
     customer = _current_customer()
@@ -4233,7 +4237,7 @@ def crossborder_schedule(kind):
     """Create a 定时任务 that auto-runs this 跨境财务 engine on the uploaded role files and
     delivers the read-only report on cadence. 企业版-only (scheduled_delivery). The files are
     persisted (encrypted) and pinned to the job (fixed_file_paths = [{role,path}])."""
-    load_dotenv(override=True)
+    config.load_env()
     if not _cb_kind_or_404(kind):
         return jsonify({"error": "未知的核验类型。"}), 404
     customer, company_id = _brain_company()
@@ -4572,7 +4576,7 @@ def onboarding_generate():
     """Step 5 自动生成第一份报告 — run the team over the latest staged data batch
     through the SAME gates + billing as any interactive run. Returns {job_id};
     the wizard polls /api/status/<job_id> for the live agent feed."""
-    load_dotenv(override=True)
+    config.load_env()
     customer, company_id = _onboarding_ctx()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
@@ -5331,7 +5335,7 @@ def fusion_chat():
     not persisted) then must log in; SIGNED-IN users get the full multi-turn flow with
     per-conversation memory (persisted + encrypted), free. Model NAMES are returned, ¥
     never is."""
-    load_dotenv(override=True)  # pick up any provider keys added since startup
+    config.load_env()  # pick up any provider keys added since startup
     customer = _current_customer()
     if customer:
         return _fusion_chat_member(customer)
@@ -5879,7 +5883,7 @@ def fusion_conversation_handoff(conversation_id):
     Gated by the REPORT PRODUCT's economics (platform breaker + plan quota), NOT the Fusion
     free-vs-paid council split — a generated report consumes the same quota/credit a /api/run
     report does (RUN_KIND_FUSION_SEED ∈ QUOTA_RUN_KINDS)."""
-    load_dotenv(override=True)
+    config.load_env()
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再生成报告。"}), 401

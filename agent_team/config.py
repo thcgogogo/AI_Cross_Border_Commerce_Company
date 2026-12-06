@@ -163,6 +163,37 @@ def _env(name):
     return (os.environ.get(name) or "").strip()
 
 
+# The repository root (the parent of this package): where .env, data/, uploads/,
+# outputs/ and memory_store/ live unless the env moves them.
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_env():
+    """Load <project root>/.env into the process environment.
+
+    override=True makes the file win over a stale value in your shell (a common
+    cause of "401 invalid key"). Called once at boot and again by the handlers that
+    want a freshly added provider key to apply without a restart.
+
+    A no-op when SKIP_DOTENV=1: the test suite and smoke runs set it, so the real
+    keys in a developer's .env can never reach them. Returns True if a file was
+    loaded."""
+    if _env("SKIP_DOTENV").lower() in _TRUE:
+        return False
+    from dotenv import load_dotenv  # lazy: keeps config importable on its own
+    return load_dotenv(os.path.join(PROJECT_ROOT, ".env"), override=True)
+
+
+def data_path(env_name, default_rel):
+    """An absolute directory: $<env_name> when set, else <project root>/<default_rel>.
+
+    The app's on-disk state lives in four of these — DATA_DIR (data/: the SQLite DB,
+    uploaded batches, PDFs, attachments), UPLOAD_DIR (uploads/), OUTPUT_DIR
+    (outputs/) and MEMORY_DIR (memory_store/) — so tests, smoke runs and containers
+    can move all of it out of the source tree."""
+    return os.path.abspath(_env(env_name) or os.path.join(PROJECT_ROOT, default_rel))
+
+
 def database_url():
     """The SQLAlchemy URL for the company-brain DB, or None to use the local
     SQLite default (db.py falls back when this is None). Set DATABASE_URL to a

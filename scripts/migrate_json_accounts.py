@@ -35,9 +35,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from dotenv import load_dotenv  # noqa: E402
+from agent_team import config  # noqa: E402
 
-load_dotenv(override=True)  # honor DATABASE_URL / COMPANY_BRAIN_DB from .env
+config.load_env()  # honor DATABASE_URL / COMPANY_BRAIN_DB from .env
 
 from agent_team import db  # noqa: E402
 from agent_team.customers import CustomerStore  # noqa: E402

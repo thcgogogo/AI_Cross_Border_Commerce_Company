@@ -32,13 +32,15 @@ import sys
 import threading
 import time
 
-from dotenv import load_dotenv
 from sqlalchemy import text
 
-# Make .env authoritative for this process too (same rationale as app.py).
-load_dotenv(override=True)
+from agent_team import config
 
-from agent_team import config, db, fusion_attachments, metrics_store  # noqa: E402
+# Make .env authoritative for this process too (same rationale as app.py); loaded
+# before the other package imports so module-level paths see it.
+config.load_env()
+
+from agent_team import db, fusion_attachments, metrics_store  # noqa: E402
 from agent_team.scheduler import ReportScheduler  # noqa: E402
 
 HEARTBEAT_INTERVAL_SECS = 60

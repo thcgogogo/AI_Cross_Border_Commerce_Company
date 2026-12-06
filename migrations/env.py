@@ -10,13 +10,15 @@ the single source of truth that autogenerate diffs against.
 from logging.config import fileConfig
 
 from alembic import context
-from dotenv import load_dotenv
 from sqlalchemy import create_engine
+
+from agent_team import config as app_config
 
 # So a developer running `alembic` locally picks up DATABASE_URL from .env, exactly
 # like the app does. In prod the container passes DATABASE_URL as a real env var, so
-# this is a no-op there (load_dotenv silently does nothing when there is no .env).
-load_dotenv(override=True)
+# this is a no-op there (nothing happens when there is no .env); SKIP_DOTENV=1 skips
+# the file entirely (the migration tests set it).
+app_config.load_env()
 
 from agent_team import db  # noqa: E402
 from agent_team import models  # noqa: E402,F401 — registers all tables on Base.metadata

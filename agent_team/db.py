@@ -11,8 +11,8 @@ Design notes:
       * explicit db_path argument  → SQLite at that path (the tests pass a temp
         file / ":memory:" — this ALWAYS wins so test isolation is never affected);
       * else $DATABASE_URL          → any SQLAlchemy URL (postgresql://… in prod);
-      * else the local SQLite file  → data/company_brain.db (zero-config dev), or
-        $COMPANY_BRAIN_DB if that points elsewhere.
+      * else the local SQLite file  → $COMPANY_BRAIN_DB, else
+        <DATA_DIR>/company_brain.db (data/ by default: zero-config dev).
     So local dev and the whole test suite keep working with no env at all.
   - Engines open with pool_pre_ping=True so a connection dropped by Postgres (or a
     proxy / firewall idle-timeout, common on cloud VMs) is detected and replaced
@@ -36,10 +36,14 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 from . import config
 
-# The project root is the parent of this package, so the DB lives in <root>/data/.
-_PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(_PACKAGE_DIR)
-DEFAULT_DB_PATH = os.path.join(PROJECT_ROOT, "data", "company_brain.db")
+# The project root is the parent of this package; the DB lives in <root>/data/
+# unless $DATA_DIR (or $COMPANY_BRAIN_DB) moves it.
+PROJECT_ROOT = config.PROJECT_ROOT
+
+
+def default_db_path():
+    """<DATA_DIR>/company_brain.db — read at call time so the env can move it."""
+    return os.path.join(config.data_path("DATA_DIR", "data"), "company_brain.db")
 
 # Every model in models.py subclasses this shared declarative base.
 Base = declarative_base()
@@ -56,7 +60,7 @@ def _resolve_db_path(db_path=None):
     if db_path:
         return db_path
     env = (os.environ.get("COMPANY_BRAIN_DB") or "").strip()
-    return env or DEFAULT_DB_PATH
+    return env or default_db_path()
 
 
 def _sqlite_url(path):
