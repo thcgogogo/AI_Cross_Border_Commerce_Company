@@ -37,7 +37,6 @@ from sqlalchemy import func
 from . import config, crypto, db
 from .models import (
     ACCOUNT_ACTIVE,
-    AnonFusionUsage,
     AUDIT_ACTIONS,
     CODE_PURPOSES,
     DELIVERY_FAILED,
@@ -3243,7 +3242,7 @@ def company_has_successful_run(company_id):
 # ---------------------------------------------------------------------------
 def _fusion_convo_dict(c):
     return {"id": c.id, "account_id": c.account_id, "title": c.title,
-            "status": c.status, "model_tier": c.model_tier,
+            "status": c.status,
             "is_pinned": bool(c.is_pinned),
             "system_prompt": (crypto.decrypt_string_strict(c.system_prompt) or None
                               if c.system_prompt else None),
@@ -3271,13 +3270,12 @@ def _fusion_msg_dict(m):
             "status": m.status, "created_at": _iso(m.created_at)}
 
 
-def create_fusion_conversation(account_id, title=None, model_tier=None):
+def create_fusion_conversation(account_id, title=None):
     """Open a Fusion conversation for an account; return its id (or None)."""
     if not account_id:
         return None
     with db.session_scope() as s:
         c = FusionConversation(account_id=str(account_id), title=(title or None),
-                               model_tier=(model_tier or None),
                                status=FUSION_CONVO_ACTIVE)
         s.add(c)
         s.flush()
@@ -3442,72 +3440,6 @@ def soft_delete_fusion_conversation(account_id, conversation_id):
         c.status = FUSION_CONVO_DELETED
         c.updated_at = datetime.utcnow()
         return True
-
-
-# ---- anonymous Fusion teaser counter (server-side, keyed on anon_id) -------
-def reserve_anon_fusion_turn(anon_id, limit):
-    """Atomically reserve one free anonymous teaser turn for `anon_id`. The conversation
-    counter is the editable session cookie no more — it lives here, row-locked so two
-    concurrent requests can't both pass the cap. Returns (allowed: bool, remaining: int);
-    refund with refund_anon_fusion_turn() if the run produced no answer / was blocked. With
-    no anon_id we don't block (the per-IP rate limit + spend breaker are the backstops)."""
-    limit = int(limit)
-    if not anon_id:
-        return True, limit
-    from sqlalchemy.exc import IntegrityError
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        row = (s.query(AnonFusionUsage)
-               .filter_by(anon_id=anon_id).with_for_update().one_or_none())
-        if row is None:
-            try:
-                with s.begin_nested():            # SAVEPOINT — survive a concurrent insert
-                    s.add(AnonFusionUsage(anon_id=anon_id, used=0,
-                                          created_at=now, updated_at=now))
-                    s.flush()
-                row = (s.query(AnonFusionUsage)
-                       .filter_by(anon_id=anon_id).with_for_update().one())
-            except IntegrityError:
-                row = (s.query(AnonFusionUsage)
-                       .filter_by(anon_id=anon_id).with_for_update().one())
-        used = int(row.used or 0)
-        if used >= limit:
-            return False, 0
-        row.used = used + 1
-        row.updated_at = now
-        return True, max(0, limit - row.used)
-
-
-def refund_anon_fusion_turn(anon_id):
-    """Give a reserved teaser turn back when the run produced no answer or was blocked."""
-    if not anon_id:
-        return
-    with db.session_scope() as s:
-        row = (s.query(AnonFusionUsage)
-               .filter_by(anon_id=anon_id).with_for_update().one_or_none())
-        if row is not None and int(row.used or 0) > 0:
-            row.used = int(row.used) - 1
-            row.updated_at = datetime.utcnow()
-
-
-def anon_fusion_remaining(anon_id, limit):
-    """Free anonymous teaser turns left for `anon_id` (the quota endpoint + chat replies)."""
-    limit = int(limit)
-    if not anon_id:
-        return limit
-    with db.session_scope() as s:
-        row = s.query(AnonFusionUsage).filter_by(anon_id=anon_id).one_or_none()
-        used = int(row.used or 0) if row is not None else 0
-        return max(0, limit - used)
-
-
-def prune_anon_fusion_usage(older_than_days=90):
-    """Delete anon teaser counters untouched for `older_than_days` (housekeeping — a
-    long-absent visitor then gets a fresh teaser). Returns the row count removed."""
-    cutoff = datetime.utcnow() - timedelta(days=int(older_than_days))
-    with db.session_scope() as s:
-        return int(s.query(AnonFusionUsage)
-                   .filter(AnonFusionUsage.updated_at < cutoff).delete() or 0)
 
 
 # ---- Fusion file attachments (R1) -----------------------------------------

@@ -1,20 +1,21 @@
 """
 test_fusion_authenticated.py — the SIGN-IN-REQUIRED, multi-turn Fusion chatbot with
-per-conversation memory (the upgrade from the anonymous single-shot demo).
+per-conversation memory.
 
-Asserts the new contract:
-  - login is required (anonymous → 401), and no ¥ machinery leaks to the customer;
+Asserts the contract:
+  - login is required (anonymous → 401), and no ¥ / token counts reach the browser;
   - a turn persists the user + assistant messages, and message content is ENCRYPTED
     at rest (the raw DB column is a Fernet token that decrypts back);
   - multi-turn: a 2nd turn forwards the prior conversation (incl. the fused reply) to
     the models;
   - the history-trim rule bounds what reaches the models while the DB keeps every turn;
-  - the FREE-tier model split clamps a premium request to the cheap allowlist, while a
-    PAID account keeps the full fan-out;
+  - one model picker for every account: requested text models, de-duplicated, only
+    those whose provider key is configured, capped by FUSION_MODEL_CAP; none
+    configured → a 400 that names the env keys to set;
   - the per-account rate limit is keyed by ACCOUNT (two accounts on one IP are
     independent; one over its cap gets 429);
   - ownership isolation: account B gets 404 on account A's conversation (read/rename/del);
-  - COGS is billed to the account but the ¥ balance is NOT charged (Fusion is free);
+  - each reply stores the turn's ¥ cost; nothing is charged to the account;
   - a partial failure persists the per-model breakdown; a TOTAL failure writes a
     'failed' marker (never a half-saved success);
   - rename + soft-delete (a deleted conversation is hidden from the list + 404 on fetch);
@@ -61,6 +62,9 @@ def env(tmp_path, monkeypatch):
     store.create_customer([], name="Bob", starting_balance=1000.0,
                           email=B_EMAIL, password="password1")
     monkeypatch.setattr(app, "CUSTOMERS", store)
+    # The gateway is faked, so treat every catalog model as configured; the picker tests
+    # below narrow this to exercise the key filter.
+    monkeypatch.setattr(providers, "model_available", lambda m: True)
     return {"store": store, "dbpath": dbpath}
 
 
@@ -72,16 +76,16 @@ def _client_for(store, email):
 
 
 def _fake_gateway(captured=None, fail=()):
-    """Faked-but-billed gateway: returns real token counts (so record_usage meters COGS)
-    and can simulate per-model failure. `fail` is a set of model ids that raise."""
+    """Faked gateway: returns real-ish token counts (so a turn's ¥ cost is non-zero) and
+    can simulate per-model failure. `fail` is a set of model ids that raise."""
     def fake(model_id, messages, max_tokens=1024, web_search=False):
         if captured is not None:
             captured.setdefault("calls", []).append(
                 {"model": model_id, "messages": messages, "web_search": web_search})
         if model_id in fail:
             raise providers.LLMError(f"{model_id} unavailable")
-        # Real-ish token counts so record_usage meters a non-zero ¥ COGS (a handful of
-        # tokens rounds to ¥0.00 at fen precision and wouldn't prove billing ran).
+        # Real-ish token counts so the recorded ¥ cost is non-zero (a handful of tokens
+        # rounds to ¥0.00 at fen precision and wouldn't prove the cost was recorded).
         return {"text": f"[{model_id}] reply", "input_tokens": 100_000,
                 "output_tokens": 20_000, "model": model_id,
                 "provider": config.provider_for(model_id)}
@@ -97,18 +101,17 @@ def _account(store, email):
 
 
 # ---------------------------------------------------------------------------
-# 1. Anonymous chat is FREE (the teaser); the conversation-memory routes need login
+# 1. Anonymous visitors must sign in — chat, the model list and memory alike
 # ---------------------------------------------------------------------------
-def test_anonymous_chat_free_but_memory_needs_login(env, monkeypatch):
-    monkeypatch.setenv("FUSION_FREE_ANON_TURNS", "3")   # enable the teaser (default is now 0)
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
+def test_anonymous_visitors_must_sign_in(env, monkeypatch):
+    captured = {}
+    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
     anon = app.app.test_client()
-    # an anonymous turn succeeds (server-paid teaser), with no ¥ in the body
     r = anon.post("/api/fusion/chat", json={
         "messages": [{"role": "user", "content": "你好"}], "models": ["deepseek-v4-flash"]})
-    assert r.status_code == 200, r.get_data(as_text=True)
-    assert r.get_json().get("anonymous") is True and "cost" not in r.get_json()
-    # but the per-conversation memory (persistence) requires login
+    assert r.status_code == 401 and r.get_json()["login_required"] is True
+    assert not captured.get("calls"), "no model may run for an anonymous visitor"
+    assert anon.get("/api/fusion/models").status_code == 401
     assert anon.get("/api/fusion/conversations").status_code == 401
     assert anon.post("/api/fusion/conversations", json={}).status_code == 401
 
@@ -184,8 +187,12 @@ def test_history_trim_keeps_db_but_bounds_context(env, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 5. Every signed-in user keeps the full fan-out
+# 5. One model picker: configured keys only, de-duplicated, capped
 # ---------------------------------------------------------------------------
+def _council_models(captured):
+    """The models that answered as council members (the fuser's judge call excluded)."""
+    return [c["model"] for c in captured.get("calls", [])
+            if not any("Fusion judge" in str(m.get("content", "")) for m in c["messages"])]
 
 
 def test_signed_in_gets_full_fan_out(env, monkeypatch):
@@ -199,14 +206,65 @@ def test_signed_in_gets_full_fan_out(env, monkeypatch):
     assert {"gpt-5.1", "gemini-2.5-pro"} <= called, "signed-in fan-out was wrongly clamped"
 
 
-def test_models_cap_reflects_tier(env, monkeypatch):
-    """The picker advertises the cap the server will honor: every signed-in user gets the
-    full cap (there is no paid tier)."""
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
+def test_models_endpoint_reports_cap_and_no_pricing(env):
     client = _client_for(env["store"], A_EMAIL)
     resp = client.get("/api/fusion/models").get_json()
-    assert resp["model_cap"] == config.fusion_full_model_cap()
-    assert resp["account_tier"] == "full"
+    assert set(resp) == {"models", "model_cap"}
+    assert resp["model_cap"] == config.fusion_model_cap()
+    models = resp["models"]
+    assert models and any(m["id"] == "deepseek-v4-flash" for m in models)
+    for m in models:
+        assert set(m) == {"id", "label", "provider", "provider_label", "tier", "available",
+                          "vision", "search"}
+
+
+def test_models_endpoint_flags_only_configured_keys(env, monkeypatch):
+    monkeypatch.setattr(providers, "model_available", lambda m: m == "deepseek-v4-flash")
+    client = _client_for(env["store"], A_EMAIL)
+    flags = {m["id"]: m["available"]
+             for m in client.get("/api/fusion/models").get_json()["models"]}
+    assert flags["deepseek-v4-flash"] is True
+    assert not any(v for k, v in flags.items() if k != "deepseek-v4-flash")
+
+
+def test_picker_drops_models_without_a_key(env, monkeypatch):
+    captured = {}
+    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
+    monkeypatch.setattr(providers, "model_available", lambda m: m == "deepseek-v4-flash")
+    client = _client_for(env["store"], A_EMAIL)
+    r = client.post("/api/fusion/chat", json={
+        "text": "hi", "models": ["gpt-5.1", "deepseek-v4-flash", "qwen-plus"]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert _council_models(captured) == ["deepseek-v4-flash"]
+    assert [a["model"] for a in r.get_json()["answers"]] == ["deepseek-v4-flash"]
+
+
+def test_no_configured_model_is_a_clear_400(env, monkeypatch):
+    captured = {}
+    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
+    monkeypatch.setattr(providers, "model_available", lambda m: False)
+    client = _client_for(env["store"], A_EMAIL)
+    r = client.post("/api/fusion/chat", json={
+        "text": "hi", "models": ["deepseek-v4-flash", "qwen-plus"]})
+    assert r.status_code == 400
+    body = r.get_json()
+    assert body["code"] == "no_models_configured"
+    assert body["env_keys"] == ["DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY"]
+    assert "DEEPSEEK_API_KEY" in body["error"] and "DASHSCOPE_API_KEY" in body["error"]
+    assert not captured.get("calls")
+    # validated before any conversation is opened — no orphan in the rail
+    assert client.get("/api/fusion/conversations").get_json()["conversations"] == []
+
+
+def test_council_is_deduplicated_and_capped(env, monkeypatch):
+    monkeypatch.setenv("FUSION_MODEL_CAP", "2")
+    captured = {}
+    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
+    client = _client_for(env["store"], A_EMAIL)
+    r = client.post("/api/fusion/chat", json={"text": "hi", "models": [
+        "deepseek-v4-flash", "deepseek-v4-flash", "qwen-plus", "gpt-5.1"]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert sorted(_council_models(captured)) == ["deepseek-v4-flash", "qwen-plus"]
 
 
 # ---------------------------------------------------------------------------
@@ -362,44 +420,6 @@ def test_rename_and_soft_delete(env, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 11b. Carry an anonymous teaser conversation into per-account memory on login
-# ---------------------------------------------------------------------------
-def test_import_anonymous_transcript(env, monkeypatch):
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    client = _client_for(env["store"], A_EMAIL)
-    transcript = [
-        {"role": "user", "content": "出口退税是什么？"},
-        {"role": "assistant", "content": "出口退税是…的政策。",
-         "answers": [{"model": "deepseek-v4-flash", "label": "DSF", "ok": True, "text": "A"}],
-         "by_label": "DeepSeek V4 Flash", "note": "Fused from 1."},
-    ]
-    r = client.post("/api/fusion/conversations/import", json={"messages": transcript})
-    assert r.status_code == 200, r.get_data(as_text=True)
-    cid = r.get_json()["conversation_id"]
-    # the transcript is now a persisted per-account conversation (decrypts back)
-    msgs = metrics_store.get_fusion_messages(cid)
-    assert [m["role"] for m in msgs] == ["user", "assistant"]
-    assert msgs[0]["content"] == "出口退税是什么？"
-    assert msgs[1]["answers"][0]["label"] == "DSF"
-    # it shows in the account's rail, and a follow-up turn continues IN it (full memory)
-    listing = client.get("/api/fusion/conversations").get_json()["conversations"]
-    assert any(c["id"] == cid for c in listing)
-    follow = client.post("/api/fusion/chat", json={
-        "conversation_id": cid, "text": "再详细点", "models": ["deepseek-v4-flash"]})
-    assert follow.status_code == 200 and follow.get_json()["conversation_id"] == cid
-    assert len(metrics_store.get_fusion_messages(cid)) == 4   # 2 imported + 2 new
-
-
-def test_import_requires_login_and_rejects_empty(env):
-    anon = app.app.test_client()
-    assert anon.post("/api/fusion/conversations/import",
-                     json={"messages": [{"role": "user", "content": "hi"}]}).status_code == 401
-    client = _client_for(env["store"], A_EMAIL)
-    assert client.post("/api/fusion/conversations/import",
-                       json={"messages": []}).status_code == 400
-
-
-# ---------------------------------------------------------------------------
 # 11. LOCAL_MODE hides the persistent Fusion surface (cloud-only)
 # ---------------------------------------------------------------------------
 def test_local_mode_blocks_persistent_fusion(env, monkeypatch):
@@ -414,7 +434,7 @@ def test_local_mode_blocks_persistent_fusion(env, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 12. Batch-2 audit fixes (persistence / crypto / fuser context / import / anon)
+# 12. Batch-2 audit fixes (persistence / crypto / fuser context)
 # ---------------------------------------------------------------------------
 def test_append_rejects_soft_deleted_conversation(env, monkeypatch):
     """A late append to a conversation soft-deleted mid-flight is a no-op — it can't land
@@ -444,7 +464,7 @@ def test_undecryptable_message_content_not_surfaced(env):
     """If a stored turn's content can't be decrypted (key rotated out), the read path drops
     it to '' — it never reaches the UI nor re-enters the next turn's model context."""
     acc_id = env["store"].find_by_email(A_EMAIL)["id"]
-    cid = metrics_store.create_fusion_conversation(acc_id, model_tier="free")
+    cid = metrics_store.create_fusion_conversation(acc_id)
     metrics_store.append_fusion_message(cid, "user", "hello")
     foreign = Fernet(Fernet.generate_key()).encrypt("乱码".encode()).decode()
     with sqlite3.connect(env["dbpath"]) as conn:
@@ -475,7 +495,7 @@ def test_fuser_receives_conversation_history(env, monkeypatch):
 
 
 def test_bad_models_dont_create_orphan_conversation(env, monkeypatch):
-    """A paid request whose models are all invalid 400s WITHOUT leaving an orphan empty
+    """A request whose models are all invalid 400s WITHOUT leaving an orphan empty
     conversation behind in the rail."""
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
     client = _client_for(env["store"], A_EMAIL)
@@ -484,93 +504,15 @@ def test_bad_models_dont_create_orphan_conversation(env, monkeypatch):
     assert client.get("/api/fusion/conversations").get_json()["conversations"] == []
 
 
-def test_import_keeps_newest_turns(env, monkeypatch):
-    """Carry-over keeps the MOST RECENT turns (not the oldest), so the latest question is
-    never dropped when the transcript exceeds the import cap."""
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    client = _client_for(env["store"], A_EMAIL)
-    cap = 2 * config.fusion_free_anon_turns() + 2
-    transcript = [{"role": "user", "content": f"q{i}"} for i in range(cap + 3)]
-    cid = client.post("/api/fusion/conversations/import",
-                      json={"messages": transcript}).get_json()["conversation_id"]
-    contents = [m["content"] for m in metrics_store.get_fusion_messages(cid)]
-    assert len(contents) == cap
-    assert contents[-1] == f"q{cap + 2}"                  # newest question survived
-    assert "q0" not in contents and "q1" not in contents  # oldest dropped
-
-
-def test_import_marks_failed_turn(env, monkeypatch):
-    """A failed teaser turn is imported as 'failed' so it never re-enters model context."""
-    monkeypatch.setenv("FUSION_FREE_ANON_TURNS", "3")   # import cap = 2*N+2; keep all 4 turns
-    monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
-    client = _client_for(env["store"], A_EMAIL)
-    transcript = [
-        {"role": "user", "content": "q1"},
-        {"role": "assistant", "content": "(no answer)", "failed": True,
-         "answers": [{"model": "deepseek-v4-flash", "label": "DSF", "ok": False, "error": "x"}]},
-        {"role": "user", "content": "q2"},
-        {"role": "assistant", "content": "real answer", "by_label": "DSF", "note": "Fused from 1.",
-         "answers": [{"model": "deepseek-v4-flash", "label": "DSF", "ok": True, "text": "A"}]},
-    ]
-    cid = client.post("/api/fusion/conversations/import",
-                      json={"messages": transcript}).get_json()["conversation_id"]
-    msgs = metrics_store.get_fusion_messages(cid)
-    assert [(m["role"], m["status"]) for m in msgs] == [
-        ("user", "ok"), ("assistant", "failed"), ("user", "ok"), ("assistant", "ok")]
-    assert [m["content"] for m in app._fusion_history_messages(msgs)] == ["q1", "q2", "real answer"]
-
-
-def test_reserve_and_refund_anon_turns(env):
-    """The server-side teaser counter caps at the limit and refunds a returned turn; with
-    no anon_id it never blocks (the per-IP limit + spend breaker are the backstops)."""
-    aid = "anon-unit-xyz"
-    assert metrics_store.reserve_anon_fusion_turn(aid, 2) == (True, 1)
-    assert metrics_store.reserve_anon_fusion_turn(aid, 2) == (True, 0)
-    assert metrics_store.reserve_anon_fusion_turn(aid, 2) == (False, 0)   # capped
-    assert metrics_store.anon_fusion_remaining(aid, 2) == 0
-    metrics_store.refund_anon_fusion_turn(aid)
-    assert metrics_store.anon_fusion_remaining(aid, 2) == 1               # gave one back
-    assert metrics_store.reserve_anon_fusion_turn(aid, 2) == (True, 0)
-    assert metrics_store.reserve_anon_fusion_turn(None, 2)[0] is True
-    assert metrics_store.anon_fusion_remaining(None, 2) == 2
-
-
 def test_custom_selection_fans_out_across_all_models(env, monkeypatch):
     """A custom selection of models fans out across ALL of them (not silently reduced to
-    one), and the picker advertises the full cap."""
+    one)."""
     captured = {}
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway(captured))
     client = _client_for(env["store"], A_EMAIL)
-    # the picker advertises the full tier
-    resp = client.get("/api/fusion/models").get_json()
-    assert resp["account_tier"] == "full" and resp["model_cap"] == config.fusion_full_model_cap()
-    # a custom selection of models OUTSIDE the free allowlist all run (no clamp)
     picks = ["deepseek-v4-flash", "MiniMax-M3", "qwen3.7-max"]
-    assert not set(picks) <= set(config.fusion_free_models()), "premise: picks are non-free"
     client.post("/api/fusion/chat", json={"text": "hi", "models": picks})
-    called = {c["model"] for c in captured["calls"]}
-    assert set(picks) <= called, f"admin fan-out was clamped to: {called}"
-
-
-def test_free_models_filtered_to_available(env, monkeypatch):
-    """The free allowlist drops models with no configured key (so a free fan-out never
-    includes a dead-key voice like 'GPT-5 mini returned no text'); it falls back to the
-    valid list only if NONE have keys."""
-    monkeypatch.setenv("FUSION_FREE_MODELS", "deepseek-v4-flash,qwen3.7-max,MiniMax-M3,gpt-5-mini")
-    avail = {"deepseek-v4-flash", "qwen3.7-max"}
-    monkeypatch.setattr(app.providers, "model_available", lambda m: m in avail)
-    assert config.fusion_free_models() == ["deepseek-v4-flash", "qwen3.7-max"]
-    monkeypatch.setattr(app.providers, "model_available", lambda m: False)
-    assert config.fusion_free_models() == [
-        "deepseek-v4-flash", "qwen3.7-max", "MiniMax-M3", "gpt-5-mini"]  # fall back to valid
-
-
-def test_free_fuser_falls_back_to_available(env, monkeypatch):
-    """When the default free fuser (HAIKU) has no key, the free fuser falls back to an
-    available free model instead of a dead reconciler."""
-    monkeypatch.setenv("FUSION_FREE_MODELS", "deepseek-v4-flash,qwen3.7-max")
-    monkeypatch.setattr(app.providers, "model_available", lambda m: m == "deepseek-v4-flash")
-    assert config.fusion_free_fuser() == "deepseek-v4-flash"
+    assert sorted(_council_models(captured)) == sorted(picks)
 
 
 # ---------------------------------------------------------------------------

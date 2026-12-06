@@ -246,8 +246,8 @@ def _run_rate_key():
 
 
 def _fusion_account_key():
-    """Rate-limit signed-in Fusion turns PER ACCOUNT (the free-tier throttle). The
-    route requires login, so the IP fallback only guards the unauthenticated 401 path."""
+    """Rate-limit Fusion turns PER ACCOUNT. The route requires login, so the IP
+    fallback only guards the unauthenticated 401 path."""
     return session.get("customer_id") or get_remote_address()
 
 
@@ -331,12 +331,6 @@ if not _ACCESS_LOG.handlers:
 def _request_start():
     g.request_id = uuid.uuid4().hex[:12]
     g.request_started = time.perf_counter()
-    # First-party anonymous id: read the cookie, or mint one (written in the
-    # analytics after_request). Lets pre-signup activity stitch to an account later.
-    g.anon_id = request.cookies.get("anon_id")
-    g.anon_id_fresh = not g.anon_id
-    if g.anon_id_fresh:
-        g.anon_id = uuid.uuid4().hex
 
 
 # Server-only product surfaces hidden on the desktop build (they should look ABSENT,
@@ -4459,23 +4453,18 @@ def _fuse_answers(prompt, answers, fuser, history=None):
 # ---------------------------------------------------------------------------
 # Customer Fusion chat — sign-in-required, multi-turn, per-conversation memory.
 # ---------------------------------------------------------------------------
-# Unlike /api/fusion above (founder-only, single-shot, returns ¥), this is the
-# customer-facing chatbot: it requires login, persists each conversation (encrypted
-# at rest), and is FREE — COGS is billed to the account but never the balance. Cost is
-# bounded by a PER-ACCOUNT rate limit, a free-vs-paid model split, the per-account ¥
-# cap, and the platform spend breaker. Model NAMES are shown by design (the picker +
-# the per-model voices), but per-¥ cost / tokens are never returned to a customer.
-# The model list below stays public (no login) — it's only names, no pricing.
+# Fusion — the signed-in, multi-turn chatbot. Each conversation persists (encrypted at
+# rest) and every call runs on the model keys configured in .env. Turns are bounded by a
+# per-account rate limit and the council size; model NAMES are shown by design (the
+# picker + the per-model voices), but ¥ cost and token counts are never returned.
 @app.route("/api/fusion/models", methods=["GET"])
 def fusion_models():
-    """Public model list for the Fusion picker — names only, NO ¥ pricing (that stays
-    founder-gated on /api/models). Text models only (the only kind that can be fused).
-    Also returns the per-session council-size cap so the picker matches what the server
-    will actually fan out: a PAID account gets the full cap, free/anonymous the free cap
-    (this is what stops paid users being silently capped at the free council size)."""
-    customer = _current_customer()
-    full = bool(customer) and _fusion_full_tier(customer)
-    cap = config.fusion_full_model_cap() if full else config.fusion_free_model_cap()
+    """The Fusion picker's model list — names only, NO ¥ pricing. Text models only (the
+    only kind that can be fused), plus the per-turn council cap. Sign-in required: the
+    `available` flags reveal which provider keys this server has."""
+    if not _current_customer():
+        return jsonify({"error": "请先登录后再使用 Fusion。", "login_required": True}), 401
+    config.load_env()  # pick up any provider keys added since startup
     out = [{"id": m["id"], "label": m["label"], "provider": m["provider"],
             "provider_label": config.PROVIDERS.get(m["provider"], {}).get("label", m["provider"]),
             "tier": m.get("tier", ""),
@@ -4489,24 +4478,18 @@ def fusion_models():
             # Whether the "live web search" toggle reaches a real search for this model.
             "search": config.model_supports_web_search(m["id"])}
            for m in config.MODEL_CHOICES if m.get("kind", "text") == "text"]
-    return jsonify({"models": out, "model_cap": cap,
-                    "account_tier": "full" if full else "free"})
+    return jsonify({"models": out, "model_cap": config.fusion_model_cap()})
 
 
 def _clamp_messages_chars(messages, max_chars):
-    """Drop oldest turns until total content is under max_chars (cost guard for long
-    anonymous chats). Always keeps the final (latest user) turn."""
+    """Drop oldest turns until total content is under max_chars (input-cost bound for
+    long chats). Always keeps the final (latest user) turn."""
     total = sum(len(m["content"]) for m in messages)
     i = 0
     while total > max_chars and i < len(messages) - 1:
         total -= len(messages[i]["content"])
         i += 1
     return messages[i:]
-
-
-def _fusion_full_tier(customer):
-    """Every signed-in user gets the full Fusion fan-out (no paid tier)."""
-    return bool(customer)
 
 
 def _fusion_history_messages(prior):
@@ -4549,26 +4532,29 @@ def _fusion_normalize_alternation(messages):
     return kept
 
 
-def _fusion_pick_models(models, tier):
-    """Resolve a requested model list into the actual fan-out for `tier` ('free'|'full'):
-    keep text models + dedup, then apply the FREE model-split (clamp to the cheap
-    allowlist; fall back to the default free set if the client sent only premium models)
-    or the FULL cap. Returns (picked, fuser_override) — fuser_override forces a cheap
-    reconciler on the free tier, else None."""
-    picked, seen = [], set()
+def _fusion_pick_models(models):
+    """Resolve a requested model list into this turn's council: text models only,
+    de-duplicated, ONLY those whose provider key is configured, capped at
+    config.fusion_model_cap(). Returns (picked, error_response) — error_response is a
+    ready 400 when nothing usable was asked for."""
+    requested, seen = [], set()
     for mid in (models or []):
-        if mid in seen:
+        if not isinstance(mid, str) or mid in seen:
             continue
         if config.get_model(mid) and config.is_text_model(mid):
             seen.add(mid)
-            picked.append(mid)
-    if tier == "full":
-        return picked[:config.fusion_full_model_cap()], None
-    allowed = [m for m in config.fusion_free_models()
-               if config.get_model(m) and config.is_text_model(m)]
-    allowed_set = set(allowed)
-    free = [m for m in picked if m in allowed_set] or allowed
-    return free[:config.fusion_free_model_cap()], config.fusion_free_fuser()
+            requested.append(mid)
+    if not requested:
+        return [], (jsonify({"error": "Pick at least one text model."}), 400)
+    picked = [m for m in requested if providers.model_available(m)]
+    if not picked:
+        keys = sorted({config.PROVIDERS.get(config.provider_for(m), {}).get("env_key")
+                       for m in requested} - {None, ""})
+        return [], (jsonify({
+            "error": "所选模型还没有配置 API 密钥。请在服务器的 .env 中设置 "
+                     + "、".join(keys) + " 后重试。",
+            "code": "no_models_configured", "env_keys": keys}), 400)
+    return picked[:config.fusion_model_cap()], None
 
 
 def _fusion_owned_convo_or_404(conversation_id, customer):
@@ -4595,100 +4581,16 @@ def _fusion_public_message(m):
     return pub
 
 
-def _fusion_anon_free_remaining(anon_id=None):
-    """Free anonymous teaser turns left for this visitor — read from the SERVER-SIDE
-    counter (keyed on the long-lived anon_id cookie), not the editable session cookie."""
-    if anon_id is None:
-        anon_id = getattr(g, "anon_id", None)
-    return metrics_store.anon_fusion_remaining(anon_id, config.fusion_free_anon_turns())
-
-
 @app.route("/api/fusion/chat", methods=["POST"])
 @limiter.limit(config.fusion_account_rate_limit, key_func=_fusion_account_key)
 def fusion_chat():
-    """Fusion chat. ANONYMOUS visitors get a few free turns (the teaser, server-paid,
-    not persisted) then must log in; SIGNED-IN users get the full multi-turn flow with
-    per-conversation memory (persisted + encrypted), free. Model NAMES are returned, ¥
-    never is."""
+    """Fusion chat — sign-in required. The multi-turn flow with per-conversation memory
+    (persisted + encrypted). Model NAMES are returned, ¥ never is."""
     config.load_env()  # pick up any provider keys added since startup
     customer = _current_customer()
-    if customer:
-        return _fusion_chat_member(customer)
-    return _fusion_chat_anonymous()
-
-
-def _fusion_chat_anonymous():
-    """The freemium teaser: up to config.fusion_free_anon_turns() free turns per visitor,
-    counted SERVER-SIDE (keyed on the anon_id cookie and RESERVED before the run, so
-    concurrent requests can't all pass the gate and a cleared session cookie can't reset
-    it), server-paid, NOT persisted. The next turn over the cap returns 401 with
-    login_required so the UI can gate. Body: {"messages":[...], "models":[...], "fuser":...}."""
-    anon_id = getattr(g, "anon_id", None)
-    limit = config.fusion_free_anon_turns()
-
-    # Validate the body BEFORE reserving a turn — a malformed request never spends quota.
-    data = request.get_json(silent=True) or {}
-    raw_messages = data.get("messages")
-    models = data.get("models")
-    if not isinstance(raw_messages, list) or not raw_messages:
-        return jsonify({"error": "Type a question to start."}), 400
-    messages = []
-    for m in raw_messages:
-        if not isinstance(m, dict):
-            continue
-        role, content = m.get("role"), m.get("content")
-        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-            messages.append({"role": role, "content": content.strip()})
-    if not messages or messages[-1]["role"] != "user":
-        return jsonify({"error": "Type a question to start."}), 400
-
-    # Reserve one free turn up front — the ATOMIC, server-side gate (replaces the editable
-    # session-cookie counter). Refunded below on any path that doesn't deliver an answer.
-    allowed, _rem = metrics_store.reserve_anon_fusion_turn(anon_id, limit)
-    if not allowed:
-        return jsonify({"error": "免费体验已用完，登录后可免费继续对话。",
-                        "login_required": True}), 401
-
-    messages = messages[-config.fusion_anon_max_history_msgs():]
-    messages = _clamp_messages_chars(messages, config.fusion_anon_max_chars())
-    # Same provider-valid-context guarantee as the signed-in path (the client-supplied
-    # history can begin on an assistant turn or hold a dangling user after clamping).
-    messages = _fusion_normalize_alternation(messages)
-
-    # Anonymous runs use the cheap FREE model split too (the server pays).
-    picked, fuser_override = _fusion_pick_models(models, "free")
-    if not picked:
-        metrics_store.refund_anon_fusion_turn(anon_id)
-        return jsonify({"error": "Pick at least one text model."}), 400
-    fuser = fuser_override or (data.get("fuser") or "auto").strip()
-
-    max_tokens = config.fusion_anon_max_tokens()
-
-    def run_one(mid):
-        label = (config.get_model(mid) or {}).get("label", mid)
-        try:
-            r = providers.gateway_chat(mid, messages, max_tokens=max_tokens)
-            return {"model": mid, "label": label, "ok": True, "text": r["text"],
-                    "provider": r["provider"], "input_tokens": r["input_tokens"],
-                    "output_tokens": r["output_tokens"]}
-        except (providers.ProviderKeyMissing, providers.LLMError) as e:
-            return {"model": mid, "label": label, "ok": False, "error": str(e)}
-
-    with ThreadPoolExecutor(max_workers=min(len(picked), 5)) as pool:
-        answers = list(pool.map(run_one, picked))
-    fused = _fuse_answers(messages[-1]["content"], answers, fuser, history=messages[:-1])
-
-    # A turn where every model failed produced no answer → give the reserved turn back, so
-    # the visitor isn't gated to login having answered nothing.
-    if not fused:
-        metrics_store.refund_anon_fusion_turn(anon_id)
-
-    public_answers = [{k: a[k] for k in ("model", "label", "ok", "text", "error") if k in a}
-                      for a in answers]
-    public_fused = ({k: fused[k] for k in ("text", "by", "by_label", "note") if k in fused}
-                    if fused else None)
-    return jsonify({"answers": public_answers, "fused": public_fused, "anonymous": True,
-                    "free_remaining": _fusion_anon_free_remaining(anon_id)})
+    if not customer:
+        return jsonify({"error": "请先登录后再使用 Fusion。", "login_required": True}), 401
+    return _fusion_chat_member(customer)
 
 
 def _fusion_chat_member(customer):
@@ -4710,21 +4612,18 @@ def _fusion_chat_member(customer):
     if not isinstance(models, list) or not models:
         return jsonify({"error": "Pick at least one model."}), 400
 
-    tier = "full" if _fusion_full_tier(customer) else "free"
-
-    # Free-vs-paid model split (server-enforced — the client can't widen the free tier).
     # Resolve + validate the council BEFORE touching a conversation, so a bad request never
     # leaves an orphan empty conversation behind in the rail.
-    picked, fuser_override = _fusion_pick_models(models, tier)
-    if not picked:
-        return jsonify({"error": "Pick at least one text model."}), 400
-    fuser = fuser_override or (data.get("fuser") or "auto").strip()
-    # Live web search is a PAID/founder capability (added latency + COGS). Models that
-    # support it (Claude / Qwen) search; the rest answer normally. Free tier ignores it.
-    web_search = bool(data.get("web_search")) and tier == "full"
+    picked, err = _fusion_pick_models(models)
+    if err:
+        return err
+    fuser = (data.get("fuser") or "auto").strip()
+    # Live web search: models that support it (Claude / Qwen) search; the rest answer
+    # normally.
+    web_search = bool(data.get("web_search"))
     # Agent mode (R5): instead of the council fan-out, ONE model runs a tool loop and can
-    # GENERATE files (the deliverables builders). Single answer, no fusion. Paid/founder only.
-    agent_mode = bool(data.get("agent")) and tier == "full"
+    # GENERATE files (the deliverables builders). Single answer, no fusion.
+    agent_mode = bool(data.get("agent"))
 
     # Resolve / create the conversation (account-owned; 404 on a foreign/missing id).
     conversation_id = data.get("conversation_id")
@@ -4735,8 +4634,7 @@ def _fusion_chat_member(customer):
         persona = convo.get("system_prompt")   # per-conversation persona (R6), if set
         prior = metrics_store.get_fusion_messages(conversation_id)
     else:
-        conversation_id = metrics_store.create_fusion_conversation(
-            customer["id"], model_tier=tier)
+        conversation_id = metrics_store.create_fusion_conversation(customer["id"])
         prior, persona = [], None
     user_index = len(prior)   # the message_index the new user turn will get
 
@@ -4898,69 +4796,16 @@ def fusion_conversation_create():
         return jsonify({"error": "请先登录后再使用 Fusion。"}), 401
     data = request.get_json(silent=True) or {}
     title = (data.get("title") or "").strip()[:255] or None
-    tier = "full" if _fusion_full_tier(customer) else "free"
-    cid = metrics_store.create_fusion_conversation(customer["id"], title=title,
-                                                   model_tier=tier)
+    cid = metrics_store.create_fusion_conversation(customer["id"], title=title)
     return jsonify({"conversation_id": cid, "title": title})
-
-
-@app.route("/api/fusion/conversations/import", methods=["POST"])
-def fusion_conversation_import():
-    """Carry an anonymous teaser conversation into the signed-in account's memory — called
-    once, right after the visitor logs in at the gate — so the chat becomes a persisted,
-    per-account conversation and continues with full memory. Bounded (anti-abuse): a capped
-    number of turns, each truncated; and it only ever writes to the caller's OWN account."""
-    customer = _current_customer()
-    if not customer:
-        return jsonify({"error": "请先登录后再使用 Fusion。"}), 401
-    data = request.get_json(silent=True) or {}
-    raw = data.get("messages")
-    if not isinstance(raw, list) or not raw:
-        return jsonify({"error": "没有可导入的对话。"}), 400
-    max_msgs = 2 * config.fusion_free_anon_turns() + 2
-    cid = metrics_store.create_fusion_conversation(customer["id"], model_tier="free")
-    kept = 0
-    # Keep the MOST RECENT turns (the latest question is what the user wants continued),
-    # matching the [-N:] windowing used everywhere else — not the oldest.
-    for m in raw[-max_msgs:]:
-        if not isinstance(m, dict):
-            continue
-        role = m.get("role")
-        content = (m.get("content") or "").strip()[:8000]
-        if role not in ("user", "assistant") or not content:
-            continue
-        if role == "user":
-            metrics_store.append_fusion_message(cid, "user", content)
-        else:
-            ans = m.get("answers")
-            answers = None
-            if isinstance(ans, list):
-                answers = [{k: (str(a.get(k))[:8000] if k == "text" else a.get(k))
-                            for k in ("model", "label", "ok", "text", "error") if k in a}
-                           for a in ans[:8] if isinstance(a, dict)]
-            # A teaser turn where every model failed (the client placeholder) must be
-            # imported as 'failed' so it never re-enters context as a real prior answer.
-            failed = bool(m.get("failed")) or (
-                isinstance(answers, list) and answers
-                and not any(a.get("ok") for a in answers))
-            metrics_store.append_fusion_message(
-                cid, "assistant", content, answers=answers,
-                fused_meta={"by_label": m.get("by_label"), "note": m.get("note")},
-                status="failed" if failed else "ok")
-        kept += 1
-    if not kept:
-        metrics_store.soft_delete_fusion_conversation(customer["id"], cid)
-        return jsonify({"error": "没有可导入的对话。"}), 400
-    return jsonify({"conversation_id": cid})
 
 
 @app.route("/api/fusion/conversations/<int:conversation_id>/attach", methods=["POST"])
 def fusion_conversation_attach(conversation_id):
     """Attach a document (PDF / Excel / CSV / Word / text) to one of the signed-in account's
     Fusion conversations. The raw file is stored encrypted; its parsed text is injected into
-    the next chat turn so every council member reads it. Sign-in required — attachments are
-    NOT offered to the anonymous teaser (cost + abuse bound). Returns the attachment's
-    customer-safe metadata (filename / size / char_count; never ¥ or the stored path)."""
+    the next chat turn so every council member reads it. Sign-in required. Returns the
+    attachment's metadata (filename / size / char_count; never ¥ or the stored path)."""
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再使用 Fusion。"}), 401

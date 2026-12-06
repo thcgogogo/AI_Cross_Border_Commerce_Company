@@ -384,57 +384,12 @@ def _env_int(name, default):
         return default
 
 
-# ---- Public (anonymous) Fusion — cost/abuse ceilings -----------------------
-# The landing-page Fusion chat is anonymous (no login), so the SERVER pays for every
-# model call on its own keys. These caps + the per-IP rate limit + the platform spend
-# breaker are the only things between "free demo" and a runaway bill. Keep them tight.
-def fusion_rate_limit():
-    """Per-IP limit on the public Fusion chat. Tight by default — it spends real
-    money on our keys with no login. (Behind a proxy, set TRUST_PROXY so this keys
-    on the real client, not the proxy.)"""
-    return _env("FUSION_RATE_LIMIT") or "10 per hour"
-
-
-def fusion_anon_max_models():
-    """Max models fused per anonymous run (bounds the fan-out cost)."""
-    return _env_int("FUSION_ANON_MAX_MODELS", 3) or 3
-
-
-def fusion_anon_max_tokens():
-    """Max output tokens per candidate answer for an anonymous run."""
-    return _env_int("FUSION_ANON_MAX_TOKENS", 800) or 800
-
-
-def fusion_anon_max_history_msgs():
-    """Most recent conversation turns forwarded to the models (older are dropped)."""
-    return _env_int("FUSION_ANON_MAX_HISTORY_MSGS", 12) or 12
-
-
-def fusion_anon_max_chars():
-    """Total conversation characters forwarded (bounds input cost on long chats)."""
-    return _env_int("FUSION_ANON_MAX_CHARS", 12000) or 12000
-
-
-# ---- Signed-in Fusion — free, multi-turn, per-conversation memory ----------
-# The logged-in chatbot bills COGS to the account (never the balance — Fusion is
-# free) and is gated by a PER-ACCOUNT rate limit + a free-vs-paid model split, not
-# by money. Caps are looser than the anonymous ceilings because spend is now
-# attributed to an account (so the platform breaker + per-account ¥ cap apply).
+# ---- Fusion — sign-in only, multi-turn, per-conversation memory -------------
+# Every call runs on the model keys configured in .env, so the only guards are a
+# per-account rate limit (against a runaway loop) and the per-turn council size.
 def fusion_account_rate_limit():
-    """Per-ACCOUNT limit on signed-in Fusion turns (keyed on customer_id, not IP).
-    The free tier's primary throttle — a runaway can't burn the server's keys."""
-    return _env("FUSION_ACCOUNT_RATE_LIMIT") or "20 per day"
-
-
-def fusion_free_anon_turns():
-    """How many turns an ANONYMOUS visitor gets free (server-paid, no persistence)
-    before login is required — the freemium teaser. Counted server-side
-    (anon_fusion_usage); the per-IP rate limit + the platform breaker backstop the cost.
-
-    Defaults to 0 → Fusion is LOGIN-GATED out of the box (no anonymous open-ended AI),
-    which keeps a mainland-China deployment's public generative-AI surface minimal for
-    算法备案. Set FUSION_FREE_ANON_TURNS=3 (or any N) in .env to enable the teaser/funnel."""
-    return max(0, _env_int("FUSION_FREE_ANON_TURNS", 0))
+    """Per-ACCOUNT limit on Fusion turns (keyed on the signed-in account, not IP)."""
+    return _env("FUSION_ACCOUNT_RATE_LIMIT") or "500 per day"
 
 
 def fusion_loggedin_max_history_msgs():
@@ -448,36 +403,9 @@ def fusion_loggedin_max_chars():
     return _env_int("FUSION_LOGGEDIN_MAX_CHARS", 24000) or 24000
 
 
-def fusion_free_models():
-    """The model IDs a FREE account may fan out to (the cheaper 'budget' set). The
-    requested models are clamped to this allowlist so a free user can't run the
-    expensive QUALITY tier. Full fan-out is reserved for paid plans.
-
-    Filtered to models whose provider key is ACTUALLY configured, so a free fan-out never
-    silently includes a dead-key model that just returns an error voice (e.g. the
-    international default's gemini/gpt/haiku on a domestic-only deployment). Falls back to
-    the unfiltered valid list only if NONE have keys (so the picker still shows something
-    rather than 400-ing)."""
-    from . import providers  # lazy — providers imports config, so a top-level import cycles
-    raw = _env("FUSION_FREE_MODELS")
-    if raw:
-        ids = [m.strip() for m in raw.split(",") if m.strip()]
-    else:
-        # Default = the frontend BUDGET preset (cheap, broad provider spread).
-        ids = ["deepseek-v4-flash", "qwen-plus", "gemini-2.5-flash", "gpt-5-mini", HAIKU]
-    valid = [m for m in ids if get_model(m) and is_text_model(m)]
-    available = [m for m in valid if providers.model_available(m)]
-    return available or valid
-
-
-def fusion_free_model_cap():
-    """Max models a FREE account fuses per turn (bounds the free fan-out cost)."""
-    return _env_int("FUSION_FREE_MODEL_CAP", 3) or 3
-
-
-def fusion_full_model_cap():
-    """Max models a PAID account fuses per turn (the full fan-out ceiling)."""
-    return _env_int("FUSION_FULL_MODEL_CAP", 5) or 5
+def fusion_model_cap():
+    """Max models one Fusion turn fans out to (FUSION_MODEL_CAP, default 5)."""
+    return _env_int("FUSION_MODEL_CAP", 5) or 5
 
 
 # Extensions Fusion accepts as DOCUMENT attachments — the set file_tools.parse_file reads.
@@ -514,24 +442,6 @@ FUSION_PERSONAS = [
     {"id": "writer", "name": "中文商业文案",
      "prompt": "你是一位中文商业文案写手。行文专业、简洁、有说服力，面向企业读者。"},
 ]
-
-
-def fusion_free_fuser():
-    """The reconciler model forced on the FREE tier — a cheap one (Haiku, or the domestic
-    model under TEAM_MODEL_PRESET), falling back to any AVAILABLE free model so a
-    no-Anthropic-key deployment still actually fuses instead of failing the reconcile and
-    just echoing the first answer."""
-    from . import providers  # lazy — see fusion_free_models()
-    explicit = _env("FUSION_FREE_FUSER")
-    if explicit and get_model(explicit) and providers.model_available(explicit):
-        return explicit
-    preset_choice = DOMESTIC_MODEL if team_model_preset() == "domestic" else HAIKU
-    if providers.model_available(preset_choice):
-        return preset_choice
-    for m in fusion_free_models():               # first available free model
-        if providers.model_available(m):
-            return m
-    return preset_choice                          # nothing has a key — _fuse_answers degrades
 
 
 def fusion_retention_days():
