@@ -245,9 +245,3 @@ def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
                 pass
         results.append({"channel": ch, "ok": ok, "status": status, "error": err})
     return results
-
-
-# Phase 10 A6 — notify_insufficient_balance (the "余额不足，本次周报未生成"
-# customer notice) was retired here: post-B8 customers have no visible ¥
-# balance, so the copy was machinery, and post-D3 the branch that called it
-# became unreachable. Skips are still recorded via mark_job_run in app.py.

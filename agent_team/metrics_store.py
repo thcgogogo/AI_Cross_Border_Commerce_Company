@@ -33,20 +33,15 @@ from sqlalchemy import func
 
 from . import config, crypto, db
 from .models import (
-    ACCOUNT_ACTIVE,
     AUDIT_ACTIONS,
     CODE_PURPOSES,
     DELIVERY_FAILED,
     DELIVERY_STATUSES,
-    LIFECYCLE_KINDS,
     ONBOARDING_COMPLETED,
     ONBOARDING_EVENT_KINDS,
     ONBOARDING_LAST_STEP,
     ONBOARDING_SKIPPED,
     ONBOARDING_STEPS,
-    AGENT_RUN_FAILED,
-    AGENT_RUN_RUNNING,
-    AGENT_RUN_STATUSES,
     AR_FLAG_CLASSIFIED,
     AR_FLAG_OPEN,
     AR_FLAG_RESOLVED,
@@ -56,22 +51,15 @@ from .models import (
     DUNNING_STATE_SENT,
     DUNNING_STATE_DISMISSED,
     RUN_FAILED,
-    RUN_KIND_DEVICE,
     RUN_KIND_REPORT,
     RUN_KINDS,
-    RUN_RUNNING,
     RUN_STATUSES,
-    RUN_SUCCEEDED,
     SETTLE_EXC_CLASSIFIED,
     SETTLE_EXC_OPEN,
     SETTLE_EXC_RESOLVED,
     SOURCE_LATEST_UPLOAD,
     SOURCE_MODES,
     VOTE_VALUES,
-    Account,
-    AgentCatalog,
-    AgentInstall,
-    AgentRun,
     AuditLog,
     ChangelogSeen,
     Company,
@@ -79,12 +67,9 @@ from .models import (
     Delivery,
     Feedback,
     GlossaryTerm,
-    LifecycleEvent,
     Metric,
     OnboardingEvent,
     PhoneCode,
-    PlatformBreaker,
-    PlatformSpend,
     ReportPreference,
     Run,
     ScheduledJob,
@@ -115,193 +100,7 @@ from .models import (
     FUSION_MSG_OK,
     FUSION_ROLE_USER,
     FUSION_ROLE_ASSISTANT,
-    SupportRequest,
 )
-
-
-# ---------------------------------------------------------------------------
-# Phase 11 — the agent catalog (deployable-agent marketplace for the desktop daemon).
-# Pure DB; carries only the RUNNER-VISIBLE manifest (no model id / provider / ¥ — the
-# route layer builds the whitelist). publish_agent versions by content_hash so a
-# no-op republish never inflates the version.
-# ---------------------------------------------------------------------------
-def latest_agent_catalog(agent_id, published_only=True):
-    """The newest catalog row for `agent_id` as a plain dict, or None."""
-    with db.session_scope() as s:
-        q = s.query(AgentCatalog).filter(AgentCatalog.agent_id == agent_id)
-        if published_only:
-            q = q.filter(AgentCatalog.published.is_(True))
-        row = q.order_by(AgentCatalog.version.desc()).first()
-        if not row:
-            return None
-        return {"agent_id": row.agent_id, "version": row.version,
-                "content_hash": row.content_hash, "manifest_json": row.manifest_json}
-
-
-def publish_agent(agent_id, name_cn, manifest, content_hash):
-    """Snapshot a runner-visible `manifest` dict into agent_catalog. Idempotent by
-    content_hash: if the latest row already has this hash, return (its_version, False)
-    without inserting; otherwise insert version = max+1 (stamping manifest_version +
-    content_hash inline) and return (version, True)."""
-    with db.session_scope() as s:
-        latest = (s.query(AgentCatalog).filter(AgentCatalog.agent_id == agent_id)
-                  .order_by(AgentCatalog.version.desc()).first())
-        if latest and latest.content_hash == content_hash:
-            return latest.version, False
-        version = (latest.version if latest else 0) + 1
-        stamped = dict(manifest)
-        stamped["manifest_version"] = version
-        stamped["content_hash"] = content_hash
-        s.add(AgentCatalog(
-            agent_id=agent_id, version=version, name_cn=name_cn,
-            manifest_json=json.dumps(stamped, ensure_ascii=False),
-            content_hash=content_hash, published=True))
-        return version, True
-
-
-def set_agent_install(account_id, agent_id, active=True, pinned_version=None):
-    """Upsert one account's install of `agent_id` (insert, else update active/pin).
-    active=False is the soft uninstall — the row stays for history; the catalog query
-    filters on active."""
-    with db.session_scope() as s:
-        row = (s.query(AgentInstall)
-               .filter(AgentInstall.account_id == account_id,
-                       AgentInstall.agent_id == agent_id).one_or_none())
-        if row is None:
-            s.add(AgentInstall(account_id=account_id, agent_id=agent_id,
-                               active=bool(active), pinned_version=pinned_version))
-        else:
-            row.active = bool(active)
-            row.pinned_version = pinned_version
-
-
-def list_agent_installs(account_id):
-    """This account's installs as plain dicts (newest first)."""
-    with db.session_scope() as s:
-        rows = (s.query(AgentInstall).filter(AgentInstall.account_id == account_id)
-                .order_by(AgentInstall.created_at.desc()).all())
-        return [{"agent_id": r.agent_id, "active": bool(r.active),
-                 "pinned_version": r.pinned_version} for r in rows]
-
-
-def create_device_run(company_id, goal_text, device_id):
-    """Open a runs row for a desktop (device) run: kind='device_run', origin='device',
-    device_id stamped. Returns the run_id, or None. device_run is excluded from the
-    quota meter, the ¥29 credit consume, and the default 历史报告 filter — exactly like
-    'import' — because count_runs_*/list_runs/consume_report_credit all gate on
-    kind == 'report'."""
-    if not company_id:
-        return None
-    with db.session_scope() as s:
-        run = Run(company_id=company_id, goal_text=goal_text or "", status=RUN_RUNNING,
-                  kind=RUN_KIND_DEVICE, origin="device",
-                  device_id=str(device_id)[:32] if device_id else None)
-        s.add(run)
-        s.flush()
-        return run.id
-
-
-def create_agent_run(run_id, account_id, device_id, agent_id,
-                     agent_catalog_id=None, manifest_hash=None):
-    """INSERT an agent_run row (status='running') tied to an open runs.id. Returns the
-    agent_run id, or None."""
-    if not run_id:
-        return None
-    with db.session_scope() as s:
-        ar = AgentRun(
-            run_id=run_id, account_id=account_id,
-            device_id=str(device_id)[:32] if device_id else None,
-            agent_id=str(agent_id)[:64] if agent_id else None,
-            agent_catalog_id=agent_catalog_id,
-            manifest_hash=str(manifest_hash)[:71] if manifest_hash else None,
-            status=AGENT_RUN_RUNNING)
-        s.add(ar)
-        s.flush()
-        return ar.id
-
-
-def _agent_run_to_dict(ar):
-    if ar is None:
-        return None
-    return {"id": ar.id, "run_id": ar.run_id, "account_id": ar.account_id,
-            "device_id": ar.device_id, "agent_id": ar.agent_id, "status": ar.status,
-            "cost_yuan": float(ar.cost_yuan or 0), "report_summary": ar.report_summary or "",
-            "report_sha256": ar.report_sha256, "report_bytes": ar.report_bytes,
-            "deliverable_kind": ar.deliverable_kind,
-            "started_at": _iso(ar.started_at), "finished_at": _iso(ar.finished_at)}
-
-
-def get_agent_run(agent_run_id):
-    with db.session_scope() as s:
-        return _agent_run_to_dict(s.get(AgentRun, agent_run_id))
-
-
-def finish_agent_run(agent_run_id, status, cost_yuan=None, report_summary=None,
-                     report_sha256=None, report_bytes=None, deliverable_kind=None):
-    """Close out the agent_run SUMMARY. Coerces an unknown status to 'failed'; truncates
-    text defensively so a runaway client can't bloat the row. Returns True if updated."""
-    if not agent_run_id:
-        return False
-    if status not in AGENT_RUN_STATUSES:
-        status = AGENT_RUN_FAILED
-    with db.session_scope() as s:
-        ar = s.get(AgentRun, agent_run_id)
-        if ar is None:
-            return False
-        ar.status = status
-        ar.finished_at = datetime.utcnow()
-        if cost_yuan is not None:
-            ar.cost_yuan = _coerce_float(cost_yuan) or 0
-        if report_summary is not None:
-            ar.report_summary = str(report_summary)[:8000]   # text only, never bytes
-        if report_sha256 is not None:
-            ar.report_sha256 = str(report_sha256)[:64]
-        if report_bytes is not None:
-            try:
-                ar.report_bytes = int(report_bytes)
-            except (TypeError, ValueError):
-                pass
-        if deliverable_kind is not None:
-            ar.deliverable_kind = str(deliverable_kind)[:32]
-        return True
-
-
-def finish_agent_run_for_run(run_id, status, **summary):
-    """Find the agent_run tied to `run_id` and close it (convenience for the finish
-    endpoint, which knows the run_id but not the agent_run id). Returns True if found."""
-    with db.session_scope() as s:
-        ar = (s.query(AgentRun).filter(AgentRun.run_id == run_id)
-              .order_by(AgentRun.id.desc()).first())
-        ar_id = ar.id if ar else None
-    return finish_agent_run(ar_id, status, **summary) if ar_id else False
-
-
-def catalog_for_account(account_id):
-    """The resolved runner-visible catalog for a device of this account: for each
-    ACTIVE install, the pinned version (if set) else the latest PUBLISHED version.
-    Installs with no published catalog row are skipped. NEVER resolves a model — it
-    only reads stored manifest_json (whitelisted at publish time)."""
-    out = []
-    with db.session_scope() as s:
-        installs = (s.query(AgentInstall)
-                    .filter(AgentInstall.account_id == account_id,
-                            AgentInstall.active.is_(True)).all())
-        for inst in installs:
-            q = s.query(AgentCatalog).filter(
-                AgentCatalog.agent_id == inst.agent_id,
-                AgentCatalog.published.is_(True))
-            if inst.pinned_version is not None:
-                q = q.filter(AgentCatalog.version == inst.pinned_version)
-            row = q.order_by(AgentCatalog.version.desc()).first()
-            if not row:
-                continue
-            try:
-                manifest = json.loads(row.manifest_json)
-            except Exception:
-                continue
-            out.append({"agent_id": row.agent_id, "version": row.version,
-                        "content_hash": row.content_hash, "manifest": manifest})
-    return out
 
 
 # The Phase 5 on-disk layout, anchored at the project root (same root db.py uses
@@ -1179,10 +978,6 @@ def _run_to_dict(r):
         "kind": r.kind or RUN_KIND_REPORT,
         "total_cost_yuan": float(r.total_cost_yuan or 0.0),
         "report_path": r.report_path or "",
-        # Phase 11 — provenance: 'cloud' (web/scheduled) or 'device' (synced from a
-        # paired desktop daemon). The 历史 UI badges device runs + offers no PDF.
-        "origin": r.origin or "cloud",
-        "device_id": r.device_id or "",
         "started_at": _iso(r.started_at),
         "finished_at": _iso(r.finished_at),
     }
@@ -1241,7 +1036,6 @@ def _job_to_dict(j):
         "source_mode": j.source_mode,
         "fixed_file_paths": _loads_list(j.fixed_file_paths),
         "delivery_channels": _loads_list(j.delivery_channels),
-        "budget_cny": j.budget_cny,
         "active": bool(j.active),
         "last_run_at": _iso(j.last_run_at),
         "last_status": j.last_status or "",
@@ -1252,7 +1046,7 @@ def _job_to_dict(j):
 def create_scheduled_job(company_id, name_cn, cron_expr, goal_template="",
                          source_mode=SOURCE_LATEST_UPLOAD, industry_override=None,
                          fixed_file_paths=None, delivery_channels=None,
-                         budget_cny=None, active=True, engine_kind=None):
+                         active=True, engine_kind=None):
     """Insert a 定时任务 row and return its id (None if no company / no name)."""
     if not company_id:
         return None
@@ -1273,7 +1067,6 @@ def create_scheduled_job(company_id, name_cn, cron_expr, goal_template="",
             source_mode=source_mode,
             fixed_file_paths=json.dumps(fixed_file_paths or [], ensure_ascii=False),
             delivery_channels=json.dumps(delivery_channels or [], ensure_ascii=False),
-            budget_cny=_coerce_float(budget_cny),
             active=bool(active),
         )
         s.add(job)
@@ -1341,7 +1134,7 @@ def update_scheduled_job(company_id, job_id, **fields):
         return False
     allowed = {"name_cn", "cron_expr", "industry_override", "goal_template",
                "source_mode", "fixed_file_paths", "delivery_channels",
-               "budget_cny", "active", "engine_kind"}
+               "active", "engine_kind"}
     with db.session_scope() as s:
         j = s.query(ScheduledJob).filter_by(id=job_id, company_id=company_id).one_or_none()
         if j is None:
@@ -1355,8 +1148,6 @@ def update_scheduled_job(company_id, job_id, **fields):
                 j.source_mode = v if v in SOURCE_MODES else j.source_mode
             elif k == "industry_override":
                 j.industry_override = (v or "").strip() or None
-            elif k == "budget_cny":
-                j.budget_cny = _coerce_float(v)
             elif k == "active":
                 j.active = bool(v)
             else:
@@ -1666,111 +1457,6 @@ def list_audit(account_id=None, action=None, limit=200):
         } for r in rows]
 
 
-# ---- Platform spend (the circuit-breaker's cost meter) --------------------
-def record_platform_spend(provider, yuan, account_id=None, when=None):
-    """Append one upstream-spend row (best-effort; never raises). Called from the
-    universal billing chokepoint for every billed upstream call. Returns id or None."""
-    try:
-        amount = float(yuan or 0)
-    except (TypeError, ValueError):
-        return None
-    if amount <= 0:
-        return None
-    when = when or datetime.utcnow()
-    try:
-        with db.session_scope() as s:
-            row = PlatformSpend(
-                hour_bucket=hour_bucket(when),
-                provider=str(provider or "unknown")[:32],
-                account_id=(str(account_id)[:32] if account_id else None),
-                yuan=amount,
-                created_at=when,
-            )
-            s.add(row)
-            s.flush()
-            return row.id
-    except Exception:
-        return None
-
-
-def sum_platform_spend(since, account_id=None):
-    """SUM of platform_spend.yuan for rows created at/after `since` (a datetime),
-    optionally restricted to one account. Returns a float (0.0 when none)."""
-    from sqlalchemy import func
-    with db.session_scope() as s:
-        q = s.query(func.coalesce(func.sum(PlatformSpend.yuan), 0))
-        q = q.filter(PlatformSpend.created_at >= since)
-        if account_id is not None:
-            q = q.filter(PlatformSpend.account_id == str(account_id))
-        return float(q.scalar() or 0)
-
-
-# ---- Circuit-breaker latch (single reused row) ----------------------------
-def _breaker_dict(row):
-    return {
-        "tripped": bool(row.tripped),
-        "scope": row.scope,
-        "reason": row.reason,
-        "tripped_at": _iso(row.tripped_at),
-        "cleared_at": _iso(row.cleared_at),
-        "updated_at": _iso(row.updated_at),
-    }
-
-
-def _get_or_create_breaker(session):
-    row = (session.query(PlatformBreaker)
-           .filter(PlatformBreaker.name == _BREAKER_NAME).one_or_none())
-    if row is None:
-        row = PlatformBreaker(name=_BREAKER_NAME, tripped=False,
-                              updated_at=datetime.utcnow())
-        session.add(row)
-        session.flush()
-    return row
-
-
-def get_breaker():
-    """The breaker latch as a plain dict (created in the OFF state on first read)."""
-    with db.session_scope() as s:
-        return _breaker_dict(_get_or_create_breaker(s))
-
-
-def trip_breaker(scope, reason):
-    """Latch the breaker tripped (idempotent — keeps the first trip's timestamp if
-    already tripped). Returns the breaker dict."""
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        row = _get_or_create_breaker(s)
-        if not row.tripped:
-            row.tripped = True
-            row.tripped_at = now
-        row.scope = (str(scope)[:16] if scope else row.scope)
-        row.reason = (str(reason)[:255] if reason else row.reason)
-        row.updated_at = now
-        return _breaker_dict(row)
-
-
-def reset_breaker():
-    """Clear the breaker and stamp `cleared_at`=now. Rolling spend sums then count
-    only rows created AFTER this instant, so service genuinely resumes and the
-    breaker re-trips only on NEW over-cap spend. Returns the breaker dict."""
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        row = _get_or_create_breaker(s)
-        row.tripped = False
-        row.scope = None
-        row.reason = None
-        row.cleared_at = now
-        row.updated_at = now
-        return _breaker_dict(row)
-
-
-def breaker_cleared_at():
-    """The breaker's last-reset instant as a raw datetime (or None). platform_guard
-    uses it to lower-bound the rolling spend window, so a reset zeroes the counter."""
-    with db.session_scope() as s:
-        return _get_or_create_breaker(s).cleared_at
-
-
 # ===========================================================================
 # 对账 / 平台结算核对 — CUSTOMER-scoped settlement reconciliation persistence.
 # Durable per-account settings (费率 / lag / learned rules) live in the existing
@@ -2062,19 +1748,6 @@ def get_latest_mi_pool():
     on-demand '立即生成' so a customer report reuses the week's single collection."""
     with db.session_scope() as s:
         row = s.query(MIIntelPool).order_by(MIIntelPool.id.desc()).first()
-        if row is None or not row.items_json:
-            return None
-        try:
-            return json.loads(row.items_json)
-        except ValueError:
-            return None
-
-
-def get_mi_pool(period_label):
-    if not period_label:
-        return None
-    with db.session_scope() as s:
-        row = s.query(MIIntelPool).filter_by(period_label=period_label).one_or_none()
         if row is None or not row.items_json:
             return None
         try:
@@ -3070,50 +2743,6 @@ def onboarding_state(account_id):
             "next_step": next_step}
 
 
-def list_onboarding_events(account_id=None, limit=2000):
-    """Raw funnel rows, oldest first (tests + debugging)."""
-    with db.session_scope() as s:
-        q = s.query(OnboardingEvent)
-        if account_id is not None:
-            q = q.filter(OnboardingEvent.account_id == str(account_id))
-        rows = q.order_by(OnboardingEvent.id.asc()).limit(int(limit)).all()
-        return [{"id": r.id, "account_id": r.account_id, "step": r.step,
-                 "event": r.event, "created_at": _iso(r.created_at)} for r in rows]
-
-
-# ---- Support requests (the 联系支持 log) ------------------------------------
-def record_support_request(account_id, email, message, page=None):
-    """Log one support message. Returns the id, or None for an empty message.
-    `message` is raw user text — render-side escaping is mandatory."""
-    message = (message or "").strip()
-    if not message:
-        return None
-    with db.session_scope() as s:
-        row = SupportRequest(
-            account_id=(str(account_id)[:32] if account_id else None),
-            email=(str(email)[:320] if email else None),
-            message=message[:5000],
-            page=(str(page)[:64] if page else None),
-        )
-        s.add(row)
-        s.flush()
-        return row.id
-
-
-def list_support_requests(limit=200):
-    """Support messages newest-first, each with the account email when known."""
-    with db.session_scope() as s:
-        q = (s.query(SupportRequest, Account.email)
-             .outerjoin(Account, Account.id == SupportRequest.account_id))
-        rows = q.order_by(SupportRequest.id.desc()).limit(int(limit)).all()
-        return [{
-            "id": r.id, "account_id": r.account_id,
-            "account_email": acc_email, "email": r.email,
-            "message": r.message, "page": r.page,
-            "created_at": _iso(r.created_at),
-        } for r, acc_email in rows]
-
-
 # ---- Changelog badge (per-account last-seen entry) --------------------------
 def get_changelog_seen(account_id):
     """The newest CHANGELOG entry id this account has viewed, or None."""
@@ -3137,69 +2766,6 @@ def set_changelog_seen(account_id, entry_id):
             s.add(row)
         row.last_seen = (str(entry_id)[:64] if entry_id else None)
         row.updated_at = datetime.utcnow()
-
-
-# ---- Lifecycle email dedup marks --------------------------------------------
-def record_lifecycle_event_once(account_id, kind, detail=None):
-    """Record a lifecycle mark UNLESS one already exists for (account, kind,
-    detail). Returns True when newly recorded (caller should send the email),
-    False when it already existed (a re-run / replay — do nothing)."""
-    if kind not in LIFECYCLE_KINDS or not account_id:
-        return False
-    detail = (str(detail)[:255] if detail else None)
-    with db.session_scope() as s:
-        q = s.query(LifecycleEvent.id).filter(
-            LifecycleEvent.account_id == str(account_id),
-            LifecycleEvent.kind == kind)
-        q = q.filter(LifecycleEvent.detail == detail) if detail is not None \
-            else q.filter(LifecycleEvent.detail.is_(None))
-        if q.first():
-            return False
-        s.add(LifecycleEvent(account_id=str(account_id)[:32], kind=kind,
-                             detail=detail))
-        return True
-
-
-def list_lifecycle_events(account_id=None, kind=None, limit=500):
-    """Lifecycle marks newest-first (tests + debugging)."""
-    with db.session_scope() as s:
-        q = s.query(LifecycleEvent)
-        if account_id is not None:
-            q = q.filter(LifecycleEvent.account_id == str(account_id))
-        if kind in LIFECYCLE_KINDS:
-            q = q.filter(LifecycleEvent.kind == kind)
-        rows = q.order_by(LifecycleEvent.id.desc()).limit(int(limit)).all()
-        return [{"id": r.id, "account_id": r.account_id, "kind": r.kind,
-                 "detail": r.detail, "created_at": _iso(r.created_at)} for r in rows]
-
-
-def list_accounts_for_nudge(min_age_days=3, max_age_days=14, now=None):
-    """The day-3 nudge's candidate list: ACTIVE accounts with an email whose age
-    is in [min_age_days, max_age_days]. The age ceiling keeps a fresh deploy of
-    this feature from nudging every long-standing account at once; the per-account
-    dedup is record_lifecycle_event_once."""
-    now = now or datetime.utcnow()
-    newest = now - timedelta(days=int(min_age_days))
-    oldest = now - timedelta(days=int(max_age_days))
-    with db.session_scope() as s:
-        rows = (s.query(Account)
-                .filter(Account.email.isnot(None),
-                        Account.status == ACCOUNT_ACTIVE,
-                        Account.created_at <= newest,
-                        Account.created_at >= oldest)
-                .order_by(Account.created_at.asc()).all())
-        return [{"id": a.id, "email": a.email, "name": a.name or "客户",
-                 "created_at": _iso(a.created_at)} for a in rows]
-
-
-def company_has_successful_run(company_id):
-    """True once the company has at least one SUCCEEDED run (= a finished first
-    report). The day-3 nudge targets accounts where this is still False."""
-    if not company_id:
-        return False
-    with db.session_scope() as s:
-        return s.query(Run.id).filter(Run.company_id == company_id,
-                                      Run.status == RUN_SUCCEEDED).first() is not None
 
 
 # ---------------------------------------------------------------------------

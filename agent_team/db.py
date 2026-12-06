@@ -24,11 +24,15 @@ Design notes:
     On Postgres the schema is owned by Alembic migrations (`alembic upgrade head`,
     run by the container entrypoint), so we do NOT create_all there — that keeps
     the migration the single source of truth and avoids "table already exists".
+  - An existing SQLite file first loses the tables and columns retired when the
+    project became a self-hosted open-source framework (RETIRED_TABLES /
+    RETIRED_COLUMNS below, the same lists migration 0020 drops on Postgres).
   - Written in the version-agnostic "classic declarative" style so it runs on
     SQLAlchemy 1.4 and 2.x alike.
 """
 
 import os
+import re
 from contextlib import contextmanager
 
 from sqlalchemy import create_engine
@@ -54,6 +58,27 @@ Base = declarative_base()
 engine = None
 SessionLocal = None
 DB_PATH = None
+
+# Tables and columns from the hosted-SaaS era (plans, balances, payments, the
+# desktop daemon, the support desk, product analytics, the anonymous Fusion
+# teaser). Migration 0020 drops them from an Alembic-managed database; init_db
+# drops them from an existing SQLite file. tests/test_migration_0020.py keeps
+# these lists equal to the migration's frozen copy. Children before parents
+# (agent_run → agent_catalog, fapiao_requests → orders).
+RETIRED_TABLES = (
+    "agent_run", "agent_install", "agent_catalog", "devices",
+    "fapiao_requests", "subscriptions", "recon_reports", "orders",
+    "platform_spend", "platform_breaker", "support_requests",
+    "lifecycle_events", "events", "anon_fusion_usage",
+)
+RETIRED_COLUMNS = {
+    "accounts": ("key_hash", "key_prefix", "key_last4", "models_json",
+                 "balance_yuan", "spent_yuan", "requests", "usage_json",
+                 "rpm_limit", "daily_cap_yuan", "report_credits"),
+    "runs": ("credit_funded", "origin", "device_id"),
+    "scheduled_jobs": ("budget_cny",),
+    "fusion_conversations": ("model_tier",),
+}
 
 
 def _resolve_db_path(db_path=None):
@@ -91,8 +116,9 @@ def init_db(db_path=None):
     """Open the database engine and ensure the schema exists. Returns the engine.
 
     Idempotent: safe to call on every app start and from each test. On SQLite the
-    tables are created directly; on Postgres the schema is owned by Alembic, so we
-    skip create_all (the container entrypoint runs `alembic upgrade head` first).
+    retired tables and columns are dropped from an older file, then the tables are
+    created directly; on Postgres the schema is owned by Alembic, so we skip both
+    (the container entrypoint runs `alembic upgrade head` first).
     """
     global engine, SessionLocal, DB_PATH
     url, sqlite_path = _resolve_engine_target(db_path)
@@ -125,9 +151,83 @@ def init_db(db_path=None):
     # (SQLite only — Alembic owns the Postgres schema).
     from . import models  # noqa: F401  (registers tables as a side effect)
     if is_sqlite:
+        _drop_retired_sqlite_objects(engine)
         Base.metadata.create_all(engine)
         _ensure_sqlite_columns(engine)
     return engine
+
+
+def _retired_present(engine):
+    """The retired tables and columns this database still has:
+    (tables, {table: [columns]})."""
+    from sqlalchemy import inspect as sa_inspect
+
+    insp = sa_inspect(engine)
+    live = set(insp.get_table_names())
+    tables = [t for t in RETIRED_TABLES if t in live]
+    columns = {}
+    for table, retired in RETIRED_COLUMNS.items():
+        if table in live:
+            have = {c["name"] for c in insp.get_columns(table)}
+            present = [c for c in retired if c in have]
+            if present:
+                columns[table] = present
+    return tables, columns
+
+
+def _drop_retired_sqlite_objects(engine):
+    """Drop the retired tables and columns from an existing SQLite file.
+
+    create_all never alters a table that already exists, so a file made by an older
+    version keeps columns this version no longer writes, and two of them
+    (accounts.spent_yuan, accounts.requests) are NOT NULL without a default: every
+    new signup would fail. This does what migration 0020 does: drop the retired
+    tables, then the indexes on retired columns, then the columns (SQLite drops a
+    column by rebuilding the table, Alembic's batch mode; the kept columns' rows are
+    copied as they are). A no-op when nothing retired is left."""
+    tables, columns = _retired_present(engine)
+    if not tables and not columns:
+        return
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import inspect as sa_inspect
+
+    try:
+        with engine.begin() as conn:
+            ops = Operations(MigrationContext.configure(conn))
+            insp = sa_inspect(conn)
+            live = set(insp.get_table_names())
+            for table in tables:
+                ops.drop_table(table)
+            for table, gone in columns.items():
+                for ix in insp.get_indexes(table):
+                    if set(ix.get("column_names") or ()) & set(gone):
+                        ops.drop_index(ix["name"], table_name=table)
+                if f"_alembic_tmp_{table}" in live:
+                    ops.drop_table(f"_alembic_tmp_{table}")  # an interrupted rebuild
+                with ops.batch_alter_table(table, reflect_kwargs={
+                        "listeners": [("column_reflect", _quote_bare_default)]}) as batch:
+                    for column in gone:
+                        batch.drop_column(column)
+    except Exception:
+        # Another process opening the same file may have done it first.
+        if any(_retired_present(engine)):
+            raise
+
+
+_BARE_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_SQL_CONSTANTS = {"NULL", "TRUE", "FALSE",
+                  "CURRENT_TIME", "CURRENT_DATE", "CURRENT_TIMESTAMP"}
+
+
+def _quote_bare_default(inspector, table, column_info):
+    """Older versions added SQLite columns with an unquoted text default (DEFAULT
+    report), which SQLite reads as the string 'report'. A rebuilt table would render
+    it as DEFAULT (report), an expression SQLite rejects, so quote it."""
+    default = column_info.get("default")
+    if (isinstance(default, str) and _BARE_WORD.fullmatch(default)
+            and default.upper() not in _SQL_CONSTANTS):
+        column_info["default"] = f"'{default}'"
 
 
 def _ensure_sqlite_columns(engine):
@@ -135,7 +235,7 @@ def _ensure_sqlite_columns(engine):
 
     create_all() makes any *missing table*, but it never ALTERs a table that already
     exists — so a local dev DB created in an earlier phase is left missing columns we
-    added later (e.g. Phase 8's accounts.rpm_limit), which then surfaces as
+    added later (e.g. Phase 8's accounts.session_token), which then surfaces as
     "table X has no column named Y" on the next insert. We mirror, SQLite-only, what
     the Alembic migration does for Postgres: inspect each table and ADD COLUMN for any
     column the models declare but the live table lacks. Idempotent — a no-op on a
@@ -167,7 +267,12 @@ def _sqlite_add_column_ddl(col, engine):
     default_sql = None
     if col.server_default is not None:
         arg = getattr(col.server_default, "arg", None)
-        if arg is not None:
+        if isinstance(arg, str):
+            # A plain string is a value, as create_all renders it: DEFAULT 'report'.
+            # (Left bare, SQLite reads DEFAULT report as a string too, but a later
+            # table rebuild turns it into an invalid expression.)
+            default_sql = "'" + arg.replace("'", "''") + "'"
+        elif arg is not None:
             default_sql = str(getattr(arg, "text", arg))
     elif col.default is not None and getattr(col.default, "is_scalar", False):
         val = col.default.arg

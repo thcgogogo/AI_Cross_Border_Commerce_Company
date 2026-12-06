@@ -2013,7 +2013,6 @@ def _jobs_payload(company_id, customer=None):
     jobs = metrics_store.list_scheduled_jobs(company_id)
     for j in jobs:
         j["next_run_at"] = _job_next_run_at(j)
-        j.pop("budget_cny", None)   # retired per-job ¥ cap
     return jobs
 
 

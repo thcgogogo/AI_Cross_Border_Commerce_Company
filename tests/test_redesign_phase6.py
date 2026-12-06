@@ -396,8 +396,7 @@ def test_uploads_route_is_rate_limited():
 def test_budget_cny_never_in_scheduled_jobs_response(env):
     cid = env["company_id"]
     metrics_store.create_scheduled_job(
-        cid, "每周经营周报", "0 8 * * mon", delivery_channels=["email"],
-        budget_cny=3.5)
+        cid, "每周经营周报", "0 8 * * mon", delivery_channels=["email"])
     client = _client_for(env["store"], OWNER)
     job = client.get("/api/scheduled-jobs").get_json()["jobs"][0]
     assert "budget_cny" not in job

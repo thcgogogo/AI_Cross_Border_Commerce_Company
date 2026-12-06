@@ -216,14 +216,6 @@ def secret_key():
     return _env("SECRET_KEY") or _env("FLASK_SECRET_KEY") or None
 
 
-def analytics_ip_salt():
-    """Salt for hashing client IPs in the founder-only analytics `events` table — IPs
-    are NEVER stored raw. ANALYTICS_IP_SALT env wins (so it can be rotated without
-    touching the session secret); else derived from SECRET_KEY; else a fixed dev
-    default (local dev IPs aren't sensitive)."""
-    return _env("ANALYTICS_IP_SALT") or secret_key() or "tangent-dev-analytics-salt"
-
-
 def sentry_dsn():
     """The Sentry DSN, or None. When None, error reporting stays fully disabled
     (sentry_sdk is never initialised) — nothing is sent anywhere."""
@@ -256,32 +248,9 @@ HEARTBEAT_STALE_SECS = 120
 # ===========================================================================
 # SECURITY & ABUSE HARDENING (Phase 8)
 # ===========================================================================
-# China launch makes phone verification the norm and abuse of OUR upstream API
-# keys the top financial risk. Everything below is read from the environment; the
-# helpers return safe, dev-friendly defaults so local `python app.py` keeps
-# working with zero extra config (SMS prints to the console, encryption is off,
-# rate limits use in-process memory).
-
-def _env_float(name, default):
-    """A float env var, falling back to `default` when unset or unparseable."""
-    raw = _env(name)
-    if not raw:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
-def _env_int(name, default):
-    """An int env var, falling back to `default` when unset or unparseable."""
-    raw = _env(name)
-    if not raw:
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        return default
+# Everything below is read from the environment; the helpers return safe,
+# dev-friendly defaults so local `python app.py` keeps working with zero extra
+# config (SMS is off, encryption is off, rate limits use in-process memory).
 
 
 # ---- Phone (SMS) verification ---------------------------------------------
@@ -540,38 +509,26 @@ REPORT_GOAL_TEMPLATES = [
 # ---------------------------------------------------------------------------
 # MODEL FUNCTIONS — each model has a `kind` that says what it DOES.
 # ---------------------------------------------------------------------------
-# `kind` groups a model by function, which drives the tabs on the Models page and
-# the "modalities" line on each model's detail page. Only "text" models are
-# callable through the chat gateway + Fusion; the rest are catalog/storefront
+# `kind` groups a model by function (see model_kind). Only "text" models are
+# callable through the model router and Fusion; the other kinds are catalog
 # entries priced per their own unit (`price` + `price_unit`).
-KINDS = {
-    "text":          {"label": "Text",          "input": "Text",        "output": "Text",    "unit": None,                "callable": True},
-    "image":         {"label": "Image",         "input": "Text",        "output": "Image",   "unit": "per image",         "callable": False},
-    "embedding":     {"label": "Embeddings",    "input": "Text",        "output": "Vector",  "unit": "per 1M tokens",     "callable": False},
-    "speech":        {"label": "Speech",        "input": "Text",        "output": "Audio",   "unit": "per 1M characters", "callable": False},
-    "transcription": {"label": "Transcription", "input": "Audio",       "output": "Text",    "unit": "per minute",        "callable": False},
-    "video":         {"label": "Video",         "input": "Text",        "output": "Video",   "unit": "per second",        "callable": False},
-    "rerank":        {"label": "Rerank",        "input": "Text + Docs", "output": "Ranking", "unit": "per 1M tokens",     "callable": False},
-}
-# The order the function tabs appear in on the Models page.
-KIND_ORDER = ["text", "image", "embedding", "speech", "transcription", "video", "rerank"]
 
-# The models a user may assign to any agent, OR sell through the unified-API store.
-# Add a row here and it shows up everywhere automatically (config-driven, one file).
+# The models a user may assign to any agent or pick in Fusion. Add a row here and
+# it shows up everywhere automatically (config-driven, one file).
 #
 # Fields: id (the provider's model string), label, provider (key in PROVIDERS above),
 # tier, context window, and a blurb. `approx: True` marks pricing/ids that are
 # best-effort public values — only the Anthropic rows are guaranteed exact.
 #
-# PRICING depends on the model's `kind` (see KINDS above):
+# PRICING depends on the model's `kind`:
 #   - "text"  chat/LLMs: priced per token, with `input_per_mtok` + `output_per_mtok`
 #             (US$ per 1,000,000 tokens). These are the ONLY models the chat gateway
 #             and Fusion can call.
 #   - every other kind (image / embedding / speech / transcription / video / rerank):
 #             priced with a single `price` (US$) + `price_unit` string (e.g.
-#             "per image", "per minute"). They appear in the catalog/store but are
+#             "per image", "per minute"). They appear in the catalog but are
 #             NOT callable through the text chat gateway.
-# Every US$ figure is shown to customers in ¥ (converted at USD_TO_CNY).
+# US$ prices are converted to ¥ at USD_TO_CNY to record each run's cost.
 MODEL_CHOICES = [
     # ---- Anthropic (native path — exact pricing) ----
     {"id": OPUS, "label": "Opus 4.7", "provider": "anthropic", "tier": "Most capable",
@@ -800,15 +757,6 @@ def model_supports_web_search(model_id):
     """True if the live-web-search toggle actually does something for this model."""
     return provider_for(model_id) in WEB_SEARCH_PROVIDERS
 
-
-def is_image_model(model_id):
-    """True for text-to-image models (kept for callers that special-case images)."""
-    return model_kind(model_id) == "image"
-
-
-def kind_label(kind):
-    """The display label for a function tab (e.g. "text" -> "Text")."""
-    return (KINDS.get(kind) or {}).get("label", (kind or "text").title())
 
 # ---------------------------------------------------------------------------
 # THE ORG CHART
