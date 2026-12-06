@@ -7,8 +7,8 @@ web app (gunicorn). This entrypoint:
   * waits for the database schema to exist (the app container runs
     `alembic upgrade head` on Postgres; this worker may start in parallel);
   * runs the SAME ReportScheduler used in dev, whose every fire goes through the
-    normal billing pipeline (app._execute_scheduled_job), so a scheduled run is
-    metered against the account's ¥ balance exactly like an interactive one;
+    normal run pipeline (app._execute_scheduled_job), so a scheduled run is
+    recorded (with its model cost) exactly like an interactive one;
   * stamps a liveness heartbeat once a minute (read by GET /healthz); and
   * re-syncs its job set from the DB once a minute (the web process edits jobs;
     this worker polls to pick those edits up, since its in-process reload() never

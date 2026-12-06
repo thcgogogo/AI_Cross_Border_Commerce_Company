@@ -3,7 +3,7 @@
 //
 // Run one prompt across several models, then fuse the single best, fact-checked
 // answer — as a conversation. Login is required; each chat is a persistent,
-// account-owned conversation (stored encrypted server-side), so history survives
+// account-owned conversation (encrypted at rest when FERNET_KEYS is set), so history survives
 // reloads and a sign-out/sign-in. A logged-out visitor sees a sign-in card, and a
 // server with no model key configured shows how to add one, not a broken chat.
 //
@@ -131,7 +131,7 @@ function signInHTML() {
   return `${heroIntroHTML()}
     <div class="fusion-gate">
       <p class="fusion-gate-title">登录后使用 Fusion</p>
-      <p class="fusion-gate-sub">对话加密保存在你自己的服务器上，模型调用使用你在 .env 里配置的密钥。</p>
+      <p class="fusion-gate-sub">对话保存在你自己的服务器上，模型调用使用你在 .env 里配置的密钥。</p>
       <button type="button" class="fusion-splash-btn" id="fusionGateLogin">登录</button>
       ${signupOpen() ? `<p class="fusion-gate-alt">还没有账户？<button type="button" class="link-btn" id="fusionGateSignup">${esc(signupLabel())}</button></p>` : ""}
     </div>`;
@@ -744,7 +744,7 @@ async function send(el, ctx) {
   try {
     // The SERVER is the source of truth: send the new user `text` + the conversation id
     // (null on the first turn → the server creates one + returns it); prior turns are
-    // loaded from the encrypted conversation server-side.
+    // loaded from the stored conversation server-side.
     const res = await api.fusionChat({ conversation_id: conversationId, text, models: selected, fuser,
                                        attachment_ids: sentAtts.map((a) => a.id), web_search: webSearch,
                                        agent: agentMode });

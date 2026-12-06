@@ -1,5 +1,11 @@
 # Open-Source Release Plan — Tangent AI (open core)
 
+> **Superseded (2026-12-07). Kept for history only.** The release went a different way:
+> the license is **MIT** (not AGPL-3.0), the existing repository was kept (no squashed
+> baseline), and features are simply on for everyone (no `FEATURE_*` flags). What was
+> actually removed is in `CHANGELOG.md` (the 2026-12-07 entry) and migration
+> `0020_oss_drop_business`; the current state is in `README.md` and `CLAUDE.md`.
+
 > Strip every business/monetization surface, remove dead code and redundancy,
 > and ship a clean, self-hostable open-source product.
 

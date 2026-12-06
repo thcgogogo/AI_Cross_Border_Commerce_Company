@@ -298,12 +298,12 @@ function html() {
         <div class="lp-tech-card">
           <div class="lp-tech-tag">数据留在你手里</div>
           <h3>部署在你自己的服务器上。</h3>
-          <p>数据存放在你自己的服务器，对话与附件加密保存。处理时只发给你配置的服务：模型服务商，以及你启用的邮件、企业微信与搜索。</p>
+          <p>数据存放在你自己的服务器；设置 FERNET_KEYS 后，上传的文件、报告与对话都加密保存。处理时只发给你配置的服务：模型服务商，以及你启用的邮件、企业微信与搜索。</p>
           <div class="lp-tech-priv">
             <span class="lp-tech-priv-i" aria-hidden="true">🔒</span>
             <div class="lp-tech-chips">
               <span class="lp-tech-chip">自托管</span>
-              <span class="lp-tech-chip">加密存储</span>
+              <span class="lp-tech-chip">可选加密存储</span>
               <span class="lp-tech-chip">自带模型密钥</span>
             </div>
           </div>

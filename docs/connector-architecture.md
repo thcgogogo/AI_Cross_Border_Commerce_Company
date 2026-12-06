@@ -13,8 +13,7 @@ The codebase already contains the exact pattern we want, twice:
   crashes the weekly run); a `mock` backend for smoke runs; tests inject their own.
 - **`agent_team/settlement_engine.py` + `templates_platforms/*/pack.yaml`** — the 对账
   engine consumes canonical `NormalizedTxn` dicts produced through a per-platform
-  `column_map`. `templates_platforms/` already ships `amazon`, `pingpong`, `alipay`,
-  `wechat_pay` packs.
+  `column_map`. `templates_platforms/` ships `amazon` and `generic` packs today.
 
 So the connector layer has one job: **turn provider APIs into the same canonical
 rows the deterministic engines already eat.** The engines never change; the LLM
@@ -57,12 +56,11 @@ Reuse, don't rewrite:
 |---|---|
 | `crypto.py` | Fernet-encrypt credentials + raw snapshots at rest |
 | `config.py` env-knob functions | `CONNECTOR_*_API_KEY`, `CONNECTOR_*_BASE_URL`, `connector_enabled()` |
-| `scheduler.py` (the one that survives the merge — see OSS plan) | scheduled pull cadence per account |
+| `agent_team/scheduler.py` | scheduled pull cadence per account |
 | `settlement_engine.py` `NormalizedTxn` | the canonical settlement row the 对账 engine consumes |
 | `ar_aging_engine.py` | canonical order/payment rows → aging/DSO |
 | `metrics_store.latest_settlement_summary` | feeds 现金位置 directly |
-| `platform_guard.py` breaker | per-provider circuit breaker + spend guard |
-| `alerts.py` | new flags after a sync → 企业微信/email push |
+| `delivery.py` | new flags after a sync → 企业微信/email push |
 | `audit_log` | every pull logged (who/what/when/rows) |
 
 ## 3. Data model (new tables, one migration)
@@ -113,7 +111,7 @@ scheduler tick per account ──► auth_store.ensure_valid_token()
 
 - **Per-provider rate limiter** (token bucket on the adapter, memory or redis) + jittered
   exponential backoff; `429` handling is the adapter's job, not the loop's.
-- **Circuit breaker** per provider (reuse the platform-breaker shape): 3 consecutive
+- **Circuit breaker** per provider (new; nothing to reuse today): 3 consecutive
   failures → open for a cooldown → sync marked `failed`, everything else keeps running.
 - **PartialData** is a first-class outcome: pull 80% of a period → apply it, record
   `status=partial` + the coverage window, surface it in the UI. Never silently pass
@@ -165,6 +163,7 @@ the box and optional providers enabled by env key.
 - SP-API **seller onboarding** (approval flow) UX — per-connector OAuth dance vs
   copy-paste credentials v1 (v1: copy-paste, like the MI search key).
 - Whether **PingPong/连连/万里汇** (payment-service FX data) become connectors too —
-  they'd reuse the same `NormalizedTxn` path (the `pingpong` pack already exists).
+  they'd reuse the same `NormalizedTxn` path (a PingPong 对账单 adapter already exists in
+  `crossborder_adapters.py`).
 - Retention policy for `ConnectorSnapshot` (encrypted raw) — align with the PIPL
-  deletion cascade (see `docs/open-source-plan.md` §security).
+  account deletion cascade.

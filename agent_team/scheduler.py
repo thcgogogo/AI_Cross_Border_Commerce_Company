@@ -4,8 +4,8 @@ scheduler.py — The "定时任务" engine that makes the product show up on its
 A thin manager around APScheduler's BackgroundScheduler. It deliberately owns NO
 business logic: every cron fire just re-reads the job row and hands it to an
 injected `executor` callback. That executor (app._execute_scheduled_job) runs the
-normal pipeline through the SAME billing path as an interactive run, so a
-scheduled fire is metered against the account's ¥ balance exactly like any run.
+normal pipeline, so a scheduled fire is recorded (with its model cost) exactly
+like an interactive run.
 
 The scheduler reads the active scheduled_jobs rows at start() and again whenever
 reload() is called (after a job is created / edited / deleted), translating each
@@ -37,8 +37,8 @@ class ReportScheduler:
         self._sched = BackgroundScheduler(timezone=timezone)
         self._lock = threading.Lock()
         self._started = False
-        # Built-in maintenance jobs (Phase 9: the billing tick + nightly
-        # reconciliation). Kept in their own dict because _load_all_locked wipes
+        # Built-in system jobs (the daily 市场情报 collection and the 现金位置
+        # cadence tick). Kept in their own dict because _load_all_locked wipes
         # the APScheduler job set on every reload — these are re-added after.
         self._system_jobs = {}
 

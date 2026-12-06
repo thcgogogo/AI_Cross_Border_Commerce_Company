@@ -162,7 +162,7 @@ function mountAgentsGate(el) {
 // ---------------------------------------------------------------------------
 // Shell: brand, nav (top + mobile sheet), account widget, footer
 // ---------------------------------------------------------------------------
-function productName() { return (state.meta && state.meta.product_name) || "你的 AI 经营分析团队"; }
+function productName() { return (state.meta && state.meta.product_name) || "Tangent AI"; }
 
 function applyMeta() {
   const name = productName();

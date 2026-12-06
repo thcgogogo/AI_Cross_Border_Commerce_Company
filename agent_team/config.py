@@ -460,7 +460,7 @@ def issues_url():
 # standing tng-sk- key prefix); set PRODUCT_NAME / PRODUCT_TAGLINE in .env to
 # rebrand without a code change (re-read per call, like the support knobs).
 PRODUCT_NAME_DEFAULT = "Tangent AI"
-PRODUCT_TAGLINE_DEFAULT = "你的 AI 经营分析团队"
+PRODUCT_TAGLINE_DEFAULT = "一人跨境电商公司的开源框架"
 
 
 def product_name():
@@ -904,8 +904,8 @@ AGENTS = [
             "keep working with, CALL your create_excel_workbook tool to hand back a real .xlsx "
             "(one sheet per table, a header row, real numbers in the cells) instead of only "
             "describing it in text. "
-            "When you are running on the user's OWN computer, their files live on their "
-            "machine — not uploaded. Use list_dir to discover the folders/files and read_file "
+            "When the user's files sit in folders approved for you on this machine instead of "
+            "being uploaded, use list_dir to discover the folders/files and read_file "
             "to read a spreadsheet, CSV, or document into text. Analyze it, then hand results "
             "back EITHER as a brand-new workbook with create_excel_workbook OR by editing the "
             "user's existing spreadsheet with drive_excel (set cells, formulas, or append rows). "
