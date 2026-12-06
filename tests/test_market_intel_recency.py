@@ -87,3 +87,53 @@ def test_stale_item_never_reaches_the_writer(monkeypatch):
     p = eng.personalize_for_watchlist(pool, WL, "测试店铺", today=TODAY)
     assert "2024" not in p["facts_block"]
     assert "/stale" not in " ".join(r["url"] for r in p["source_rows"])
+
+
+# ---------------------------------------------------------------------------
+# The 博查 client itself (httpx; network-free — the transport is stubbed)
+# ---------------------------------------------------------------------------
+def test_bocha_backend_posts_the_query_and_normalizes_results(monkeypatch):
+    import json
+
+    import httpx
+
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("Authorization")
+        seen["body"] = json.loads(request.read())
+        return httpx.Response(200, json={"data": {"webPages": {"value": [
+            {"name": "关税更新", "url": "https://example.gov/a", "summary": "新规。",
+             "siteName": "example.gov", "datePublished": "2026-06-21T08:00:00+08:00"},
+            {"name": "", "url": "", "summary": ""},          # dropped: no title/url
+        ]}}})
+
+    monkeypatch.setattr(httpx, "post", httpx.Client(transport=httpx.MockTransport(handler)).post)
+    monkeypatch.setenv("MI_SEARCH_BACKEND", "bocha")
+    monkeypatch.setenv("MI_SEARCH_API_KEY", "test-key")
+    monkeypatch.setenv("MI_SEARCH_BASE_URL", "https://search.invalid/v1/")
+    monkeypatch.setenv("MI_RECENCY_DAYS", "2")
+
+    rows = market_intel_search.search("美国 关税", max_results=5)
+
+    assert seen["url"] == "https://search.invalid/v1/web-search"
+    assert seen["auth"] == "Bearer test-key"
+    assert seen["body"] == {"query": "美国 关税", "freshness": "oneWeek", "summary": True, "count": 5}
+    assert rows == [{"title": "关税更新", "url": "https://example.gov/a", "snippet": "新规。",
+                     "publish_date": datetime.date(2026, 6, 21), "source_name": "example.gov"}]
+
+
+def test_bocha_backend_without_a_key_or_on_error_returns_nothing(monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("MI_SEARCH_BACKEND", "bocha")
+    monkeypatch.delenv("MI_SEARCH_API_KEY", raising=False)
+    calls = []
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: calls.append(1))
+    assert market_intel_search.search("x") == [] and calls == []
+
+    monkeypatch.setenv("MI_SEARCH_API_KEY", "test-key")
+    failing = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    monkeypatch.setattr(httpx, "post", failing.post)
+    assert market_intel_search.search("x") == []

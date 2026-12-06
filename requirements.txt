@@ -1,5 +1,12 @@
-# Core: Claude API
+# Tangent AI — runtime dependencies:  pip install -r requirements.txt
+# Tests and maintainer tools:            pip install -r requirements-dev.txt
+
+# Model clients: Claude natively; every other provider (DeepSeek, Qwen, Kimi, MiniMax,
+# OpenAI, Gemini, Grok, a local Ollama, …) through one OpenAI-compatible client.
 anthropic>=0.40.0
+openai>=1.0.0
+# HTTP client: 博查 web search for 市场情报 (also used by both model SDKs)
+httpx>=0.27.0
 
 # Web server
 flask>=2.2.0
@@ -16,45 +23,45 @@ SQLAlchemy>=1.4,<3
 PyYAML>=6.0
 
 # File parsing
-pypdf>=4.0.0          # PDF files
-python-docx>=1.1.0    # Word .docx files (also used to WRITE .docx deliverables)
-openpyxl>=3.1.0       # Excel .xlsx files
-pandas>=2.0.0         # Spreadsheets / CSV analysis
+# PDF files
+pypdf>=4.0.0
+# Word .docx files (also used to WRITE .docx deliverables)
+python-docx>=1.1.0
+# Excel .xlsx files
+openpyxl>=3.1.0
+# Spreadsheets / CSV analysis
+pandas>=2.0.0
 
 # File generation (the Creative & Media Producer's real deliverables)
-python-pptx>=0.6.23   # writes real PowerPoint .pptx decks
-reportlab>=4.0.0      # writes real .pdf documents (branded weekly reports, CJK font embedded)
+# writes real PowerPoint .pptx decks
+python-pptx>=0.6.23
+# writes real .pdf documents (branded weekly reports, CJK font embedded)
+reportlab>=4.0.0
 
 # Scheduled runs ("定时任务") — the product shows up on its own cadence
-APScheduler>=3.10.0   # BackgroundScheduler drives cron-style weekly/monthly runs
-
-# Email delivery test harness (a local debug SMTP server; not used in production send)
-aiosmtpd>=1.4.0       # only the acceptance test binds it; real send uses stdlib smtplib
+# BackgroundScheduler drives cron-style weekly/monthly runs
+APScheduler>=3.10.0
 
 # ---------------------------------------------------------------------------
-# Production deployment (Phase 7) — see docs/ops.md
+# Server deployment — see docs/ops.md
 # ---------------------------------------------------------------------------
-alembic>=1.13.0          # database migrations (`alembic upgrade head` owns the Postgres schema)
-psycopg2-binary>=2.9.0   # PostgreSQL driver (the prod DATABASE_URL; SQLite needs nothing)
-gunicorn>=21.2.0         # production WSGI server (the app container's entrypoint)
-sentry-sdk[flask]>=1.40.0  # optional error tracking; stays dormant unless SENTRY_DSN is set
+# database migrations (`alembic upgrade head` owns the Postgres schema)
+alembic>=1.13.0
+# PostgreSQL driver (the prod DATABASE_URL; SQLite needs nothing)
+psycopg2-binary>=2.9.0
+# production WSGI server (the app container's entrypoint)
+gunicorn>=21.2.0
+# optional error tracking; stays dormant unless SENTRY_DSN is set
+sentry-sdk[flask]>=1.40.0
 
 # ---------------------------------------------------------------------------
-# Security & abuse hardening (Phase 8) — see docs/ops.md §7
+# Security — see docs/ops.md
 # ---------------------------------------------------------------------------
-cryptography>=42.0.0     # Fernet encryption of uploaded files + report PDFs at rest
-flask-limiter>=3.5.0     # rate limiting (auth per-IP, run-start per-account); memory or redis storage
-redis>=4.0.0             # shared rate-limit + gateway-RPM counters across gunicorn workers (RATELIMIT_STORAGE_URI=redis://…); unused on memory://
-bcrypt>=4.1.0            # password hashing (replaces the legacy werkzeug hash; migrates on next login)
-
-# ---------------------------------------------------------------------------
-# Local desktop daemon ("Tangent Agent") — see docs/local-agents/ (Phase 0+).
-# Desktop-only: the cloud/server deploy never imports these. A dev `pip install`
-# here lets `python -m agent_team.runner` (or the `tangent-agent` console script)
-# boot the app on 127.0.0.1 with a tray icon.
-# ---------------------------------------------------------------------------
-waitress>=3.0.0          # fork-free WSGI server the daemon runs app.py under (Windows-friendly)
-pystray>=0.19.0          # system-tray icon (Open/Pair/Watched/Pause/Quit)
-pillow>=10.0.0           # the tray glyph image (pystray needs a PIL.Image)
-watchdog>=3.0.0          # cross-platform filesystem watcher for the watched-folder automation
-# keyring belongs to the pairing workstream (OS-keychain device token; pyproject [desktop] extra)
+# Fernet encryption of uploaded files + report PDFs at rest
+cryptography>=42.0.0
+# rate limiting (auth per-IP, run-start per-account); memory or redis storage
+flask-limiter>=3.5.0
+# shared rate-limit counters across gunicorn workers (RATELIMIT_STORAGE_URI=redis://…); unused on memory://
+redis>=4.0.0
+# password hashing (replaces the legacy werkzeug hash; migrates on next login)
+bcrypt>=4.1.0

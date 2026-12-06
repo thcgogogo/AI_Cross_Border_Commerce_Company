@@ -1,0 +1,13 @@
+# Development: the runtime dependencies plus the test tools.
+#   pip install -r requirements-dev.txt
+#   .venv/bin/python -m pytest -q
+-r requirements.txt
+
+pytest>=8.0
+aiosmtpd>=1.4.0       # tests/test_scheduler_delivery.py binds a local debug SMTP server
+
+# Maintainer scripts only (regenerating screenshots and bundled assets); not needed to
+# run or test the app:
+#   playwright>=1.40  — scripts/capture_screens.py (then: playwright install chromium)
+#   pymupdf>=1.23     — scripts/make_sample_assets.py
+#   pillow            — scripts/gen_brand_assets.py (already installed with python-pptx)

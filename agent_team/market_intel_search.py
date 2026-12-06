@@ -106,16 +106,13 @@ def _bocha_search(query, *, start_date, max_results):
     key = config.mi_search_api_key()
     if not key:
         return []
-    try:
-        import requests
-    except ImportError:
-        return []
+    import httpx
     # 博查's freshness param accepts a recency label; map OUR window (config, not the real
     # system clock — keeps the hint coupled to the engine's window and deterministic in tests)
     # to its buckets. The authoritative gate is still the engine's publish_date filter.
     days = config.mi_recency_days()
     freshness = "oneDay" if days <= 1 else "oneWeek" if days <= 7 else "oneMonth"
-    resp = requests.post(
+    resp = httpx.post(
         config.mi_search_base_url().rstrip("/") + "/web-search",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         json={"query": query, "freshness": freshness, "summary": True,

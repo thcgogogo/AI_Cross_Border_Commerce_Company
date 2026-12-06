@@ -142,7 +142,7 @@ def _make_account(email):
 # ---------------------------------------------------------------------------
 def test_scheduled_job_runs_produces_pdf_bills_and_delivers(
         fresh_db, tmp_storage, tmp_path, monkeypatch):
-    from aiosmtpd.controller import Controller
+    Controller = pytest.importorskip("aiosmtpd.controller").Controller
 
     cid = metrics_store.get_or_create_company("owner@corp.com", company_name="OwnerCo")
 
