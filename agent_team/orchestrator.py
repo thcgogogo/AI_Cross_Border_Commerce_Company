@@ -21,9 +21,8 @@ from datetime import datetime
 
 from . import config, crypto, industry_packs, metrics_store, trends, verification
 from .base_agent import Agent
-from .models import RUN_FAILED, RUN_STOPPED_BUDGET, RUN_SUCCEEDED
+from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
-from .token_manager import BudgetExceededError
 
 # Verbatim header the pre-computed trends/anomalies are injected under, so the
 # Report Writer treats these numbers as ground truth it must not recompute.
@@ -34,10 +33,9 @@ TRENDS_HEADER = (
 
 
 class Orchestrator:
-    def __init__(self, memory, llm=None, token_manager=None, cost_listener=None,
+    def __init__(self, memory, llm=None, cost_listener=None,
                  company_id=None, run_id=None, industry_key=None):
         self.memory = memory
-        self.token_manager = token_manager
         # company_id / run_id tie this job to the persistent "company brain" so
         # agents can read what previous runs learned and we can record this run.
         self.company_id = company_id
@@ -48,9 +46,8 @@ class Orchestrator:
         self.industry_key = industry_key
         self._run_cost = 0.0  # ¥ tallied across every model call, for finish_run
 
-        # Wrap the biller so we ALSO accumulate this run's ¥ cost. The wrapper
-        # still calls (and re-raises from) the real biller, so a spent balance
-        # cuts the run off via BudgetExceededError exactly as before.
+        # Every model call adds its ¥ cost to this run's tally (finish_run records
+        # it on the run row), then reaches the caller's optional cost_listener.
         def _tally(model, input_tokens, output_tokens):
             try:
                 self._run_cost += config.cost_cny(model, input_tokens, output_tokens)
@@ -63,18 +60,14 @@ class Orchestrator:
         # provider in the catalog (Claude natively; OpenAI/Gemini/Grok/DeepSeek/
         # Qwen/MiniMax/Kimi via one OpenAI-compatible adapter). Every Agent shares
         # this one instance, so an agent assigned to any model "just works".
-        # cost_listener (optional) bills each call to the logged-in account.
+        # cost_listener (optional) sees each call's model + token counts.
         if llm is not None:
-            # A router injected by the caller (e.g. the desktop daemon's RemoteRouter,
-            # which proxies inference through the cloud /v1 gateway). Route ITS cost
-            # through this run's wrappers too, so the ¥ tally (for finish_run) and the
-            # per-account biller still fire exactly as on the default path.
+            # A router injected by the caller (the tests pass fakes). Route ITS cost
+            # through this run's tally too, so finish_run records the same ¥ total.
             self.llm = llm
             self.llm.cost_listener = _tally
-            if token_manager is not None:
-                self.llm.token_manager = token_manager
         else:
-            self.llm = ModelRouter(token_manager=token_manager, cost_listener=_tally)
+            self.llm = ModelRouter(cost_listener=_tally)
 
         # Surface the persistent-brain id + DB run id on the run so the snapshot/UI
         # can use them (the result page attaches per-section feedback to run_id).
@@ -167,8 +160,6 @@ class Orchestrator:
         # treat their exact figures as "known numbers" (computed_by=trend_engine).
         self._anomalies = []
 
-        self._logged_warnings = set()
-
     # ----------------------------------------------------------------------
     def run(self):
         try:
@@ -183,7 +174,6 @@ class Orchestrator:
 
             for step in plan:
                 self._run_step(step)
-                self._log_token_warnings()
                 # After the Data Analyst finishes, mine its output for numeric
                 # metrics and store them in the persistent company brain, THEN
                 # compute exact trends/anomalies for the Report Writer to use.
@@ -197,12 +187,8 @@ class Orchestrator:
             final = self._synthesize()
             final = self._apply_verification_trail(final)
             self.memory.set_final_report(final)
-            self._log_token_warnings()
             self.memory.log("ceo", "Final deliverable is ready.", type="success")
             self._finish_run(RUN_SUCCEEDED)
-        except BudgetExceededError as e:
-            self._handle_cutoff(e)
-            self._finish_run(RUN_STOPPED_BUDGET)
         except Exception as e:
             self.memory.set_error(f"{type(e).__name__}: {e}")
             self.memory.log("ceo", f"The run stopped due to an error: {e}", type="error")
@@ -296,8 +282,8 @@ class Orchestrator:
 
     def _extract_metrics_after_analysis(self):
         """Mine the Data Analyst's output for numeric metrics into the company
-        brain. Best-effort — a budget cut-off still propagates, but any other
-        failure is logged and swallowed so it never fails the run."""
+        brain. Best-effort: extract_metrics_to_db logs and swallows its own
+        failures so they never fail the run."""
         if not (self.company_id and self.run_id):
             return
         analysis = self.memory.get_artifact("data_analyst")
@@ -384,8 +370,7 @@ class Orchestrator:
     def _render_report_pdf(self):
         """Render the final report markdown into a branded, CJK-correct PDF at
         data/reports/<company_id>/<run_id>.pdf. Best-effort: a missing report,
-        missing company, or any rendering error is logged and swallowed. Runs for
-        both a finished run and a budget-cut partial (both set a final report)."""
+        missing company, or any rendering error is logged and swallowed."""
         if not (self.company_id and self.run_id):
             return
         snap = self.memory.snapshot()
@@ -469,13 +454,10 @@ class Orchestrator:
                 model=config.effective_model("ceo"),  # honour the UI model picker
                 effort=self.ceo_cfg.get("effort", "high"),
                 max_tokens=2000,
-                budget=config.AGENT_TEAM_BUDGET,
             )
             plan = self._parse_plan(raw)
             if plan:
                 return plan
-        except BudgetExceededError:
-            raise  # let the run handler cut off cleanly
         except Exception as e:
             self.memory.log("ceo", f"Planning fell back to default ({e}).", type="info")
 
@@ -558,7 +540,6 @@ class Orchestrator:
             # Must fit the whole assembled report PLUS the writer's SOURCES_JSON
             # line copied verbatim — 8000 clipped the array on real runs.
             max_tokens=16000,
-            budget=config.AGENT_TEAM_BUDGET,
         )
         if getattr(self.llm, "last_stop_reason", None) == "max_tokens":
             # The SOURCES_JSON line rides at the very END, so it is the first
@@ -606,8 +587,7 @@ class Orchestrator:
         warning = ""
         try:
             unverified = verification.audit_report(
-                body, self._known_numbers(), self.llm,
-                budget=config.AGENT_TEAM_BUDGET)  # model: audit_model() (HAIKU, or domestic)
+                body, self._known_numbers(), self.llm)  # model: audit_model() (HAIKU, or domestic)
             warning = verification.build_audit_warning(unverified)
             if unverified:
                 self.memory.log(
@@ -673,37 +653,6 @@ class Orchestrator:
         return nums
 
     # ----------------------------------------------------------------------
-    def _log_token_warnings(self):
-        """Surface any new budget warnings into the live activity feed."""
-        if not self.token_manager:
-            return
-        for w in self.token_manager.status().get("warnings", []):
-            if w not in self._logged_warnings:
-                self._logged_warnings.add(w)
-                self.memory.log("token_manager", w, type="warning")
-
-    def _handle_cutoff(self, err):
-        """A budget ran out mid-run: stop spending and assemble a partial result."""
-        self.memory.log(
-            "token_manager",
-            f"Budget reached ({err.budget_name}). Cutting off to avoid overspending — "
-            "assembling a partial deliverable from work done so far.",
-            type="warning",
-        )
-        snap = self.memory.snapshot()
-        sections = []
-        for agent_id, text in snap.get("artifacts", {}).items():
-            mate = config.get_agent(agent_id)
-            title = mate["title"] if mate else agent_id
-            sections.append(f"## {title}\n\n{text}")
-        body = "\n\n".join(sections) if sections else \
-            "_No specialist finished before the budget was reached._"
-        banner = (f"> **Note:** This run was stopped early to stay within your token budget "
-                  f"({err}). Below is the work the team completed before stopping.\n\n")
-        # Assembled WITHOUT another API call, so it costs no tokens.
-        self.memory.set_final_report(banner + body)
-        self.memory.log("ceo", "Partial deliverable assembled (stopped for budget).",
-                        type="success")
 
 
 # ---------------------------------------------------------------------------

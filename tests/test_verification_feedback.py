@@ -15,7 +15,7 @@ These mirror the five acceptance tests from the Phase 6 spec, verbatim:
       renders, a "本次未能生成数据溯源表" banner is shown, and nothing raises;
   (3) the cheap-model auditor, given a report that contains a number absent from
       the verified set, produces the "请人工确认" warning section (and is silent —
-      never deletes content — when everything checks out, or on a budget cut-off);
+      never deletes content — when everything checks out, or when the model fails);
   (4) a 👎 + "以后…" comment is flagged as a preference candidate; one click saves
       it into report_preferences and the NEXT run's memory context contains it;
   (5) /admin/feedback (and its CSV export) reject non-admin accounts and serve the
@@ -42,7 +42,6 @@ if ROOT not in sys.path:
 import app  # noqa: E402 — module-level boot (db.init_db + migrate) is one-time & idempotent
 from agent_team import config, db, metrics_store, pdf_report, verification  # noqa: E402
 from agent_team.customers import CustomerStore  # noqa: E402
-from agent_team.token_manager import BudgetExceededError  # noqa: E402
 from reportlab.platypus import Paragraph, Table  # noqa: E402
 
 
@@ -214,12 +213,12 @@ def test_auditor_clean_report_produces_no_warning(fresh_db):
     assert verification.build_audit_warning(unverified) == ""
 
 
-def test_auditor_budget_cutoff_is_silent(fresh_db):
-    """A budget cut-off during the OPTIONAL audit must never unwind a run whose
+def test_auditor_failure_is_silent(fresh_db):
+    """A model failure during the OPTIONAL audit must never unwind a run whose
     report is already assembled — it degrades to "no warning"."""
     class _Boom:
         def complete(self, **kwargs):
-            raise BudgetExceededError(config.AGENT_TEAM_BUDGET, "spent")
+            raise RuntimeError("upstream unavailable")
 
     assert verification.audit_report("神秘数字 42。", {"1"}, _Boom()) == []
 

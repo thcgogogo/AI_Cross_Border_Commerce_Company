@@ -66,9 +66,8 @@ class _FakeRouter:
     REPLY = ('{"highlights":"今日要点一", "policy":"无重大变动", "cost":"成本归纳", '
              '"demand":"需求归纳", "competition":"竞品动态归纳"}')
 
-    def __init__(self, token_manager=None, cost_listener=None, **k):
+    def __init__(self, cost_listener=None, **k):
         self.cost_listener = cost_listener
-        self.token_manager = token_manager
 
     def complete(self, **kw):
         if self.cost_listener:

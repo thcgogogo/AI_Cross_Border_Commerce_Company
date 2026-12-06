@@ -15,7 +15,6 @@ When an agent runs it:
 """
 
 from . import config, deliverables
-from .token_manager import BudgetExceededError
 
 
 class Agent:
@@ -55,13 +54,8 @@ class Agent:
                     # Per-agent output cap (org chart knob): the Report Writer
                     # needs extra room for its mandatory SOURCES_JSON trail.
                     max_tokens=self.cfg.get("max_tokens", 8000),
-                    budget=self.cfg.get("budget", config.AGENT_TEAM_BUDGET),
                     web_search=web_search,
                 )
-        except BudgetExceededError as e:
-            self.memory.log(self.id, f"Token budget reached — stopping before spending more. {e}",
-                            type="warning")
-            raise
         except Exception as e:
             self.memory.log(self.id, f"Hit an error: {e}", type="error")
             raise
@@ -148,7 +142,6 @@ class Agent:
             # Same org-chart knob as the plain path (complete_with_tools'
             # default is 12000 — file-building turns run longer).
             max_tokens=self.cfg.get("max_tokens", 12000),
-            budget=self.cfg.get("budget", config.AGENT_TEAM_BUDGET),
             web_search=web_search,
         )
 

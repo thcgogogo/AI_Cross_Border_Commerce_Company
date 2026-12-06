@@ -39,7 +39,6 @@ import json
 import re
 
 from . import config
-from .token_manager import BudgetExceededError
 
 # The exact prefix the Report Writer must emit before its machine-readable JSON.
 SOURCES_MARKER = "SOURCES_JSON:"
@@ -168,15 +167,14 @@ def recover_sources(text):
 # ---------------------------------------------------------------------------
 # 2. Cheap-model auditor — flag numbers the system can't back up
 # ---------------------------------------------------------------------------
-def audit_report(report_text, known_numbers, llm, model=None, budget=None):
+def audit_report(report_text, known_numbers, llm, model=None):
     """Ask a cheap model which numbers in `report_text` are NOT in the verified
     `known_numbers` set. Returns a list of unverified number strings (possibly
-    empty). Best-effort: ANY failure (including a budget cut-off) returns [] so
+    empty). Best-effort: ANY failure returns [] so
     the auditor can never fail, block, or truncate a run."""
     if not (report_text and str(report_text).strip() and llm):
         return []
     model = model or config.audit_model()
-    budget = budget or config.AGENT_TEAM_BUDGET
 
     known_lines = "\n".join(f"- {k}" for k in _known_list(known_numbers)) or "（无）"
     user = (
@@ -190,12 +188,7 @@ def audit_report(report_text, known_numbers, llm, model=None, budget=None):
             model=model,
             effort="low",
             max_tokens=600,
-            budget=budget,
         )
-    except BudgetExceededError:
-        # The report is already assembled & saved; skip the optional audit
-        # rather than letting a budget error unwind the whole run.
-        return []
     except Exception:
         return []
 

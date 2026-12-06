@@ -63,9 +63,8 @@ def _csv_bytes(header, rows):
 
 
 class _FakeRouter:
-    def __init__(self, token_manager=None, cost_listener=None, **k):
+    def __init__(self, cost_listener=None, **k):
         self.cost_listener = cost_listener
-        self.token_manager = token_manager
 
     def complete(self, **kw):
         if self.cost_listener:

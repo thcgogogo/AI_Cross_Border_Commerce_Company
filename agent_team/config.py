@@ -114,7 +114,7 @@ def provider_base_url(provider_id):
 # app shows money to customers in Chinese Yuan (¥). We convert at one rate.
 # ---------------------------------------------------------------------------
 # US$ -> ¥ conversion. One knob: change it and every ¥ figure in the app follows
-# (budgets, balances, per-call charges, the Token Manager, the Models page).
+# (the cost recorded on each run and each Fusion reply, the Models page).
 USD_TO_CNY = 7.2
 CURRENCY = "CNY"
 CURRENCY_SYMBOL = "¥"
@@ -139,7 +139,7 @@ def cost_usd(model_id, input_tokens, output_tokens):
 
 
 def cost_cny(model_id, input_tokens, output_tokens):
-    """¥ cost of a text call — what the app actually bills to budgets/balances."""
+    """¥ cost of a text call at catalog prices (0 for a model not in the catalog)."""
     return usd_to_cny(cost_usd(model_id, input_tokens, output_tokens))
 
 
@@ -908,30 +908,6 @@ def is_image_model(model_id):
 def kind_label(kind):
     """The display label for a function tab (e.g. "text" -> "Text")."""
     return (KINDS.get(kind) or {}).get("label", (kind or "text").title())
-
-# ---------------------------------------------------------------------------
-# COST BUDGETING (the "CFO") — in MONEY (¥), not raw tokens
-# ---------------------------------------------------------------------------
-# These are just the STARTING values. Once the app runs, the Token Manager saves
-# its state to memory_store/tokens.json and you manage everything live from the
-# side menu in the UI (set the total budget, add per-task limits, reset usage).
-#
-# Every figure is Chinese Yuan (¥). As calls happen, each model's real per-token
-# US$ price is converted to ¥ (at USD_TO_CNY) and added up, so budgets, warnings,
-# and the hard cut-off are all about MONEY the team has spent — not token counts.
-#
-# Set a budget to None for "unlimited" (track spend but never cut off).
-TOTAL_COST_BUDGET_CNY = 5000.0      # ¥ overall cap the whole team may spend
-WARN_AT_REMAINING = 0.10            # warn once a budget drops below 10% remaining
-
-# Named per-task budgets ("department spending limits"), in ¥. The agent-team
-# workflow charges its spend to AGENT_TEAM_BUDGET below. Add more here or from the
-# UI; future features (e.g. video generation) can charge their own budget.
-COST_BUDGETS_CNY = {
-    "agent_team": 2000.0,           # ¥ the document/agent workflow may spend
-    # "video_generation": 1000.0,   # example of a future feature's budget
-}
-AGENT_TEAM_BUDGET = "agent_team"    # which budget the agent run draws from
 
 # ---------------------------------------------------------------------------
 # THE ORG CHART

@@ -15,8 +15,8 @@ What this suite pins down:
      copy-forward batch semantics (adding a file keeps what was staged),
      removal, and 401 logged out.
   5. Hardening — /api/status responses carry NO internal bookkeeping feed lines
-     (token_manager / "Received COMPANY MEMORY…" / "Token budget reached…",
-     replaced by the friendly 已达本次生成上限 line); /api/reports rows carry has_content and never total_cost_yuan /
+     (token_manager / "Received COMPANY MEMORY…" / the "Token budget reached…" lines
+     older saved runs carry); /api/reports rows carry has_content and never total_cost_yuan /
      report_path; an anonymous /api/status probe of a MISSING job id gets 401,
      not 404 (existence is not disclosed pre-login).
 
@@ -315,8 +315,7 @@ def test_status_feed_drops_internal_bookkeeping_lines(env):
     agents = [a["agent"] for a in snap["activity"]]
     assert "token_manager" not in agents
     assert not any(m.startswith("Received COMPANY MEMORY") for m in msgs)
-    assert not any("Token budget reached" in m for m in msgs)
-    assert any("已达本次生成上限" in m for m in msgs)   # the friendly replacement
+    assert not any("Token budget reached" in m for m in msgs)   # legacy runs' lines
     assert "报告撰写完成。" in msgs                      # real progress survives
 
 

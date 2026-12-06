@@ -102,7 +102,6 @@ from agent_team.models import (
     RUN_KIND_MI_COLLECT,
     RUN_KIND_RECON,
     RUN_KIND_REPORT,
-    RUN_STOPPED_BUDGET,
     RUN_SUCCEEDED,
     SOURCE_FIXED_FILES,
     SOURCE_LATEST_UPLOAD,
@@ -117,7 +116,6 @@ from agent_team.orchestrator import Orchestrator
 from agent_team.providers import ModelRouter
 from agent_team.settlement_orchestrator import SettlementOrchestrator
 from agent_team.scheduler import ReportScheduler
-from agent_team.token_manager import BudgetExceededError, TokenManager
 
 # This app talks to Anthropic's Claude API. If your shell points the Anthropic SDK
 # somewhere else — e.g. a DeepSeek/proxy redirect via ANTHROPIC_BASE_URL (common in
@@ -427,14 +425,6 @@ IMPORT_MAX_FILES = 12           # how many past spreadsheets you can import at o
 IMPORT_EST_OUTPUT_TOKENS = 700  # rough JSON-array size per file, for the ¥ estimate
 IMPORT_EST_SECONDS_PER_FILE = 15  # rough wall-clock per file — the customer-facing
                                   # estimate (customers never see the ¥ figures)
-
-# The team's "CFO" — one shared, persistent ¥ spend tracker for the whole app.
-TOKENS = TokenManager(
-    store_path=os.path.join(MEMORY_DIR, "tokens.json"),
-    total_budget=config.TOTAL_COST_BUDGET_CNY,
-    warn_at=config.WARN_AT_REMAINING,
-    task_budgets=config.COST_BUDGETS_CNY,
-)
 
 # The unified-API "storefront" ledger — issues customer gateway keys, tracks each
 # account's chosen models + balance + usage. Persists to memory_store/customers.json.
@@ -873,56 +863,13 @@ def run():
     industry_key = _resolve_industry(industry_override, company_id)
 
     # Run the team in the background so the web request returns immediately. The
-    # customer id (not the request session, which won't exist in the thread) is
-    # captured here so every call the team makes is billed to this account. The
     # company_id / run_id let the team read & write the persistent company brain.
     thread = threading.Thread(
         target=_run_team,
-        args=(memory, customer["id"], company_id, run_id, industry_key), daemon=True)
+        args=(memory, company_id, run_id, industry_key), daemon=True)
     thread.start()
 
     return jsonify({"job_id": job_id})
-
-
-def _local_remote_router():
-    """In LOCAL_MODE, build a RemoteRouter so the local run's inference is proxied
-    through the cloud /v1 gateway with THIS device's token — no provider keys on the
-    customer machine, and the cloud resolves the model + China routing + cost-control
-    server-side. Returns None (→ the Orchestrator's normal ModelRouter, i.e. the
-    Phase-0 local-key dev path) when the device isn't paired yet (TANGENT_CLOUD_URL /
-    TANGENT_DEVICE_TOKEN unset). The agent's deliverable/file tools run on-device
-    either way (RemoteRouter's local tool loop); only the model turns go to the cloud.
-
-    Pairing: the user signs in to the cloud web app, mints a code (POST
-    /api/devices/pair-code), the daemon redeems it (POST /api/devices/exchange) for a
-    tng-dev-… token, and sets TANGENT_CLOUD_URL + TANGENT_DEVICE_TOKEN. (Keychain
-    storage + the tray pairing UX are a later workstream; env is the v1/demo path.)"""
-    if not LOCAL_MODE:
-        return None
-    cloud = (os.environ.get("TANGENT_CLOUD_URL") or "").strip()
-    token = (os.environ.get("TANGENT_DEVICE_TOKEN") or "").strip()
-    if not cloud or not token:
-        return None
-    return providers.RemoteRouter(cloud, token, token_manager=TOKENS)
-
-
-def _make_biller(customer_id, run_kind=RUN_KIND_REPORT):
-    """A cost_listener that meters each model call to the account's balance and
-    cuts the run off (BudgetExceededError) once it is spent. Returns None if
-    there's no account to bill."""
-    if not customer_id:
-        return None
-    charge_balance = True
-
-    def bill(model, input_tokens, output_tokens):
-        billed = CUSTOMERS.record_usage(customer_id, model, input_tokens, output_tokens,
-                                        should_charge_balance=charge_balance)
-        bal = billed.get("balance")
-        if charge_balance and bal is not None and bal <= 0:
-            raise BudgetExceededError(
-                "account", f"Account balance is spent (¥{bal:.2f}).")
-
-    return bill
 
 
 def _resolve_industry(override, company_id):
@@ -941,15 +888,9 @@ def _resolve_industry(override, company_id):
     return ""
 
 
-def _run_team(memory, customer_id=None, company_id=None, run_id=None, industry_key=None,
-              llm=None):
+def _run_team(memory, company_id=None, run_id=None, industry_key=None):
     try:
-        # `llm` is injected by the desktop daemon (a RemoteRouter that proxies every
-        # turn through the cloud /v1 gateway with this device's token). None → the
-        # Orchestrator builds the normal ModelRouter (cloud server / local-key dev).
-        Orchestrator(memory, llm=llm, token_manager=TOKENS,
-                     cost_listener=_make_biller(customer_id),
-                     company_id=company_id, run_id=run_id,
+        Orchestrator(memory, company_id=company_id, run_id=run_id,
                      industry_key=industry_key).run()
     except Exception as e:
         # Make sure any failure (even while building the team) is visible to the UI.
@@ -958,15 +899,12 @@ def _run_team(memory, customer_id=None, company_id=None, run_id=None, industry_k
 
 
 def _run_recon(memory, files_by_role, platform_key=None, period_label=None,
-               customer_id=None, company_id=None, run_id=None, account_id=None):
+               company_id=None, run_id=None, account_id=None):
     """Background target for a 对账 run — the settlement-reconciliation sibling of
-    _run_team. Bills through the SAME per-account path (run_kind=RUN_KIND_RECON folds
-    into the report quota/credits)."""
+    _run_team."""
     try:
         SettlementOrchestrator(
             memory, files_by_role, platform_key=platform_key, period_label=period_label,
-            token_manager=TOKENS,
-            cost_listener=_make_biller(customer_id, run_kind=RUN_KIND_RECON),
             company_id=company_id, run_id=run_id, account_id=account_id).run()
     except Exception as e:
         if memory.snapshot().get("status") != "error":
@@ -974,16 +912,13 @@ def _run_recon(memory, files_by_role, platform_key=None, period_label=None,
 
 
 def _run_ar(memory, files_by_role, format_key=None, period_label=None,
-            customer_id=None, company_id=None, run_id=None, account_id=None):
-    """Background target for an 应收账款 run — the AR sibling of _run_recon. Bills
-    through the SAME per-account path (run_kind=RUN_KIND_AR folds into the report
-    quota/credits). Produces the aging report (auto-deliverable) + 催收 drafts that are
-    NEVER auto-sent (human approve-then-send only)."""
+            company_id=None, run_id=None, account_id=None):
+    """Background target for an 应收账款 run — the AR sibling of _run_recon. Produces
+    the aging report (auto-deliverable) + 催收 drafts that are NEVER auto-sent (human
+    approve-then-send only)."""
     try:
         AROrchestrator(
             memory, files_by_role, format_key=format_key, period_label=period_label,
-            token_manager=TOKENS,
-            cost_listener=_make_biller(customer_id, run_kind=RUN_KIND_AR),
             company_id=company_id, run_id=run_id, account_id=account_id).run()
     except Exception as e:
         if memory.snapshot().get("status") != "error":
@@ -991,17 +926,14 @@ def _run_ar(memory, files_by_role, format_key=None, period_label=None,
 
 
 def _run_market_intel_for_company(memory, pool, watchlist, *, company_name=None,
-                                  period_label=None, customer_id=None, company_id=None,
-                                  run_id=None, account_id=None):
+                                  period_label=None, company_id=None, run_id=None,
+                                  account_id=None):
     """Background target for ONE 跨境市场情报日报 run (PHASE B). The expensive web search
     already happened ONCE in the shared collection; this only slices `pool` to this
-    customer + words the prose. Bills through the SAME per-account path
-    (run_kind=RUN_KIND_MARKET_INTEL folds into the report quota/credits)."""
+    account + words the prose."""
     try:
         MarketIntelOrchestrator(
             memory, pool, watchlist, company_name=company_name, period_label=period_label,
-            token_manager=TOKENS,
-            cost_listener=_make_biller(customer_id, run_kind=RUN_KIND_MARKET_INTEL),
             company_id=company_id, run_id=run_id, account_id=account_id).run()
     except Exception as e:
         if memory.snapshot().get("status") != "error":
@@ -1059,8 +991,7 @@ def _run_market_intel_daily():
         memory.set_run_id(run_id)
         _run_market_intel_for_company(
             memory, pool, wl, company_name=company_name, period_label=period_label,
-            customer_id=customer_id, company_id=company_id, run_id=run_id,
-            account_id=customer_id)
+            company_id=company_id, run_id=run_id, account_id=customer_id)
         # Deliver the finished report on the customer's channels (best-effort).
         try:
             _deliver_market_intel(company_id, run_id, company_name, memory)
@@ -1105,15 +1036,14 @@ def _run_crossborder(memory, kind, files_by_role, period_label=None,
             memory.set_error(f"{type(e).__name__}: {e}")
 
 
-def _run_cash_position(memory, *, period_label=None, customer_id=None, company_id=None,
-                       run_id=None, account_id=None):
+def _run_cash_position(memory, *, period_label=None, company_id=None, run_id=None,
+                       account_id=None):
     """Background target for a 现金位置/资金跑道 run — the cash-capstone sibling of _run_recon.
     The capstone CONSUMES the 跨境财务 hub READ-ONLY (it reads persisted 对账/退税 results, never
     re-reconciling)."""
     try:
         CashPositionOrchestrator(
-            memory, period_label=period_label, token_manager=TOKENS,
-            cost_listener=_make_biller(customer_id, run_kind=RUN_KIND_CASH_POSITION),
+            memory, period_label=period_label,
             company_id=company_id, run_id=run_id, account_id=account_id).run()
     except Exception as e:
         if memory.snapshot().get("status") != "error":
@@ -1179,8 +1109,8 @@ def _run_cash_position_cadence():
             run_id = None
         memory.set_company_id(company_id)
         memory.set_run_id(run_id)
-        _run_cash_position(memory, customer_id=customer_id, company_id=company_id,
-                           run_id=run_id, account_id=customer_id)
+        _run_cash_position(memory, company_id=company_id, run_id=run_id,
+                           account_id=customer_id)
         try:
             _deliver_cash_position(company_id, run_id, company_name, memory)
         except Exception as e:
@@ -1191,33 +1121,6 @@ def _run_cash_position_cadence():
 # Scheduled runs ("定时任务") — the product shows up on its own cadence.
 # A fire reuses the EXACT interactive run path and per-call cost metering.
 # ---------------------------------------------------------------------------
-def _budget_capped_biller(customer_id, budget_cny):
-    """Bill each model call to the account (the normal path) AND, if the job set a
-    per-task 预算上限, cut the run off with BudgetExceededError once THIS fire's own
-    spend reaches that cap — without mutating the shared TokenManager state."""
-    base = _make_biller(customer_id)
-    try:
-        cap = float(budget_cny) if budget_cny is not None else 0.0
-    except (TypeError, ValueError):
-        cap = 0.0
-    if cap <= 0:
-        return base  # no per-job cap → just the account-balance biller
-
-    spent = {"cny": 0.0}
-
-    def bill(model, input_tokens, output_tokens):
-        if base:
-            base(model, input_tokens, output_tokens)  # may raise (account empty)
-        try:
-            spent["cny"] += config.cost_cny(model, input_tokens, output_tokens)
-        except Exception:
-            pass
-        if spent["cny"] >= cap:
-            raise BudgetExceededError("job", "本次定时任务预算上限 ¥%.2f 已用尽。" % cap)
-
-    return bill
-
-
 def _scheduled_job_source_files(job, company_id):
     """The input file paths for one fire. 'fixed_files' → the pinned list (relative
     paths resolved against BASE_DIR); 'latest_upload' → every file in the account's
@@ -1331,7 +1234,7 @@ def _execute_scheduled_job(job, llm=None):
         except Exception:
             pass  # one unreadable file must not abort the whole scheduled run
 
-    # Open a run row so this fire bills + persists identically to an interactive run.
+    # Open a run row so this fire persists identically to an interactive run.
     try:
         run_id = metrics_store.create_run(company_id, goal)
     except Exception:
@@ -1339,14 +1242,10 @@ def _execute_scheduled_job(job, llm=None):
     result["run_id"] = run_id
 
     industry_key = _resolve_industry(job.get("industry_override"), company_id)
-    biller = _budget_capped_biller(customer["id"], job.get("budget_cny"))
 
     try:
-        Orchestrator(memory, llm=llm, token_manager=TOKENS, cost_listener=biller,
-                     company_id=company_id, run_id=run_id,
+        Orchestrator(memory, llm=llm, company_id=company_id, run_id=run_id,
                      industry_key=industry_key).run()
-    except BudgetExceededError:
-        pass  # orchestrator already finished the run row as stopped_budget
     except Exception as e:
         if memory.snapshot().get("status") != "error":
             memory.set_error("%s: %s" % (type(e).__name__, e))
@@ -1423,12 +1322,10 @@ def _load_job_memory(job_id):
         return None
 
 
-# Redesign Phase 5 (A1) — the SERVER-side twin of run_feed.js's customer filter.
-# Customers get the theater, never the machinery (plan §2 rules 1 + 8): the
-# token_manager's lines, the orchestrator's context-block debug confirmations
-# (which echo prompt content), and the raw budget/length warnings never leave
-# the server for a non-admin session. What gets LOGGED is unchanged — tests and
-# founder debugging keep the full feed; the filter lives at the route.
+# The SERVER-side twin of run_feed.js's filter: the orchestrator's context-block
+# debug confirmations (which echo prompt content), metric-extraction bookkeeping
+# and length warnings stay out of the live feed. What gets LOGGED is unchanged —
+# tests and debugging keep the full feed; the filter lives at the route.
 _MACHINERY_INFO_PREFIXES = (
     "Received COMPANY MEMORY",
     "Received KPI MAPPING",
@@ -1439,8 +1336,8 @@ _MACHINERY_INFO_PREFIXES = (
     # so these lines) routine; caught live by the Phase 8 machinery sweep.
     "metric extraction ",
 )
-_BUDGET_REACHED_PREFIX = "Token budget reached"
-_FRIENDLY_BUDGET_LINE = "已达本次生成上限，本次报告到此为止。"
+# Runs saved before budgets were removed still carry these lines.
+_LEGACY_BUDGET_PREFIX = "Token budget reached"
 
 
 # A failed run shows its real error (a wrong key, an empty provider balance or an
@@ -1464,24 +1361,18 @@ def _public_run_error(text):
 
 
 def _customer_safe_activity(activity):
-    """The activity feed with internal bookkeeping entries removed, the token-budget
-    warning replaced by a friendly line, and error lines redacted + capped."""
+    """The activity feed with internal bookkeeping entries removed and error lines
+    redacted + capped."""
     out = []
     for a in activity or []:
         if not isinstance(a, dict):
             continue
-        if a.get("agent") == "token_manager":
-            continue
         msg = str(a.get("message") or "")
+        if a.get("agent") == "token_manager" or msg.startswith(_LEGACY_BUDGET_PREFIX):
+            continue
         if a.get("type") == "info" and msg.startswith(_MACHINERY_INFO_PREFIXES):
             continue
         if msg.startswith("Output hit its length ceiling"):
-            continue
-        if msg.startswith(_BUDGET_REACHED_PREFIX):
-            friendly = dict(a)
-            friendly["agent"] = "system"
-            friendly["message"] = _FRIENDLY_BUDGET_LINE
-            out.append(friendly)
             continue
         if a.get("type") == "error":
             shown = dict(a)
@@ -2749,7 +2640,7 @@ def recon_run():
     thread = threading.Thread(
         target=_run_recon,
         kwargs=dict(memory=memory, files_by_role=files_by_role, platform_key=platform_key,
-                    period_label=period_label, customer_id=customer["id"],
+                    period_label=period_label,
                     company_id=company_id, run_id=run_id, account_id=customer["id"]),
         daemon=True)
     thread.start()
@@ -2940,8 +2831,7 @@ def market_intel_run():
         target=_run_market_intel_for_company,
         kwargs=dict(memory=memory, pool=pool, watchlist=watchlist,
                     company_name=company_name, period_label=period_label,
-                    customer_id=customer["id"], company_id=company_id, run_id=run_id,
-                    account_id=customer["id"]),
+                    company_id=company_id, run_id=run_id, account_id=customer["id"]),
         daemon=True)
     thread.start()
     return jsonify({"job_id": job_id, "run_id": run_id})
@@ -3085,7 +2975,7 @@ def cash_run():
 
     thread = threading.Thread(
         target=_run_cash_position,
-        kwargs=dict(memory=memory, period_label=period_label, customer_id=customer["id"],
+        kwargs=dict(memory=memory, period_label=period_label,
                     company_id=company_id, run_id=run_id, account_id=customer["id"]),
         daemon=True)
     thread.start()
@@ -3327,7 +3217,7 @@ def ar_run():
     thread = threading.Thread(
         target=_run_ar,
         kwargs=dict(memory=memory, files_by_role=files_by_role, format_key=format_key,
-                    period_label=period_label, customer_id=customer["id"],
+                    period_label=period_label,
                     company_id=company_id, run_id=run_id, account_id=customer["id"]),
         daemon=True)
     thread.start()
@@ -4038,7 +3928,7 @@ def onboarding_kpi_confirm():
 def _run_wizard_team(memory, customer_id, company_id, run_id, industry_key):
     """The step-5 background runner: the normal team run, then — only on a
     SUCCEEDED run — the step-5 funnel event (the wow moment actually happened)."""
-    _run_team(memory, customer_id, company_id, run_id, industry_key)
+    _run_team(memory, company_id, run_id, industry_key)
     try:
         run = metrics_store.get_run(run_id) if run_id else None
         if run and run.get("status") == RUN_SUCCEEDED:
@@ -4400,7 +4290,7 @@ def brain_import_start():
     job = {
         "job_id": job_id,
         "company_id": company_id,    # ownership gate for the progress poll
-        "status": "running",          # running | done | stopped_budget
+        "status": "running",          # running | done
         "total": len(parsed),
         "done": 0,
         "cost": 0.0,
@@ -4418,8 +4308,7 @@ def brain_import_start():
 
 @app.route("/api/company-brain/import/<job_id>")
 def brain_import_status(job_id):
-    """Progress poll. Login + ownership gated (jobs are per-company), and the
-    running ¥ tally is founder-only — customers see counts, never model cost.
+    """Progress poll. Login + ownership gated (jobs are per-company).
     IMPORT_JOBS is in-memory, so after a server restart polls get a plain 404
     (the frontend treats that as "job gone", not an error loop)."""
     customer, company_id = _brain_company()
@@ -4438,29 +4327,21 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
                     onboarding_step=False):
     """Back-fill worker: for each parsed (name, text), run ONLY the cheap
     metric-extraction path (Haiku + extract_metrics_to_db) and store the numbers in
-    the company brain — NOT the full report pipeline. Every model call is billed to
-    the account through the SAME path as a normal run, and the job stops cleanly the
-    moment the balance is spent (BudgetExceededError). `llm` is an injection seam for
-    tests; production builds the real wired router.
+    the company brain — NOT the full report pipeline. Each call's ¥ cost is tallied
+    on the job and recorded on its run row. `llm` is an injection seam for tests;
+    production builds the real router.
 
     `onboarding_step` marks a wizard-context import (step ④ 导入历史数据,
     Phase 8): when the job actually finishes SUCCEEDED, the step-4 funnel event
     is recorded — succeeded-only, like the generate step, for funnel honesty
     (the skip path is the wizard's existing /api/onboarding/skip)."""
-    # run_kind="import": a back-fill never rides a 单次报告 credit (Phase 8 A1),
-    # so the free trial's balance cap keeps bounding what an import may spend.
-    base_bill = _make_biller(customer_id, run_kind=RUN_KIND_IMPORT)
-
-    def biller(model, input_tokens, output_tokens):
-        # Tally ¥ for the live per-job progress display, then bill for real.
+    def tally(model, input_tokens, output_tokens):
         try:
             job["cost"] += config.cost_cny(model, input_tokens, output_tokens)
         except Exception:
             pass
-        if base_bill:
-            base_bill(model, input_tokens, output_tokens)  # may raise BudgetExceededError
 
-    router = llm or ModelRouter(token_manager=TOKENS, cost_listener=biller)
+    router = llm or ModelRouter(cost_listener=tally)
 
     try:
         # kind="import": back-fills never eat the plan's report quota and never
@@ -4480,12 +4361,6 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
             if fj:
                 fj["status"] = "done"
                 fj["metrics"] = n
-        except BudgetExceededError:
-            if fj:
-                fj["status"] = "stopped_budget"
-            job["status"] = "stopped_budget"
-            final_status = RUN_STOPPED_BUDGET
-            break
         except Exception as e:
             if fj:
                 fj["status"] = "error"
@@ -4571,7 +4446,7 @@ def _fuse_answers(prompt, answers, fuser, history=None):
                      {"role": "user", "content": user}]
     try:
         r = providers.gateway_chat(fuser_model, fuse_messages, max_tokens=1600)
-        # input/output tokens are returned so the caller can bill this fuser call.
+        # input/output tokens are returned so the caller can cost this fuser call.
         return {"text": r["text"], "by": fuser_model, "by_label": fuser_label,
                 "note": f"Fused from {len(ok)} model answers.",
                 "input_tokens": r["input_tokens"], "output_tokens": r["output_tokens"]}
@@ -4818,8 +4693,8 @@ def _fusion_chat_anonymous():
 
 def _fusion_chat_member(customer):
     """The signed-in flow: load prior turns from the (encrypted) conversation, append the
-    new user turn, fan out + fuse, persist both turns, bill COGS to the account (never the
-    balance — Fusion is free). Body: {"conversation_id"?, "text", "models", "fuser"}."""
+    new user turn, fan out + fuse, persist both turns with the turn's ¥ cost. Body:
+    {"conversation_id"?, "text", "models", "fuser"}."""
     data = request.get_json(silent=True) or {}
     # The new user turn: explicit `text`, or the last user message of a `messages[]` body.
     text = (data.get("text") or "").strip()
@@ -4949,24 +4824,18 @@ def _fusion_chat_member(customer):
             answers = list(pool.map(run_one, picked))
         fused = _fuse_answers(text, answers, fuser, history=fuser_history)
 
-    # BILLING — meter every real upstream call to the account as COGS, but DON'T charge
-    # the balance (Fusion is free; subscribers are quota-gated, not balance-gated). This
-    # records platform_spend WITH account_id, so the per-account ¥ cap + breaker see it.
+    # COST — what this turn cost at catalog prices, stored on the message (cost_yuan).
     total_cost = 0.0
     in_tok = out_tok = 0
     for a in answers:
         if a.get("ok"):
-            billed = CUSTOMERS.record_usage(customer["id"], a["model"],
-                                            a.get("input_tokens", 0), a.get("output_tokens", 0),
-                                            should_charge_balance=False)
-            total_cost += billed["cost"]
+            total_cost += config.cost_cny(a["model"], a.get("input_tokens", 0),
+                                          a.get("output_tokens", 0))
             in_tok += a.get("input_tokens", 0)
             out_tok += a.get("output_tokens", 0)
     if fused and fused.get("input_tokens") is not None:
-        billed = CUSTOMERS.record_usage(customer["id"], fused["by"],
-                                        fused.get("input_tokens", 0), fused.get("output_tokens", 0),
-                                        should_charge_balance=False)
-        total_cost += billed["cost"]
+        total_cost += config.cost_cny(fused["by"], fused.get("input_tokens", 0),
+                                      fused.get("output_tokens", 0))
         in_tok += fused.get("input_tokens", 0)
         out_tok += fused.get("output_tokens", 0)
 
@@ -5315,7 +5184,7 @@ def fusion_conversation_handoff(conversation_id):
     industry_key = _resolve_industry(None, company_id)
     thread = threading.Thread(
         target=_run_team,
-        args=(memory, customer["id"], company_id, run_id, industry_key), daemon=True)
+        args=(memory, company_id, run_id, industry_key), daemon=True)
     thread.start()
     return jsonify({"job_id": job_id, "run_id": run_id})
 

@@ -100,9 +100,8 @@ _CN = ("# 对账报告\n\n## 核心结论\n- 应收 ¥300.00【1】，到账 ¥2
 class _FakeRouter:
     """Network-free ModelRouter stand-in; bills through the real per-account path."""
 
-    def __init__(self, token_manager=None, cost_listener=None, **kwargs):
+    def __init__(self, cost_listener=None, **kwargs):
         self.cost_listener = cost_listener
-        self.token_manager = token_manager
 
     def complete(self, **kwargs):
         if self.cost_listener:
@@ -283,9 +282,9 @@ def test_save_settlement_report_preserves_created_at(fresh_db):
 
 
 # ---------------------------------------------------------------------------
-# (9) A faked-but-billed orchestrator run persists + bills
+# (9) A faked orchestrator run persists and records its ¥ cost
 # ---------------------------------------------------------------------------
-def test_orchestrator_run_persists_and_bills(fresh_db, tmp_storage, tmp_path, monkeypatch):
+def test_orchestrator_run_persists_and_records_cost(fresh_db, tmp_storage, tmp_path, monkeypatch):
     store = _store(tmp_path, **{"boss@corp.com": "pw1"})
     acct_id = store.find_by_email("boss@corp.com")["id"]
     cid = metrics_store.get_or_create_company("boss@corp.com", company_name="Acme")
@@ -304,8 +303,6 @@ def test_orchestrator_run_persists_and_bills(fresh_db, tmp_storage, tmp_path, mo
     mem = SharedMemory("jobrecon", store_dir=str(tmp_path / "mem"), goal="对账 2026-06")
     settlement_orchestrator.SettlementOrchestrator(
         mem, files, platform_key="generic", period_label="2026-06",
-        token_manager=app.TOKENS,
-        cost_listener=app._make_biller(acct_id, run_kind=RUN_KIND_RECON),
         llm=_FakeRouter(), company_id=cid, run_id=run_id, account_id=acct_id).run()
 
     snap = mem.snapshot()
@@ -313,9 +310,7 @@ def test_orchestrator_run_persists_and_bills(fresh_db, tmp_storage, tmp_path, mo
     rep = metrics_store.get_settlement_report(cid, run_id)
     assert rep["summary"]["应收"] == 300.0 and rep["bridge_ok"] is True
     assert metrics_store.get_run(run_id)["status"] == "succeeded"
-    assert metrics_store.get_run(run_id)["total_cost_yuan"] > 0      # billed
-    # FREE account (balance-gated): the fake call decremented the demo balance.
-    assert app.CUSTOMERS.find_by_email("boss@corp.com")["balance"] < 100.0
+    assert metrics_store.get_run(run_id)["total_cost_yuan"] > 0      # cost recorded
 
 
 def _write(tmp_path, name, header, rows):

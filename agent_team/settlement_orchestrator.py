@@ -20,9 +20,8 @@ the entire reliability story, identical to the weekly report's trends.py moat.
 
 from . import (config, metrics_store, settlement_engine, settlement_templates,
                verification, workflow_chassis)
-from .models import RUN_FAILED, RUN_STOPPED_BUDGET, RUN_SUCCEEDED
+from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
-from .token_manager import BudgetExceededError
 
 # Verbatim header the engine's pre-computed facts are injected under — same contract
 # as orchestrator.TRENDS_HEADER: the writer must use these numbers as-is.
@@ -34,18 +33,16 @@ RECON_HEADER = (
 
 class SettlementOrchestrator:
     def __init__(self, memory, files_by_role, *, platform_key=None, period_label=None,
-                 llm=None, token_manager=None, cost_listener=None,
+                 llm=None, cost_listener=None,
                  company_id=None, run_id=None, account_id=None):
         self.memory = memory
         self.files_by_role = files_by_role or {}
         self.platform_key = platform_key
         self.period_label = period_label
-        self.token_manager = token_manager
         self.company_id = company_id
         self.run_id = run_id
         self.account_id = account_id
         self._run_cost = 0.0
-        self._result = None
         self._pack = None  # the resolved+overridden pack, cached by _reconcile
 
         def _tally(model, input_tokens, output_tokens):
@@ -59,10 +56,8 @@ class SettlementOrchestrator:
         if llm is not None:
             self.llm = llm
             self.llm.cost_listener = _tally
-            if token_manager is not None:
-                self.llm.token_manager = token_manager
         else:
-            self.llm = ModelRouter(token_manager=token_manager, cost_listener=_tally)
+            self.llm = ModelRouter(cost_listener=_tally)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -79,9 +74,6 @@ class SettlementOrchestrator:
             self._persist(result)
             self.memory.log("ceo", "对账报告已生成。", type="success")
             self._finish_run(RUN_SUCCEEDED, result)
-        except BudgetExceededError as e:
-            self._handle_cutoff(e)
-            self._finish_run(RUN_STOPPED_BUDGET, self._result)
         except ValueError as e:
             # A customer-facing problem (unreadable / unrecognized upload).
             self.memory.set_error(str(e))
@@ -119,7 +111,6 @@ class SettlementOrchestrator:
         result = settlement_engine.run_settlement(
             self.files_by_role, pack, learned_rules=learned,
             period_label=self.period_label)
-        self._result = result
         s = result.get("summary", {})
         b = result.get("buckets", {}).get("L1", {})
         self.memory.log(
@@ -137,8 +128,7 @@ class SettlementOrchestrator:
     def _write_report(self, result):
         """One writer LLM call over the engine's pre-computed facts, then the
         deterministic bridge banner + the verification number-audit. Falls back to a
-        fully-deterministic report if the writer call fails for any non-budget reason
-        (a budget cut propagates to _handle_cutoff)."""
+        fully-deterministic report if the writer call fails."""
         cfg = config.settlement_writer()
         user = self._writer_prompt(result)
         try:
@@ -148,10 +138,7 @@ class SettlementOrchestrator:
                 model=config.settlement_writer_model(),
                 effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 4000),
-                budget=config.AGENT_TEAM_BUDGET,
             )
-        except BudgetExceededError:
-            raise
         except Exception as e:
             self.memory.log("ceo", f"报告撰写改用系统结果直接生成（{e}）。", type="info")
             prose = self._fallback_body(result)
@@ -168,8 +155,7 @@ class SettlementOrchestrator:
         warning = ""
         try:
             unverified = verification.audit_report(
-                prose, self._known_numbers(result), self.llm,
-                budget=config.AGENT_TEAM_BUDGET)
+                prose, self._known_numbers(result), self.llm)
             warning = verification.build_audit_warning(unverified)
             if unverified:
                 self.memory.log(
@@ -246,19 +232,3 @@ class SettlementOrchestrator:
             self.memory, self.company_id, self.run_id, status,
             cost_yuan=self._run_cost, report_title="对账报告",
             period_label=self.period_label, period_prefix="对账期间：")
-
-    def _handle_cutoff(self, err):
-        """Budget ran out during the writer call: assemble a deterministic report from
-        the engine result with NO further API call (the numbers already exist)."""
-        self.memory.log(
-            "ceo",
-            f"预算已达上限（{err}）。改用系统核对结果直接生成对账摘要，不再调用模型。",
-            type="warning")
-        result = self._result
-        body = self._fallback_body(result) if result else "_对账未能完成。_"
-        if result:
-            self.memory.set_sources(result.get("source_rows") or [], "ok")
-        self.memory.set_final_report(body)
-        if result:
-            self._persist(result)
-        self.memory.log("ceo", "已生成对账摘要（因预算提前结束）。", type="success")

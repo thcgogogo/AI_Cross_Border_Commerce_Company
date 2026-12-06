@@ -248,17 +248,19 @@ def test_ownership_isolation(env, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 8. COGS billed to the account, but the ¥ balance is NOT charged (free)
+# 8. The turn's ¥ cost is recorded on the reply; nothing is charged to the account
 # ---------------------------------------------------------------------------
-def test_cost_billed_but_balance_untouched(env, monkeypatch):
+def test_turn_cost_recorded_on_reply_and_account_untouched(env, monkeypatch):
     monkeypatch.setattr(app.providers, "gateway_chat", _fake_gateway())
     before = _account(env["store"], A_EMAIL)
     client = _client_for(env["store"], A_EMAIL)
-    client.post("/api/fusion/chat", json={
-        "text": "hi", "models": ["deepseek-v4-flash", "qwen-plus"]})
-    after = _account(env["store"], A_EMAIL)
-    assert after["balance"] == before["balance"], "Fusion must not charge the balance"
-    assert after["spent"] > before["spent"], "COGS should still be metered"
+    cid = client.post("/api/fusion/chat", json={
+        "text": "hi", "models": ["deepseek-v4-flash", "qwen-plus"]}).get_json()["conversation_id"]
+    assert _account(env["store"], A_EMAIL) == before, "Fusion never touches the account"
+    with db.session_scope() as s:
+        reply = (s.query(FusionMessage)
+                 .filter_by(conversation_id=cid, role="assistant").one())
+        assert float(reply.cost_yuan) > 0, "the turn's catalog cost is recorded"
 
 
 # ---------------------------------------------------------------------------
@@ -947,9 +949,8 @@ def _handoff_capture(monkeypatch):
     captured = {}
     done = threading.Event()
 
-    def fake_run_team(memory, customer_id=None, company_id=None, run_id=None,
-                      industry_key=None, llm=None):
-        captured.update(customer_id=customer_id, company_id=company_id, run_id=run_id,
+    def fake_run_team(memory, company_id=None, run_id=None, industry_key=None):
+        captured.update(company_id=company_id, run_id=run_id,
                         industry_key=industry_key, documents=memory.documents())
         done.set()
     monkeypatch.setattr(app, "_run_team", fake_run_team)

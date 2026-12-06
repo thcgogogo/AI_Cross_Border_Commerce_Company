@@ -121,7 +121,6 @@ from .models import (
     FUSION_ROLE_ASSISTANT,
     SupportRequest,
 )
-from .token_manager import BudgetExceededError
 
 
 # ---------------------------------------------------------------------------
@@ -444,9 +443,7 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
 
     BEST-EFFORT BY DESIGN: missing inputs, an LLM error, malformed JSON, or a DB
     error are all logged (via the optional `log` callback) and swallowed — this
-    must NEVER raise into / fail the agent run. The single exception is a token
-    BudgetExceededError, which we re-raise so the orchestrator can cut the run
-    off cleanly (it is the global spend guard, not an extraction failure).
+    must NEVER raise into / fail the agent run.
     """
     def _note(msg):
         if log:
@@ -480,10 +477,7 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
                 model=config.extraction_model(),
                 effort="low",            # ignored for Haiku, harmless if not
                 max_tokens=METRIC_EXTRACTION_MAX_TOKENS,
-                budget=config.AGENT_TEAM_BUDGET,
             )
-        except BudgetExceededError:
-            raise  # let the run handler cut off cleanly
         except Exception as e:
             _note(f"metric extraction LLM call failed on attempt {attempt} ({e}).")
             continue

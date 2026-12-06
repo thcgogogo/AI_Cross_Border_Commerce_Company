@@ -27,28 +27,25 @@ from . import (config, market_intel_engine, metrics_store, verification,
                workflow_chassis)
 
 _ANCHOR_NUM_RE = re.compile(r"【\s*(\d+)\s*】")   # captures the integer inside 【N】
-from .models import RUN_FAILED, RUN_STOPPED_BUDGET, RUN_SUCCEEDED
+from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
-from .token_manager import BudgetExceededError
 
 _NARRATIVE_KEYS = ("highlights", "policy", "cost", "demand", "competition")
 
 
 class MarketIntelOrchestrator:
     def __init__(self, memory, pool, watchlist, *, company_name=None, period_label=None,
-                 llm=None, token_manager=None, cost_listener=None,
+                 llm=None, cost_listener=None,
                  company_id=None, run_id=None, account_id=None):
         self.memory = memory
         self.pool = pool or {}
         self.watchlist = watchlist or {}
         self.company_name = company_name or ""
         self.period_label = period_label or (pool or {}).get("period_label")
-        self.token_manager = token_manager
         self.company_id = company_id
         self.run_id = run_id
         self.account_id = account_id
         self._run_cost = 0.0
-        self._personalized = None
 
         def _tally(model, input_tokens, output_tokens):
             try:
@@ -61,10 +58,8 @@ class MarketIntelOrchestrator:
         if llm is not None:
             self.llm = llm
             self.llm.cost_listener = _tally
-            if token_manager is not None:
-                self.llm.token_manager = token_manager
         else:
-            self.llm = ModelRouter(token_manager=token_manager, cost_listener=_tally)
+            self.llm = ModelRouter(cost_listener=_tally)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -84,9 +79,6 @@ class MarketIntelOrchestrator:
             self._persist(p, final)
             self.memory.log("ceo", "跨境市场情报日报已生成。", type="success")
             self._finish_run(RUN_SUCCEEDED)
-        except BudgetExceededError as e:
-            self._handle_cutoff(e)
-            self._finish_run(RUN_STOPPED_BUDGET)
         except ValueError as e:
             self.memory.set_error(str(e))
             self.memory.log("ceo", f"跨境市场情报日报未能完成：{e}", type="error")
@@ -109,7 +101,6 @@ class MarketIntelOrchestrator:
             as_of = None
         p = market_intel_engine.personalize_for_watchlist(
             self.pool, self.watchlist, self.company_name, today=as_of)
-        self._personalized = p
         self.memory.log(
             "ceo",
             f"已按本店关注列表筛选出 {p['kept_count']} 条情报，"
@@ -121,7 +112,7 @@ class MarketIntelOrchestrator:
     def _write_report(self, p):
         """One writer call for the four narrative sections (JSON), assembled into the
         fixed 8-section skeleton with the deterministic tables. Falls back to the
-        engine's deterministic prose if the call fails (non-budget) or returns bad JSON."""
+        engine's deterministic prose if the call fails or returns bad JSON."""
         det = p.get("det_sections") or {}
         narrative = dict(det)   # start from the deterministic baseline
         try:
@@ -131,7 +122,6 @@ class MarketIntelOrchestrator:
                 model=config.market_intel_writer_model(),
                 effort=config.market_intel_writer().get("effort", "low"),
                 max_tokens=config.market_intel_writer().get("max_tokens", 6000),
-                budget=config.AGENT_TEAM_BUDGET,
                 web_search=False,   # collection already happened; never search at write time
             )
             parsed = _extract_json_object(raw)
@@ -139,8 +129,6 @@ class MarketIntelOrchestrator:
                 v = (parsed.get(k) or "").strip() if isinstance(parsed, dict) else ""
                 if v:
                     narrative[k] = v
-        except BudgetExceededError:
-            raise
         except Exception as e:
             self.memory.log("ceo", f"情报归纳改用系统结果直接生成（{e}）。", type="info")
 
@@ -217,23 +205,6 @@ class MarketIntelOrchestrator:
             self.memory, self.company_id, self.run_id, status,
             cost_yuan=self._run_cost, report_title="跨境市场情报日报",
             period_label=self.period_label, period_prefix="覆盖周期：")
-
-    def _handle_cutoff(self, err):
-        """Budget ran out during the writer call: assemble the fully-deterministic report
-        from the personalized engine result — NO further API call (the data already exists)."""
-        self.memory.log(
-            "ceo",
-            f"预算已达上限（{err}）。改用系统采集结果直接生成跨境市场情报日报，不再调用模型。",
-            type="warning")
-        p = self._personalized
-        if p:
-            body = self._assemble(p, dict(p.get("det_sections") or {}))
-            self.memory.set_sources([], "ok")
-            self.memory.set_final_report(body)
-            self._persist(p, body)
-        else:
-            self.memory.set_final_report("_跨境市场情报日报未能完成。_")
-        self.memory.log("ceo", "已生成跨境市场情报日报（因预算提前结束）。", type="success")
 
 
 # ---------------------------------------------------------------------------

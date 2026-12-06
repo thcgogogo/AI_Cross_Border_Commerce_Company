@@ -24,9 +24,8 @@ from datetime import date
 
 from . import (cash_position_engine, cash_templates, config, crossborder_orchestrator,
                metrics_store, verification, workflow_chassis)
-from .models import RUN_FAILED, RUN_STOPPED_BUDGET, RUN_SUCCEEDED
+from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
-from .token_manager import BudgetExceededError
 
 # Verbatim header the engine's pre-computed facts are injected under — same contract as
 # settlement_orchestrator.RECON_HEADER: the writer must use these numbers as-is.
@@ -88,17 +87,15 @@ def assemble_cash_inputs(company_id, period_label=None):
 
 class CashPositionOrchestrator:
     def __init__(self, memory, *, period_label=None, as_of=None, llm=None,
-                 token_manager=None, cost_listener=None, company_id=None, run_id=None,
+                 cost_listener=None, company_id=None, run_id=None,
                  account_id=None):
         self.memory = memory
         self.period_label = period_label
         self.as_of = as_of or date.today()
-        self.token_manager = token_manager
         self.company_id = company_id
         self.run_id = run_id
         self.account_id = account_id
         self._run_cost = 0.0
-        self._result = None
 
         def _tally(model, input_tokens, output_tokens):
             try:
@@ -111,10 +108,8 @@ class CashPositionOrchestrator:
         if llm is not None:
             self.llm = llm
             self.llm.cost_listener = _tally
-            if token_manager is not None:
-                self.llm.token_manager = token_manager
         else:
-            self.llm = ModelRouter(token_manager=token_manager, cost_listener=_tally)
+            self.llm = ModelRouter(cost_listener=_tally)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -132,9 +127,6 @@ class CashPositionOrchestrator:
             self._persist(result)
             self.memory.log("ceo", "现金位置与资金跑道报告已生成。", type="success")
             self._finish_run(RUN_SUCCEEDED, result)
-        except BudgetExceededError as e:
-            self._handle_cutoff(e)
-            self._finish_run(RUN_STOPPED_BUDGET, self._result)
         except ValueError as e:
             self.memory.set_error(str(e))
             self.memory.log("ceo", f"现金位置未能完成：{e}", type="error")
@@ -161,7 +153,6 @@ class CashPositionOrchestrator:
         result = cash_position_engine.project_cash(
             as_of=self.as_of, assumptions=assumptions, hub=hub, manual=manual,
             period_label=self.period_label)
-        self._result = result
         s = result.get("summary", {})
         crunch = result.get("crunch")
         crunch_cn = (f"最早现金紧张 {crunch['date']}（缺口 ¥{crunch['shortfall']:,.2f}）"
@@ -178,7 +169,7 @@ class CashPositionOrchestrator:
     def _write_report(self, result):
         """One writer LLM call over the engine's pre-computed facts, then the deterministic
         completeness banner + the verification number-audit. Falls back to a fully-deterministic
-        report if the writer call fails for any non-budget reason."""
+        report if the writer call fails."""
         cfg = config.cash_writer()
         user = self._writer_prompt(result)
         try:
@@ -188,10 +179,7 @@ class CashPositionOrchestrator:
                 model=config.cash_writer_model(),
                 effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 4000),
-                budget=config.AGENT_TEAM_BUDGET,
             )
-        except BudgetExceededError:
-            raise
         except Exception as e:
             self.memory.log("ceo", f"报告撰写改用系统结果直接生成（{e}）。", type="info")
             prose = self._fallback_body(result)
@@ -201,8 +189,7 @@ class CashPositionOrchestrator:
         warning = ""
         try:
             unverified = verification.audit_report(
-                prose, self._known_numbers(result), self.llm,
-                budget=config.AGENT_TEAM_BUDGET)
+                prose, self._known_numbers(result), self.llm)
             warning = verification.build_audit_warning(unverified)
             if unverified:
                 self.memory.log(
@@ -308,20 +295,3 @@ class CashPositionOrchestrator:
             self.memory, self.company_id, self.run_id, status,
             cost_yuan=self._run_cost, report_title="现金位置与资金跑道",
             period_label=self.period_label, period_prefix="数据截至：")
-
-    def _handle_cutoff(self, err):
-        """Budget ran out during the writer call: assemble a deterministic report from the engine
-        result with NO further API call (the numbers already exist)."""
-        self.memory.log(
-            "ceo",
-            f"预算已达上限（{err}）。改用系统核算结果直接生成现金位置摘要，不再调用模型。",
-            type="warning")
-        result = self._result
-        body = (self._completeness_banner(result) + self._fallback_body(result)) if result \
-            else "_现金位置未能完成。_"
-        if result:
-            self.memory.set_sources(result.get("source_rows") or [], "ok")
-        self.memory.set_final_report(body)
-        if result:
-            self._persist(result)
-        self.memory.log("ceo", "已生成现金位置摘要（因预算提前结束）。", type="success")

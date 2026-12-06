@@ -100,19 +100,18 @@ class _BillingChineseRouter:
 
     It is built BY the orchestrator (so the executor must be called with llm=None),
     which means it receives the orchestrator's _tally wrapper as `cost_listener`.
-    Every model call bills through that real per-account path (decrementing the
-    balance, tallying the run's ¥ cost, and raising BudgetExceededError if the
-    balance is spent). It returns a Chinese report for BOTH the plain and the
+    Every model call reports through it, so the run row records a ¥ cost. It
+    returns a Chinese report for BOTH the plain and the
     tool-capable code paths, so the synthesized final report — and the rendered
     PDF — contain CJK text. It never actually invokes a tool (no real files)."""
 
-    def __init__(self, token_manager=None, cost_listener=None, **kwargs):
+    def __init__(self, cost_listener=None, **kwargs):
         self.cost_listener = cost_listener
         self.calls = 0
 
     def complete(self, **kwargs):
         if self.cost_listener:
-            # A chunky-but-affordable call billed through the real path.
+            # A chunky call reported through the real path.
             self.cost_listener(config.HAIKU, 100_000, 20_000)
         self.calls += 1
         return _CN_REPORT
@@ -228,6 +227,40 @@ def test_scheduled_job_runs_produces_pdf_bills_and_delivers(
         assert len(handler.messages) == 1
     finally:
         controller.stop()
+
+
+# ---------------------------------------------------------------------------
+# (a2) No spend cut-off: a very expensive run still finishes, its cost recorded.
+# ---------------------------------------------------------------------------
+class _ExpensiveRouter(_BillingChineseRouter):
+    """Each call reports ~¥36,000 at catalog prices — far past the retired ¥200
+    account balance, ¥2,000 team budget and per-job 预算上限."""
+
+    def complete(self, **kwargs):
+        if self.cost_listener:
+            self.cost_listener(config.OPUS, 1_000_000_000, 0)
+        self.calls += 1
+        return _CN_REPORT
+
+
+def test_expensive_scheduled_run_is_never_cut_off_for_spend(
+        fresh_db, tmp_storage, tmp_path, monkeypatch):
+    cid = metrics_store.get_or_create_company("owner@corp.com", company_name="OwnerCo")
+    store = _fund_account(tmp_path / "customers.json", "owner@corp.com", 0.0)
+    monkeypatch.setattr(app, "CUSTOMERS", store)
+    monkeypatch.setattr(orchestrator, "ModelRouter", _ExpensiveRouter)
+    batch = metrics_store.new_upload_batch_dir(cid)
+    with open(os.path.join(batch, "week.csv"), "w", encoding="utf-8") as f:
+        f.write("周次,销售额\n2026-W21,1000\n2026-W22,1125\n")
+    job_id = metrics_store.create_scheduled_job(
+        cid, "每周经营周报", "0 8 * * 1", goal_template="生成上周经营周报",
+        source_mode=SOURCE_LATEST_UPLOAD, delivery_channels=[])
+
+    result = app._execute_scheduled_job(metrics_store.get_scheduled_job(job_id))
+
+    assert result["ran"] is True
+    assert result["status"] == RUN_SUCCEEDED
+    assert metrics_store.get_run(result["run_id"])["total_cost_yuan"] > 2000
 
 
 # ---------------------------------------------------------------------------

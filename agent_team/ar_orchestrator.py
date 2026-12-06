@@ -12,8 +12,8 @@ AR is linear like 对账, and the engine already produces every number, so the f
                verification.audit_report flags any number the writer introduced.
   4. PERSIST + FINISH  save the result + flag worklist, record cost, render the PDF.
   5. 催收 DRAFTS (best-effort tail)  one LLM call per NEW/ESCALATED overdue account drafts
-               a dunning message with engine numbers INJECTED — never auto-sent. Budget
-               cuts stop drafting gracefully; the aging report is the primary deliverable.
+               a dunning message with engine numbers INJECTED — never auto-sent. The
+               aging report is the primary deliverable.
 
 Every figure is the engine's; the LLM never computes, decides overdue, or alters a
 number — the entire reliability story, identical to 对账 / the weekly report's moat.
@@ -23,10 +23,8 @@ from datetime import datetime
 
 from . import (ar_aging_engine, ar_templates, config, dunning, metrics_store,
                verification, workflow_chassis)
-from .models import (DUNNING_TIER_HANDOFF, RUN_FAILED, RUN_STOPPED_BUDGET,
-                     RUN_SUCCEEDED)
+from .models import (DUNNING_TIER_HANDOFF, RUN_FAILED, RUN_SUCCEEDED)
 from .providers import ModelRouter
-from .token_manager import BudgetExceededError
 
 # Verbatim header the aging facts are injected under (same contract as RECON_HEADER).
 AR_HEADER = (
@@ -43,18 +41,16 @@ DUNNING_HEADER = (
 
 class AROrchestrator:
     def __init__(self, memory, files_by_role, *, format_key=None, period_label=None,
-                 llm=None, token_manager=None, cost_listener=None,
+                 llm=None, cost_listener=None,
                  company_id=None, run_id=None, account_id=None):
         self.memory = memory
         self.files_by_role = files_by_role or {}
         self.format_key = format_key
         self.period_label = period_label
-        self.token_manager = token_manager
         self.company_id = company_id
         self.run_id = run_id
         self.account_id = account_id
         self._run_cost = 0.0
-        self._result = None
         self._pack = None
 
         def _tally(model, input_tokens, output_tokens):
@@ -68,10 +64,8 @@ class AROrchestrator:
         if llm is not None:
             self.llm = llm
             self.llm.cost_listener = _tally
-            if token_manager is not None:
-                self.llm.token_manager = token_manager
         else:
-            self.llm = ModelRouter(token_manager=token_manager, cost_listener=_tally)
+            self.llm = ModelRouter(cost_listener=_tally)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -90,9 +84,6 @@ class AROrchestrator:
             self.memory.log("ceo", "应收账款账龄报告已生成。", type="success")
             self._draft_dunning(result)                 # best-effort 催收 tail (no send)
             self._finish_run(RUN_SUCCEEDED, result)
-        except BudgetExceededError as e:
-            self._handle_cutoff(e)
-            self._finish_run(RUN_STOPPED_BUDGET, self._result)
         except ValueError as e:
             self.memory.set_error(str(e))
             self.memory.log("ceo", f"应收核算未能完成：{e}", type="error")
@@ -136,7 +127,6 @@ class AROrchestrator:
         result = ar_aging_engine.run_ar_aging(
             self.files_by_role, pack, recon_totals=recon_totals, learned_rules=learned,
             period_label=self.period_label)
-        self._result = result
         s = result.get("summary", {})
         self.memory.log(
             "ceo",
@@ -157,9 +147,7 @@ class AROrchestrator:
             prose = self.llm.complete(
                 system_prompt=cfg["system_prompt"], user_content=user,
                 model=config.ar_writer_model(), effort=cfg.get("effort", "low"),
-                max_tokens=cfg.get("max_tokens", 4000), budget=config.AGENT_TEAM_BUDGET)
-        except BudgetExceededError:
-            raise
+                max_tokens=cfg.get("max_tokens", 4000))
         except Exception as e:
             self.memory.log("ceo", f"报告撰写改用系统结果直接生成（{e}）。", type="info")
             prose = self._fallback_body(result)
@@ -173,8 +161,7 @@ class AROrchestrator:
         warning = ""
         try:
             unverified = verification.audit_report(
-                prose, self._known_numbers(result), self.llm,
-                budget=config.AGENT_TEAM_BUDGET)
+                prose, self._known_numbers(result), self.llm)
             warning = verification.build_audit_warning(unverified)
             if unverified:
                 self.memory.log(
@@ -243,43 +230,39 @@ class AROrchestrator:
             if inv.get("overdue"):
                 overdue_by_cust.setdefault(inv.get("customer_id"), []).append(inv)
         drafted = handoff = locked = 0
-        try:
-            for cust in result.get("customers") or []:
-                cid = cust.get("customer_id")
-                invs = overdue_by_cust.get(cid) or []
-                if not invs:
-                    continue
-                max_dpd, overdue_total, _n = dunning.summarize_customer(invs)
-                last = metrics_store.last_dunning(self.company_id, cid)
-                decision = dunning.assign_tier(
-                    max_dpd, overdue_total, (last or {}).get("tier"),
-                    cust.get("grade"), pack)
-                outcome = dunning.classify_outcome(decision, last, pack, now=now)
+        for cust in result.get("customers") or []:
+            cid = cust.get("customer_id")
+            invs = overdue_by_cust.get(cid) or []
+            if not invs:
+                continue
+            max_dpd, overdue_total, _n = dunning.summarize_customer(invs)
+            last = metrics_store.last_dunning(self.company_id, cid)
+            decision = dunning.assign_tier(
+                max_dpd, overdue_total, (last or {}).get("tier"),
+                cust.get("grade"), pack)
+            outcome = dunning.classify_outcome(decision, last, pack, now=now)
 
-                if outcome["outcome"] == dunning.OUTCOME_HANDOFF:
-                    metrics_store.record_dunning_draft(
-                        self.company_id, cid, DUNNING_TIER_HANDOFF, run_id=self.run_id,
-                        account_id=self.account_id, grade=cust.get("grade"),
-                        draft_body="", days_overdue=max_dpd, amount=overdue_total,
-                        facts=[{"note": outcome["reason_cn"]}])
-                    handoff += 1
-                    continue
-                if not outcome["should_draft"]:
-                    locked += 1
-                    continue
-
-                facts = dunning.build_account_facts(cust, invs, outcome["tier"])
-                body, audit_warning = self._write_dunning_draft(facts, pack)
+            if outcome["outcome"] == dunning.OUTCOME_HANDOFF:
                 metrics_store.record_dunning_draft(
-                    self.company_id, cid, outcome["tier"], run_id=self.run_id,
+                    self.company_id, cid, DUNNING_TIER_HANDOFF, run_id=self.run_id,
                     account_id=self.account_id, grade=cust.get("grade"),
-                    facts=facts["source_rows"], draft_body=body,
-                    audit_warning=audit_warning, days_overdue=max_dpd,
-                    amount=overdue_total)
-                drafted += 1
-        except BudgetExceededError as e:
-            self.memory.log("ceo", f"催收草稿生成因预算提前结束（{e}）。已生成的草稿仍可发送。",
-                            type="warning")
+                    draft_body="", days_overdue=max_dpd, amount=overdue_total,
+                    facts=[{"note": outcome["reason_cn"]}])
+                handoff += 1
+                continue
+            if not outcome["should_draft"]:
+                locked += 1
+                continue
+
+            facts = dunning.build_account_facts(cust, invs, outcome["tier"])
+            body, audit_warning = self._write_dunning_draft(facts, pack)
+            metrics_store.record_dunning_draft(
+                self.company_id, cid, outcome["tier"], run_id=self.run_id,
+                account_id=self.account_id, grade=cust.get("grade"),
+                facts=facts["source_rows"], draft_body=body,
+                audit_warning=audit_warning, days_overdue=max_dpd,
+                amount=overdue_total)
+            drafted += 1
         self.memory.log(
             "ceo",
             f"已生成 {drafted} 封催收草稿、{handoff} 项转人工/法务，"
@@ -288,8 +271,7 @@ class AROrchestrator:
 
     def _write_dunning_draft(self, facts, pack):
         """One LLM call wording a 催收 draft over injected engine numbers, then a
-        number-audit. Returns (body, reviewer_only_audit_warning). Raises
-        BudgetExceededError up to _draft_dunning (which stops the loop)."""
+        number-audit. Returns (body, reviewer_only_audit_warning)."""
         cfg = config.dunning_writer(facts["tier"])
         cap = ar_templates.dunning_config(pack)["length_caps"].get("email", 400)
         user = (
@@ -302,19 +284,14 @@ class AROrchestrator:
             body = self.llm.complete(
                 system_prompt=cfg["system_prompt"], user_content=user,
                 model=config.dunning_writer_model(), effort=cfg.get("effort", "low"),
-                max_tokens=cfg.get("max_tokens", 800), budget=config.AGENT_TEAM_BUDGET)
-        except BudgetExceededError:
-            raise
+                max_tokens=cfg.get("max_tokens", 800))
         except Exception:
             body = self._fallback_draft(facts)
         warning = ""
         try:
             unverified = verification.audit_report(
-                body, set(facts.get("known_numbers") or []), self.llm,
-                budget=config.AGENT_TEAM_BUDGET)
+                body, set(facts.get("known_numbers") or []), self.llm)
             warning = verification.build_audit_warning(unverified)
-        except BudgetExceededError:
-            raise
         except Exception:
             warning = ""
         return body, warning
@@ -345,17 +322,3 @@ class AROrchestrator:
             self.memory, self.company_id, self.run_id, status,
             cost_yuan=self._run_cost, report_title="应收账款账龄报告",
             period_label=self.period_label, period_prefix="核算期间：")
-
-    def _handle_cutoff(self, err):
-        self.memory.log(
-            "ceo",
-            f"预算已达上限（{err}）。改用系统核算结果直接生成应收摘要，不再调用模型。",
-            type="warning")
-        result = self._result
-        body = self._fallback_body(result) if result else "_应收核算未能完成。_"
-        if result:
-            self.memory.set_sources(result.get("source_rows") or [], "ok")
-        self.memory.set_final_report(body)
-        if result:
-            self._persist(result)
-        self.memory.log("ceo", "已生成应收摘要（因预算提前结束）。", type="success")

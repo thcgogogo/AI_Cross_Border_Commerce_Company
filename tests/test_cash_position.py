@@ -209,9 +209,8 @@ class _FakeCashRouter:
     REPLY = ("# 现金位置与资金跑道\n\n## 核心结论\n- 可动用现金与在途已分开列示。\n"
              "> 本报告为决策支持，非建议。\n")
 
-    def __init__(self, token_manager=None, cost_listener=None, **k):
+    def __init__(self, cost_listener=None, **k):
         self.cost_listener = cost_listener
-        self.token_manager = token_manager
 
     def complete(self, **kw):
         if self.cost_listener:
