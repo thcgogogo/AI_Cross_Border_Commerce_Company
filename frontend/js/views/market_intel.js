@@ -4,9 +4,9 @@
 // Its OWN 工作流 section (a dedicated 跨境电商 product), mounted standalone by main.js.
 // Two surfaces:
 //   • /markets          a DASHBOARD (mirrors the 工作台 layout): a hero + cards
-//                       (下次送达 / 今日日报 / 关注列表 / 订阅 / 情报范围) + an inline
-//                       关注列表 editor. A 企业版 subscription feature — every morning
-//                       08:00 the report auto-delivers; «立即生成» renders it on demand.
+//                       (下次送达 / 今日日报 / 关注列表 / 情报范围) + an inline 关注列表
+//                       editor. Every morning at 08:00 the report auto-delivers (pause
+//                       it in 送达设置); «立即生成» renders it on demand.
 //   • /markets/<runId>  the report: the 8-section structure (抬头 / 今日要点 / 截止日期 /
 //                       政策合规 / 成本利润 / 需求机会 / 竞争态势 / 数据来源) with a section
 //                       jump-nav, 【N】 anchors, the two tables, and a branded-PDF download.
@@ -16,7 +16,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { state } from "../state.js";
-import { esc, pageHead, quotaMeter, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
+import { esc, pageHead, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 import { pollJobStatus } from "../poll.js";
 
 const BASE = "/markets";
@@ -60,7 +60,6 @@ async function mountDashboard(el, ctx) {
       <div class="card" id="miNext">${cardTitle("⏰", "下次送达")}${skeleton({ lines: 2 })}</div>
       <div class="card" id="miLatest">${cardTitle("📄", "今日日报")}${skeleton({ lines: 2 })}</div>
       <div class="card" id="miWatch">${cardTitle("🎯", "关注列表")}${skeleton({ lines: 2 })}</div>
-      <div class="card" id="miPlan">${cardTitle("📊", "订阅")}${skeleton({ lines: 2 })}</div>
       <div class="card" id="miScope">
         ${cardTitle("🧭", "情报范围")}
         <p class="muted">每份日报覆盖 8 个板块，每条情报都可溯源（数据来源与核验）：</p>
@@ -77,28 +76,19 @@ async function mountDashboard(el, ctx) {
   const $ = (id) => el.querySelector("#" + id);
   let pollTimer = null;
   let watchlist = null;
-  let isPro = false;
 
-  // Fetch dashboard data (watchlist, latest report, plan) in parallel.
-  const [wlRes, histRes, plansRes] = await Promise.allSettled([
-    api.getMarketIntelWatchlist(), api.getMarketIntelHistory(), api.getPlans(),
+  // Fetch dashboard data (watchlist, latest report) in parallel.
+  const [wlRes, histRes] = await Promise.allSettled([
+    api.getMarketIntelWatchlist(), api.getMarketIntelHistory(),
   ]);
   watchlist = (wlRes.value && wlRes.value.watchlist) || {};
   const history = (histRes.value && histRes.value.reports) || [];
-  const plans = (plansRes.value && plansRes.value) || {};
-  const curCode = (plans.current && plans.current.plan_code) || "free";
-  const curRow = (plans.plans || []).find((p) => p.code === curCode) || {};
-  isPro = ((curRow.features) || []).includes("market_intel");
   const hasWatch = !!(watchlist && (watchlist.platforms || []).length);
 
   // ---- ⏰ 下次送达 ----------------------------------------------------------
-  $("miNext").innerHTML = isPro
-    ? `${cardTitle("⏰", "下次送达")}
+  $("miNext").innerHTML = `${cardTitle("⏰", "下次送达")}
        <div class="wb-count-sub">每天早上 <strong>08:00</strong> 自动送到企业微信 / 邮箱。</div>
-       <div class="wb-links"><a href="/markets/settings" data-nav>管理送达渠道 →</a></div>`
-    : `${cardTitle("⏰", "下次送达")}
-       <p class="muted">升级企业版后，每天早 8 点自动把当日市场情报送到企业微信和邮箱 — 你什么都不用做。</p>
-       <div class="wb-card-cta"><button type="button" class="ghost-btn" data-go="/account">查看套餐与升级</button></div>`;
+       <div class="wb-links"><a href="/markets/settings" data-nav>管理送达渠道 →</a></div>`;
 
   // ---- 📄 今日日报 ----------------------------------------------------------
   const latest = history[0];
@@ -130,15 +120,6 @@ async function mountDashboard(el, ctx) {
     if (b) b.addEventListener("click", () => toggleEditor(true));
   }
   watchSummary();
-
-  // ---- 📊 订阅 --------------------------------------------------------------
-  $("miPlan").innerHTML = isPro
-    ? `${cardTitle("📊", "订阅")}
-       <p class="muted">企业版 · 跨境市场情报日报已开通 ✓ — 每日自动送达，不计入报告份额。</p>
-       <div class="wb-links"><a href="/account" data-nav>账户与套餐 →</a></div>`
-    : `${cardTitle("📊", "订阅")}
-       <p class="muted">跨境市场情报日报是企业版功能。升级后每天自动送达，且不占用报告份额。</p>
-       <div class="wb-card-cta"><button type="button" class="ghost-btn" data-go="/account">升级到企业版</button></div>`;
 
   // ---- inline 关注列表 editor ----------------------------------------------
   function renderEditor() {
@@ -190,7 +171,6 @@ async function mountDashboard(el, ctx) {
 
   // ---- 立即生成 -------------------------------------------------------------
   $("miGen").addEventListener("click", async () => {
-    if (!isPro) { ctx.navigate("/account"); return; }
     if (!hasWatch) { toggleEditor(true); return; }
     const btn = $("miGen"); btn.disabled = true; btn.textContent = "生成中…";
     try {
@@ -242,12 +222,8 @@ async function mountDashboard(el, ctx) {
 async function mountSettings(el, ctx) {
   el.innerHTML = `<div class="page page-narrow"><div class="card">${skeleton({ title: true, lines: 5 })}</div></div>`;
 
-  const [dRes, plansRes] = await Promise.allSettled([api.getMarketIntelDelivery(), api.getPlans()]);
-  const d = (dRes.value && dRes.value.delivery) || {};
-  const plans = plansRes.value || {};
-  const curCode = (plans.current && plans.current.plan_code) || "free";
-  const curRow = (plans.plans || []).find((p) => p.code === curCode) || {};
-  const isPro = ((curRow.features) || []).includes("market_intel");
+  let d = {};
+  try { d = (await api.getMarketIntelDelivery()).delivery || {}; } catch (e) { /* defaults */ }
 
   const channels = d.channels || ["email"];
 
@@ -257,8 +233,6 @@ async function mountSettings(el, ctx) {
       <h1>送达设置</h1>
       <p class="muted">日报每天早上 08:00 自动生成 — 这里只需设置「送到哪里」。</p>
     </header>
-    ${isPro ? "" : `<div class="audit-banner"><div class="ab-title">企业版功能</div>
-       <p>升级到企业版后即可开启每日自动送达与多渠道推送。<a href="/account" data-nav>查看套餐 →</a></p></div>`}
 
     <div class="card">
       <h3 class="card-title">送达渠道</h3>
@@ -284,7 +258,7 @@ async function mountSettings(el, ctx) {
     </div>
 
     <div class="report-actions">
-      <button type="button" id="dSave" class="run-btn" ${isPro ? "" : "disabled"}>保存</button>
+      <button type="button" id="dSave" class="run-btn">保存</button>
       <p class="form-error" id="dErr" hidden></p>
       <p class="muted" id="dMsg" hidden></p>
     </div>

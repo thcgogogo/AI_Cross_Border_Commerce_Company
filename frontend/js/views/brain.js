@@ -10,8 +10,7 @@
 //    术语表 / 报告偏好 / 品牌 / 历史数据导入. Webhook editing stays in
 //    /schedule (品牌 links there). The import tab is the shared
 //    import_flow.js (Phase 8 — the onboarding wizard's step ④ reuses it):
-//    customers see 文件数 + 预计时间 — never raw ¥ (the API only sends ¥
-//    fields to founder sessions).
+//    文件数 + 预计时间 + the estimated model cost.
 // mount() returns a cleanup that stops the import progress poll.
 // ===========================================================================
 import * as api from "../api.js";
@@ -453,8 +452,7 @@ async function renderBrandTab(panel) {
 
 // ---------------------------------------------------------------------------
 // ③f 历史数据导入 — the shared import flow (import_flow.js): stage → estimate
-// → confirm → start → 900ms progress poll. Customer copy: 文件数 + 预计时间;
-// ¥ renders ONLY when the API sent it (founder).
+// → confirm → start → 900ms progress poll.
 // ---------------------------------------------------------------------------
 function renderImportTab(panel, { onBrainChanged }) {
   stopImportPoll();

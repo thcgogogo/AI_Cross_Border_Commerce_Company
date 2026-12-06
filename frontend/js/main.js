@@ -1,10 +1,9 @@
 // ===========================================================================
 // main.js — boot, path router (History API) and shell wiring (plan §5).
 //
-// Customer IA: the whole data→report→deliver workflow on ONE page ("数据分析+报告
-// 生成", views/workflow.js) under the "工作流" tab — plus, for is_admin accounts only,
-// the 内部工具 section with the five machinery views and the /admin pages. Logged-out
-// visitors see the marketing landing.
+// IA: Fusion (multi-model chat, /fusion) and the 工作流 tab — the hub of the
+// report workflow (ONE page, "数据分析+报告生成", views/workflow.js), 跨境财务
+// (/cross-border) and 市场情报 (/markets). Logged-out visitors see the landing page.
 // ===========================================================================
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import { esc } from "./components.js";
@@ -25,18 +24,16 @@ const $ = (id) => document.getElementById(id);
 // ---------------------------------------------------------------------------
 // The report/analytics product — the whole data→report→deliver workflow now lives on
 // ONE page ("数据分析+报告生成") under the "工作流" nav tab. The old per-view paths
-// (/new /reports /schedule /brain /account) still route to that page with the matching
+// (/new /reports /schedule /brain) still route to that page with the matching
 // in-page tab pre-selected (see ROUTES + views/workflow.js), so deep links keep working.
 // Every sub-path the one workflow page owns — used to light the 工作流 nav as active.
 const AGENTS_PATHS = ["/workflow", "/agents", "/new", "/reports", "/schedule", "/brain",
   "/cross-border", "/markets"];
-// Note: the marketing landing is "/" and the public Fusion chat is "/fusion", so
-// Fusion is dropped from 内部工具. The legacy founder /founder/fusion route +
-// /api/fusion endpoint remain for direct access.
+// The landing page is "/" and the Fusion chat is "/fusion".
 
 const ROUTES = [
-  { pattern: /^\/$/, view: () => landing, chromeless: true },    // public marketing landing (its own nav/footer)
-  { pattern: /^\/fusion$/, view: () => fusion },                 // public Fusion chat — the multi-model front door
+  { pattern: /^\/$/, view: () => landing, chromeless: true },    // landing page (its own nav/footer)
+  { pattern: /^\/fusion$/, view: () => fusion },                 // Fusion chat (shows a sign-in card when logged out)
   // 工作流 hub: a page presenting the two work surfaces (reports + 对账) as cards.
   { pattern: /^\/workflow$/, view: () => workflowHub, auth: true, params: () => ({}) },
   // The whole report workflow on one page; each legacy path selects its in-page tab.
@@ -143,8 +140,7 @@ async function render() {
   if (seq === renderSeq) cleanup = (typeof ret === "function") ? ret : null;
 }
 
-// Logged-out intro for the Agents (report) product. The full report-marketing page
-// was retired when Fusion became the landing; this is the concise sign-in gate.
+// Logged-out intro for the 工作流 section: a short description + sign-in.
 function mountAgentsGate(el) {
   el.innerHTML = `<div class="page page-narrow">
     <div class="agents-gate">
@@ -153,10 +149,10 @@ function mountAgentsGate(el) {
       <p class="empty-lead">一支 AI 团队替你把杂乱的 Excel 变成每周一早上自动送达的、每个数字可溯源的经营周报。
         登录后即可生成报告、导入历史数据、设置定时送达。</p>
       <div class="agents-gate-actions">
-        <button type="button" class="run-btn" id="agentsSignup">免费体验</button>
-        <button type="button" class="btn-ghost" id="agentsLogin">登录</button>
+        ${auth.signupOpen() ? `<button type="button" class="run-btn" id="agentsSignup">${esc(auth.signupLabel())}</button>` : ""}
+        <button type="button" class="${auth.signupOpen() ? "btn-ghost" : "run-btn"}" id="agentsLogin">登录</button>
       </div>
-      <p class="muted" style="margin-top:18px">想先试试 AI？<a href="/fusion" data-nav>回到 Fusion 对话 →</a></p>
+      <p class="muted" style="margin-top:18px">登录后也可以使用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>
     </div>
   </div>`;
   const s = $("agentsSignup"); if (s) s.addEventListener("click", () => auth.openSignupModal());
@@ -199,24 +195,13 @@ function renderNav() {
   // Always available — the top nav (Fusion + Agents) is hidden by CSS at mobile
   // widths, so the hamburger must work even logged out (CSS hides it on desktop).
   $("navToggle").hidden = false;
-  wireDrop("founderDrop", "founderDropBtn");
   renderNavSheet();
-}
-
-function wireDrop(dropId, btnId) {
-  const drop = $(dropId);
-  if (!drop) return;
-  $(btnId).addEventListener("click", (e) => {
-    e.stopPropagation();
-    drop.classList.toggle("open");
-    $(btnId).setAttribute("aria-expanded", drop.classList.contains("open") ? "true" : "false");
-  });
 }
 
 function renderNavSheet() {
   const sheet = $("navSheet");
   const current = location.pathname;
-  let html = navLinkHTML({ path: "/", label: "Fusion" }, current);
+  let html = navLinkHTML({ path: "/fusion", label: "Fusion" }, current);
   if (state.account) {
     html += navLinkHTML({ path: "/workflow", label: "工作流" }, current);
   } else {
@@ -306,14 +291,9 @@ async function boot() {
   bus.addEventListener("account", renderShell);
   bus.addEventListener("changelog", () => { renderFooter(); renderNavSheet(); });
 
-  // Mobile sheet + founder dropdown chrome.
+  // Mobile nav sheet.
   $("navToggle").addEventListener("click", openNavSheet);
   $("navSheetBackdrop").addEventListener("click", closeNavSheet);
-  document.addEventListener("click", (e) => {
-    document.querySelectorAll(".nav-drop.open").forEach((drop) => {
-      if (!drop.contains(e.target)) drop.classList.remove("open");
-    });
-  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && $("navSheet").classList.contains("open")) closeNavSheet();
   });

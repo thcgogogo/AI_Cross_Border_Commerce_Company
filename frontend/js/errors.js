@@ -3,7 +3,6 @@
 // a failed fetch renders, so every view reacts the same way:
 //   401 → re-open the login modal (the session is gone — a raw "请先登录"
 //         paragraph strands the user with no way back in);
-//   402 → the shared upgrade/quota card (the same copy 生成报告 hand-rolled);
 //   no .status (a bare TypeError — offline, DNS, server unreachable; ApiError
 //         only covers parsed HTTP responses) → the reusable 重试 block;
 //   anything else → an error card with the server's message + 重试.
@@ -13,7 +12,6 @@ import { esc } from "./components.js";
 import { bus } from "./state.js";
 
 export const isAuthError = (e) => !!e && e.status === 401;
-export const isQuotaError = (e) => !!e && e.status === 402;
 // ApiError always carries the HTTP status; a rejected fetch() throws a bare
 // TypeError with no .status — that's the network/offline signature.
 export const isNetworkError = (e) => !!e && e.status == null;
@@ -42,18 +40,6 @@ export function loginRequiredHTML() {
     </div>`;
 }
 
-// The shared 402 card — quota spent / plan feature missing. `message` is the
-// server's friendly refusal copy (it already sells the right next step).
-export function upgradeCardHTML(message) {
-  return `<div class="empty err-state" style="border:none;padding:26px 10px;">
-      <div class="empty-icon" aria-hidden="true">🔓</div>
-      <div class="empty-title">需要升级套餐</div>
-      <p class="empty-lead">${esc(message || "当前套餐的报告额度已用完。升级后可继续生成。")}</p>
-      <a class="run-btn" href="/account" data-nav
-        style="display:block;max-width:240px;margin:14px auto 0;text-decoration:none;text-align:center;">查看套餐与升级</a>
-    </div>`;
-}
-
 export function errorRetryHTML(message, retryId = "errRetry") {
   return `<div class="empty err-state" style="border:none;padding:26px 10px;">
       <div class="empty-icon" aria-hidden="true">⚠️</div>
@@ -71,10 +57,6 @@ export function renderErrorState(box, e, onRetry) {
   if (isAuthError(e)) {
     box.innerHTML = `<div class="card">${loginRequiredHTML()}</div>`;
     requestLogin();
-    return;
-  }
-  if (isQuotaError(e)) {
-    box.innerHTML = `<div class="card">${upgradeCardHTML(e.message)}</div>`;
     return;
   }
   const html = isNetworkError(e) ? networkRetryHTML() : errorRetryHTML(e && e.message);

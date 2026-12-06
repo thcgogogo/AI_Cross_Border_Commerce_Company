@@ -1,11 +1,11 @@
 // ===========================================================================
 // workflow.js — 数据分析+报告生成: the WHOLE report workflow on ONE page.
 //
-// Collapses the old six-item "Agents" dropdown (工作台 / 生成报告 / 历史报告 /
-// 定时与送达 / 企业大脑 / 账户与套餐) into a single page with an in-page tab strip.
+// Collapses the old "Agents" dropdown (工作台 / 生成报告 / 历史报告 / 定时与送达 /
+// 企业大脑) into a single page with an in-page tab strip.
 // Each tab mounts the SAME existing view module — zero logic duplication — and only
 // ONE is mounted at a time, so there are no element-id collisions and no six-views-
-// at-once polling. The old paths (/agents /new /reports /schedule /brain /account)
+// at-once polling. The old paths (/agents /new /reports /schedule /brain)
 // still route here (see main.js ROUTES) with the matching tab pre-selected, so every
 // existing navigate() call and external deep link keeps working unchanged.
 // ===========================================================================
@@ -17,7 +17,6 @@ import * as brain from "./brain.js";
 import { esc } from "../components.js";
 
 // key ↔ canonical path ↔ the existing view module that renders that section.
-// (账户与套餐 is NOT here — it's its own top-level section, mounted standalone by main.js.)
 const TABS = [
   { key: "home", path: "/agents", label: "工作台", mod: workbench },
   { key: "generate", path: "/new", label: "生成报告", mod: reportNew },

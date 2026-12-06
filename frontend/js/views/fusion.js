@@ -2,11 +2,10 @@
 // views/fusion.js — the SIGN-IN-REQUIRED, multi-turn Fusion chatbot.
 //
 // Run one prompt across several models, then fuse the single best, fact-checked
-// answer — as a conversation. Login is required and Fusion is FREE; each chat is a
-// persistent, account-owned conversation (stored encrypted server-side), so history
-// survives reloads and a sign-out/sign-in. Model NAMES are shown by design here (the
-// one surface that exposes the "council"), but never a ¥ cost. A logged-out visitor
-// sees a sign-in splash (the front door), not a broken chat.
+// answer — as a conversation. Login is required; each chat is a persistent,
+// account-owned conversation (stored encrypted server-side), so history survives
+// reloads and a sign-out/sign-in. A logged-out visitor sees a sign-in card, and a
+// server with no model key configured shows how to add one, not a broken chat.
 //
 // Design ("Consensus", 2026 redesign): the ask box is the hero (ask immediately);
 // presets default with the model picker behind a 自定义 reveal; the page's signature
@@ -16,25 +15,25 @@
 import * as api from "../api.js";
 import { state, loadFusionModels, fusionModelById } from "../state.js";
 import { esc, renderMarkdown } from "../components.js";
-import { openLoginModal } from "./auth.js";
+import { requestLogin } from "../errors.js";
+import { openLoginModal, openSignupModal, signupLabel, signupOpen } from "./auth.js";
 
 // Preset councils (filtered to whatever the server actually has keys for, so the
 // first run always works regardless of which providers are configured).
 const QUALITY = ["claude-opus-4-7", "gpt-5.1", "gemini-2.5-pro", "deepseek-v4-pro", "qwen-max"];
 const BUDGET = ["deepseek-v4-flash", "qwen-plus", "gemini-2.5-flash", "gpt-5-mini", "claude-haiku-4-5"];
-// Council-size cap is tier-aware (free vs paid), resolved by the server and read live so
-// a paid account isn't silently capped at the free council size. Falls back to 3.
-const maxModels = () => state.fusionModelCap || 3;
+// Models per turn (FUSION_MODEL_CAP), read from the server. Falls back to 5.
+const maxModels = () => state.fusionModelCap || 5;
 
 // A few concrete first questions for the boss audience (beat the blank page).
 const EXAMPLES = ["帮我分析这季度的销售数据", "写一封专业的催款邮件", "解释一下这条合同条款"];
 
-// Module-level state — persists across in-session navigation (like the founder view).
+// Module-level state — persists across in-session navigation.
 let selected = [];          // ordered model ids in the council
 let fuser = "auto";         // which model reconciles them
 let preset = "budget";      // quality | budget | custom
 let advanced = false;       // is the model picker revealed?
-let webSearch = false;      // live web search toggle (paid/founder; Claude + Qwen actually search)
+let webSearch = false;      // live web search toggle (Claude + Qwen actually search)
 let agentMode = false;      // agent mode: one model runs a tool loop + can generate files
 let personas = [];          // preset personas (lazy-loaded)
 let personaOpen = false;    // is the persona panel open?
@@ -49,14 +48,9 @@ let conversationId = null;  // the open conversation's id (null = a fresh, unsav
 let loadingConvo = false;   // rehydrating a conversation from the server
 let lastAccountId = null;   // reset the open chat when the signed-in account changes
 let convoQuery = "";        // rail search filter (client-side, by title)
-let carryPending = null;    // anon teaser turns awaiting carry-over import (kept until it lands)
-let modelsForAccount;       // which account identity the tier-aware model cap was loaded for
+let modelsForAccount;       // which account the model list was loaded for
 let handoff = null;         // R6 report hand-off: {convoId, jobId, runId, status, error}
 let handoffTimer = null;    // poll timer for an in-flight hand-off
-// Freemium teaser (anonymous only): a few free turns, then login is required.
-const FREE_ANON_TURNS = 3;  // initial display only; the server is authoritative
-let freeRemaining = FREE_ANON_TURNS;
-let gated = false;          // anonymous free quota exhausted → show the login gate
 
 const available = () => state.fusionModels.filter((m) => m.available);
 
@@ -71,104 +65,105 @@ function applyPreset(key) {
 
 export async function mount(el, ctx) {
   el.innerHTML = `<div class="fusion-page"><p class="muted" style="padding:48px 0;text-align:center">加载…</p></div>`;
-  // Load the picker catalog + its tier-aware council cap. Refetch when the signed-in
-  // identity changed (anon↔member, or a different account) so a paid login lifts the cap.
-  const acctKey = state.account ? (state.account.email || state.account.id || "?") : "";
+  if (!state.account) {
+    // Signed out: forget the previous account's chat, then show the sign-in card.
+    lastAccountId = null; modelsForAccount = undefined;
+    conversationId = null; messages = []; conversations = [];
+    pendingAttachments = []; activePersona = ""; error = "";
+    render(el, ctx);
+    return () => {};
+  }
+  // Which models have a key on this server (and the per-turn cap). Refetch when the
+  // account changed, so a key added since the last visit shows up.
+  const acctKey = state.account.email || state.account.id || "?";
   if (acctKey !== modelsForAccount) {
     await loadFusionModels(true);
     modelsForAccount = acctKey;
-    applyPreset(preset);                 // rebuild the council for this tier's cap
+    applyPreset(preset);
   } else {
     await loadFusionModels();
     if (!selected.length) applyPreset(preset);
   }
-  if (state.account) {
-    const aid = acctKey;
-    if (aid !== lastAccountId) {
-      // First mount under this account. If we arrived here from an anonymous teaser chat
-      // (lastAccountId was null + we hold unsaved turns), mark the transcript to CARRY
-      // into per-account memory — only on the anon→signed-in transition, never a switch.
-      carryPending = (lastAccountId === null && !conversationId && messages.length)
-        ? messages.slice() : null;
-      lastAccountId = aid;
-      gated = false;
-      if (!carryPending) { conversationId = null; messages = []; }  // fresh signed-in state
-    }
-    // Persist the carried teaser — retried on every mount until it lands. A failed import
-    // must NEVER wipe the in-memory transcript (its only copy).
-    if (carryPending && !conversationId) await tryCarryOver();
-    await refreshConversations();
-  } else {
-    // Anonymous: if we just signed OUT of an account, clear that chat from memory.
-    if (lastAccountId !== null) {
-      lastAccountId = null; conversationId = null; messages = []; gated = false;
-      carryPending = null;
-    }
+  if (acctKey !== lastAccountId) {
+    lastAccountId = acctKey;          // a different account: start with a fresh chat
+    conversationId = null; messages = [];
   }
+  await refreshConversations();
   render(el, ctx);
   return () => {}; // no timers/listeners outside `el`
 }
 
-// Persist an anonymous teaser transcript into a per-account conversation. Best-effort and
-// idempotent-by-retry: on failure the transcript stays in `messages` (its only copy) and
-// `carryPending` is kept so the next mount/send retries — it is never silently wiped.
-async function tryCarryOver() {
-  try {
-    const r = await api.importFusionConversation(carryPending.map((m) => ({
-      role: m.role, content: m.content, answers: m.answers,
-      by_label: m.by_label, note: m.note })));
-    conversationId = r.conversation_id;   // keep `messages`; continue inside this convo
-    carryPending = null;
-  } catch (e) {
-    conversationId = null;                 // leave it unsaved; retry on the next mount/send
-  }
-}
-
 function render(el, ctx) {
-  const signedIn = !!state.account;
+  if (!state.account) {
+    el.innerHTML = `<div class="fusion-page landing"><div class="fusion-main">${signInHTML()}</div></div>`;
+    wireGate(el, ctx);
+    return;
+  }
   const conversing = messages.length || sending;
   const main = loadingConvo
     ? `<div class="fusion-loading muted"><span class="spinner"></span> 加载对话…</div>`
     : (conversing ? threadLayout() : heroLayout());
-  if (signedIn) {
-    el.innerHTML = `<div class="fusion-page ${conversing ? "conversing" : "landing"} signed-in">
+  el.innerHTML = `<div class="fusion-page ${conversing ? "conversing" : "landing"} signed-in">
       <div class="fusion-app">
         ${railHTML()}
         <div class="fusion-main">${main}</div>
       </div>
     </div>`;
-    wireRail(el, ctx);
-  } else {
-    // Anonymous: the chatbot front door — no rail; a login gate replaces the composer
-    // once the free turns are spent.
-    el.innerHTML = `<div class="fusion-page ${conversing ? "conversing" : "landing"}">
-      <div class="fusion-main">${main}</div>
-    </div>`;
-  }
+  wireRail(el, ctx);
   wire(el, ctx);
   wireGate(el, ctx);
   if (conversing && !loadingConvo) scrollThread(el);
   else { const i = el.querySelector("#fusionInput"); if (i) i.focus(); }
 }
 
-// ---- the login gate (anonymous, free quota spent) + the input area switch -----
-function gateHTML() {
-  return `<div class="fusion-gate">
-      <p class="fusion-gate-title">免费体验已用完</p>
-      <p class="fusion-gate-sub">登录后免费继续对话，并自动保存你的每段记录。</p>
-      <button type="button" class="fusion-splash-btn" id="fusionGateLogin">登录 / 免费注册</button>
+// ---- the sign-in card, the no-models notice, and the input area switch -------
+const noModels = () => !available().length;
+
+function heroIntroHTML() {
+  return `<div class="fusion-hero">
+      <div class="fusion-eyebrow">多模型协作 · 一个可信答案</div>
+      <h1 class="fusion-headline">问一次，几个模型一起作答</h1>
+      <p class="fusion-subhead">一个模型答错，其它模型会纠正它 — 你只看到核验后的结论。</p>
     </div>`;
 }
 
-// The composer, or — for an anonymous visitor who has spent the free turns — the gate.
+function signInHTML() {
+  return `${heroIntroHTML()}
+    <div class="fusion-gate">
+      <p class="fusion-gate-title">登录后使用 Fusion</p>
+      <p class="fusion-gate-sub">对话加密保存在你自己的服务器上，模型调用使用你在 .env 里配置的密钥。</p>
+      <button type="button" class="fusion-splash-btn" id="fusionGateLogin">登录</button>
+      ${signupOpen() ? `<p class="fusion-gate-alt">还没有账户？<button type="button" class="link-btn" id="fusionGateSignup">${esc(signupLabel())}</button></p>` : ""}
+    </div>`;
+}
+
+function noModelsHTML() {
+  return `<div class="fusion-gate">
+      <p class="fusion-gate-title">还没有可用的模型</p>
+      <p class="fusion-gate-sub">在服务器的 <code>.env</code> 里至少填一个模型密钥，例如
+        <code>ANTHROPIC_API_KEY</code>、<code>DEEPSEEK_API_KEY</code> 或 <code>DASHSCOPE_API_KEY</code>，保存后点「重新检测」。</p>
+      <button type="button" class="fusion-splash-btn" id="fusionRecheck">重新检测</button>
+    </div>`;
+}
+
+// The composer, or — when no model has a key — the notice that says how to add one.
 function inputAreaHTML(placeholder) {
-  if (!state.account && gated) return gateHTML();
-  return composerHTML(placeholder);
+  return noModels() ? noModelsHTML() : composerHTML(placeholder);
 }
 
 function wireGate(el, ctx) {
-  const g = el.querySelector("#fusionGateLogin");
-  if (g) g.addEventListener("click", () => openLoginModal());
+  const login = el.querySelector("#fusionGateLogin");
+  if (login) login.addEventListener("click", () => openLoginModal());
+  const signup = el.querySelector("#fusionGateSignup");
+  if (signup) signup.addEventListener("click", () => openSignupModal());
+  const recheck = el.querySelector("#fusionRecheck");
+  if (recheck) recheck.addEventListener("click", async () => {
+    recheck.disabled = true; recheck.textContent = "检测中…";
+    await loadFusionModels(true);
+    applyPreset(preset);
+    error = "";
+    render(el, ctx);
+  });
 }
 
 // ---- conversation rail (the account's saved chats) --------------------------
@@ -330,49 +325,37 @@ function wireRail(el, ctx) {
   });
 }
 
-// The foot line adapts: signed-in vs the anonymous free-turn meter vs the spent gate.
 function footHTML() {
-  if (!state.account) {
-    if (gated) {
-      return `<p class="fusion-foot muted">登录后免费继续 · 多模型协作，结果由 AI 生成请自行核实。</p>`;
-    }
-    return `<p class="fusion-foot muted">免费体验中 · 还可免费提问 ${freeRemaining} 次 · 登录后无限畅聊并自动保存对话。</p>`;
-  }
-  return `<p class="fusion-foot muted">融合 ${selected.length} 个模型 · 登录后免费，对话自动保存，结果由 AI 生成请自行核实。</p>`;
+  return `<p class="fusion-foot muted">融合 ${selected.length} 个模型 · 对话自动保存 · 结果由 AI 生成，请自行核实。</p>`;
 }
 
 // ---- landing (empty) layout: the ask box IS the hero -------------------------
 function heroLayout() {
-  const gateMode = !state.account && gated;
-  return `<div class="fusion-hero">
-      <div class="fusion-eyebrow">多模型协作 · 一个可信答案</div>
-      <h1 class="fusion-headline">问一次，几位顶级模型一起作答</h1>
-      <p class="fusion-subhead">一个模型答错，其它模型会纠正它 — 你只看到核验后的结论。</p>
-    </div>
+  const blocked = noModels();
+  return `${heroIntroHTML()}
     ${inputAreaHTML("问任何问题，例如：帮我分析这段销售数据…")}
-    ${gateMode ? "" : controlsHTML()}
-    ${gateMode ? "" : `<div class="fusion-examples">
+    ${blocked ? "" : controlsHTML()}
+    ${blocked ? "" : `<div class="fusion-examples">
       ${EXAMPLES.map((q) => `<button type="button" class="fusion-example" data-ex="${esc(q)}">${esc(q)}</button>`).join("")}
     </div>`}
     ${error ? `<div class="fusion-error">${esc(error)}</div>` : ""}
     ${footHTML()}`;
 }
 
-// ---- conversing layout: thread + a docked composer (or the gate) ------------
+// ---- conversing layout: thread + a docked composer (or the no-models notice) --
 function threadLayout() {
-  const gateMode = !state.account && gated;
-  const canHandoff = state.account && conversationId
-    && messages.some((m) => m.role === "assistant");
+  const blocked = noModels();
+  const canHandoff = conversationId && messages.some((m) => m.role === "assistant");
   return `<div class="fusion-topline">
       <span class="fusion-mark">Model Fusion</span>
       ${canHandoff ? `<button type="button" class="fusion-handoff-btn" data-handoff
         title="把这段对话交给报告团队，生成一页式、可溯源的 PDF 报告"${handoff && handoff.status === "running" ? " disabled" : ""}>📄 生成完整报告</button>` : ""}
-      ${state.account ? `<button type="button" class="fusion-new" data-new>＋ 新对话</button>` : ""}
+      <button type="button" class="fusion-new" data-new>＋ 新对话</button>
     </div>
     ${handoffBarHTML()}
     <div class="fusion-thread" id="fusionThread">${threadHTML()}</div>
     <div class="fusion-dock">
-      ${gateMode ? "" : controlsHTML()}
+      ${blocked ? "" : controlsHTML()}
       ${inputAreaHTML("继续追问…")}
     </div>
     ${footHTML()}`;
@@ -395,7 +378,6 @@ async function savePersona(el, ctx, prompt) {
     if (!conversationId) {                 // a persona needs a conversation to live in
       const r = await api.createFusionConversation();
       conversationId = r.conversation_id;
-      carryPending = null;
       await refreshConversations();
     }
     await api.setFusionPersona(conversationId, prompt);
@@ -517,9 +499,9 @@ function controlsHTML() {
       <span class="fusion-div" aria-hidden="true"></span>
       <button type="button" class="fusion-adv-toggle ${advanced ? "on" : ""}" data-adv
         aria-expanded="${advanced ? "true" : "false"}">自定义模型 <span class="fusion-caret">${advanced ? "▴" : "▾"}</span></button>
-      ${state.fusionAccountTier === "full" ? `<button type="button" class="fusion-preset ${webSearch ? "on" : ""}" data-websearch aria-pressed="${webSearch}" title="部分模型支持（Claude / Qwen）">${ICON_WEB}联网搜索</button>` : ""}
-      ${state.fusionAccountTier === "full" ? `<button type="button" class="fusion-preset ${agentMode ? "on" : ""}" data-agent aria-pressed="${agentMode}" title="单模型 + 工具，可生成 Excel / PDF / PPT / Word 文件">${ICON_AGENT}Agent</button>` : ""}
-      ${state.account ? `<button type="button" class="fusion-preset ${activePersona ? "on" : ""}" data-persona-toggle aria-pressed="${personaOpen}" title="给这个对话设定一个角色（系统指令），整组模型都会遵循">${ICON_PERSONA}角色${activePersona ? " ·已设" : ""}</button>` : ""}
+      <button type="button" class="fusion-preset ${webSearch ? "on" : ""}" data-websearch aria-pressed="${webSearch}" title="部分模型支持（Claude / Qwen）">${ICON_WEB}联网搜索</button>
+      <button type="button" class="fusion-preset ${agentMode ? "on" : ""}" data-agent aria-pressed="${agentMode}" title="单模型 + 工具，可生成 Excel / PDF / PPT / Word 文件">${ICON_AGENT}Agent</button>
+      <button type="button" class="fusion-preset ${activePersona ? "on" : ""}" data-persona-toggle aria-pressed="${personaOpen}" title="给这个对话设定一个角色（系统指令），整组模型都会遵循">${ICON_PERSONA}角色${activePersona ? " ·已设" : ""}</button>
     </div>
     ${personaPanelHTML()}
     ${picker}
@@ -623,12 +605,11 @@ function attachChipsHTML() {
 
 function composerHTML(placeholder) {
   const disabled = sending ? "disabled" : "";
-  // Attachments are a signed-in feature (the anonymous teaser stays text-only).
-  const attach = state.account ? `
+  const attach = `
     <input type="file" id="fusionFile" hidden multiple
       accept=".pdf,.docx,.xlsx,.xls,.csv,.json,.txt,.md,.markdown,.log,.png,.jpg,.jpeg,.gif,.webp">
     <button type="button" class="fusion-attach" id="fusionAttachBtn" ${disabled}
-      title="附加文件或图片（PDF / Excel / CSV / Word / 文本 / 图片）" aria-label="附加文件">📎</button>` : "";
+      title="附加文件或图片（PDF / Excel / CSV / Word / 文本 / 图片）" aria-label="附加文件">📎</button>`;
   return `${attachChipsHTML()}<form class="fusion-composer" id="fusionForm">
     ${attach}
     <textarea id="fusionInput" class="fusion-input" rows="1" placeholder="${esc(placeholder || "问任何问题…")}" ${disabled}>${esc(draft)}</textarea>
@@ -637,7 +618,7 @@ function composerHTML(placeholder) {
 }
 
 // Upload staged files. An attachment needs a conversation to live in, so a fresh chat
-// creates one first (it then appears in the rail). Signed-in only.
+// creates one first (it then appears in the rail).
 async function uploadAttachments(el, ctx, files) {
   if (!files || !files.length) return;
   error = "";
@@ -645,7 +626,6 @@ async function uploadAttachments(el, ctx, files) {
     if (!conversationId) {
       const r = await api.createFusionConversation();
       conversationId = r.conversation_id;
-      carryPending = null;          // a real conversation now exists; nothing to carry
       await refreshConversations();
     }
     for (const file of Array.from(files)) {
@@ -697,7 +677,7 @@ function wire(el, ctx) {
       const inp = el.querySelector("#fusionInput");
       if (inp) { inp.value = draft; inp.focus(); autoGrow(inp); }
     }));
-  // The topline ＋新对话 button (shown in both anon + signed-in conversing views).
+  // The conversing view's topline ＋新对话 button.
   el.querySelectorAll(".fusion-new").forEach((b) =>
     b.addEventListener("click", () => newConversation(el, ctx)));
   const ho = el.querySelector("[data-handoff]");
@@ -745,7 +725,6 @@ function scrollThread(el) { const t = el.querySelector("#fusionThread"); if (t) 
 
 async function send(el, ctx) {
   if (sending) return;
-  if (!state.account && gated) return;   // anonymous free quota spent → must log in
   const input = el.querySelector("#fusionInput");
   if (input) draft = input.value;        // read the live value, not just the mirror
   const text = (draft || "").trim();
@@ -760,24 +739,15 @@ async function send(el, ctx) {
   sending = true;
   render(el, ctx);
 
+  // Put the unsent turn back in the composer (its text + staged files).
+  const unsend = () => { messages.pop(); draft = text; pendingAttachments = sentAtts; };
   try {
-    // If a carried teaser hasn't persisted yet (a prior import failed), retry now so the
-    // new turn lands in that same conversation instead of spawning a fresh one.
-    if (state.account && carryPending && !conversationId) await tryCarryOver();
-    const res = state.account
-      // Signed-in: the SERVER is the source of truth — send the new user `text` + the
-      // conversation id (null on the first turn → the server creates one + returns it);
-      // prior turns are loaded from the encrypted conversation server-side.
-      ? await api.fusionChat({ conversation_id: conversationId, text, models: selected, fuser,
-                               attachment_ids: sentAtts.map((a) => a.id), web_search: webSearch,
-                               agent: agentMode })
-      // Anonymous teaser: send the client-maintained history (no server memory).
-      // Skip turns where every model failed — replaying the '没有模型成功作答' placeholder
-      // would feed it back to the council as a real prior answer.
-      : await api.fusionChat({ messages: messages
-                                 .filter((m) => !(m.role === "assistant" && m.failed))
-                                 .map((m) => ({ role: m.role, content: m.content })),
-                               models: selected, fuser });
+    // The SERVER is the source of truth: send the new user `text` + the conversation id
+    // (null on the first turn → the server creates one + returns it); prior turns are
+    // loaded from the encrypted conversation server-side.
+    const res = await api.fusionChat({ conversation_id: conversationId, text, models: selected, fuser,
+                                       attachment_ids: sentAtts.map((a) => a.id), web_search: webSearch,
+                                       agent: agentMode });
     if (res.conversation_id) conversationId = res.conversation_id;
     const fused = res.fused;
     if (fused && fused.text) {
@@ -785,23 +755,21 @@ async function send(el, ctx) {
         answers: res.answers || [], note: fused.note, attachments: res.files || [] });
     } else {
       messages.push({ role: "assistant", failed: true,
-        content: "_没有模型成功作答 — 运营方可能尚未为所选模型配置密钥。换一个模型再试试。_",
+        content: "_没有模型成功作答 — 检查这些模型的密钥是否有效、账户是否有余额，或换一个模型再试。_",
         answers: res.answers || [] });
     }
-    if (state.account) {
-      await refreshConversations();   // surface the new/updated chat in the rail
-    } else if (typeof res.free_remaining === "number") {
-      freeRemaining = res.free_remaining;
-      if (freeRemaining <= 0) gated = true;   // next turn shows the login gate
-    }
+    await refreshConversations();   // surface the new/updated chat in the rail
   } catch (e) {
-    if (e.status === 401 && e.data && e.data.login_required) {
-      // anonymous free quota exhausted — drop the unanswered user turn + show the gate
-      messages.pop();
-      freeRemaining = 0;
-      gated = true;
+    if (e.data && e.data.code === "no_models_configured") {
+      // No picked model has a key: refresh the list so the notice says how to add one.
+      unsend();
+      await loadFusionModels(true);
+      applyPreset(preset);
+      error = e.message;
     } else if (e.status === 401) {
+      unsend();
       error = "登录状态已过期，请重新登录后继续。";
+      requestLogin();
     } else if (e.status === 429) {
       error = "请求过于频繁，请稍后再试。";
     } else {

@@ -7,8 +7,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { state, loadAgents, loadIndustries } from "../state.js";
-import { esc, fmtBytes, pageHead, quotaMeter, statusPillHTML, renderMarkdown } from "../components.js";
-import { isQuotaError, upgradeCardHTML } from "../errors.js";
+import { esc, fmtBytes, pageHead, statusPillHTML, renderMarkdown } from "../components.js";
 import { startRunFeed } from "../run_feed.js";
 
 // A generic boss-report goal for a 自定义分析 left without 补充说明 — the page
@@ -52,9 +51,7 @@ export function mount(el, ctx) {
           <input id="rnFile" type="file" multiple accept=".csv,.xlsx,.xls" hidden>
         </div>
         <ul class="file-list" id="rnFiles"></ul>
-        <div id="rnQuota" class="rn-quota"></div>
         <p class="form-error" id="rnErr" hidden></p>
-        <div id="rnGate" hidden></div>
         <button type="button" class="run-btn" id="rnStart">开始生成</button>
       </div>
     </div>
@@ -110,23 +107,6 @@ export function mount(el, ctx) {
       return `<option value="${esc(p.key)}" ${selected ? "selected" : ""}>${esc(p.display_name_cn)}</option>`;
     });
     sel.innerHTML = `<option value="auto">通用（按数据自动判断）</option>` + opts.join("");
-  })();
-
-  // ---- quota hint (/api/plans current) ---------------------------------------
-  (async () => {
-    let cur = null;
-    try { cur = (await api.getPlans()).current; } catch (e) { /* hint only */ }
-    const box = $("rnQuota");
-    if (!box || !cur || !cur.monthly_report_quota) return;
-    const used = cur.reports_used_this_month || 0;
-    const total = cur.monthly_report_quota;
-    if (cur.lifetime_quota) {
-      const left = Math.max(0, total - used);
-      box.innerHTML = quotaMeter({ used, total, caption: "免费体验额度" })
-        + `<p class="muted" style="margin:6px 0 0;">剩余体验 ${left} 份报告。</p>`;
-    } else {
-      box.innerHTML = quotaMeter({ used, total, caption: "本月已用" });
-    }
   })();
 
   // ---- file zone --------------------------------------------------------------
@@ -185,7 +165,6 @@ export function mount(el, ctx) {
   $("rnStart").addEventListener("click", async () => {
     if (running) return;
     $("rnErr").hidden = true;
-    $("rnGate").hidden = true;
     if (!files.length) { showError("请先添加至少一个数据文件（Excel 或 CSV）。"); return; }
     const btn = $("rnStart");
     btn.disabled = true; btn.textContent = "启动中…";
@@ -199,14 +178,7 @@ export function mount(el, ctx) {
       jobId = (await api.startRun(fd)).job_id;
     } catch (e) {
       btn.disabled = false; btn.textContent = "开始生成";
-      if (isQuotaError(e)) {
-        // B2 — the shared upgrade card (the server's copy sells the next step).
-        const gate = $("rnGate");
-        gate.hidden = false;
-        gate.innerHTML = upgradeCardHTML(e.message);
-      } else {
-        showError(e.message || "启动失败，请稍后重试。");
-      }
+      showError(e.message || "启动失败，请稍后重试。");
       return;
     }
     running = true;

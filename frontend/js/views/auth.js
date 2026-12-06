@@ -1,12 +1,15 @@
 // ===========================================================================
-// auth.js — 登录 / 注册（免费体验）/ 重置密码 modals + the top-right account
-// widget. Ported from the old app.js and restyled in Chinese (plan §3 copy
-// deck). One deliberate change for the brief: sign-up no longer reveals the
-// gateway API key — customers buy reports, not API access; the storefront
-// lives in founder mode only (D4).
+// auth.js — 登录 / 注册 / 重置密码 modals + the top-right account widget.
+//
+// Sign-up follows the server's policy (/api/meta → signup.mode): the first
+// account becomes the site owner; after that only invited emails
+// (SIGNUP_ALLOWED_EMAILS) may register, and with no invite list the sign-up
+// buttons are hidden. SMS fields show only when the server turned SMS on
+// (PHONE_VERIFICATION=1); otherwise a forgotten password is reset on the
+// server with scripts/reset_password.py, and the reset modal says so.
 // ===========================================================================
 import * as api from "../api.js";
-import { state, setAccount, loadChangelogState, bus } from "../state.js";
+import { state, setAccount, loadChangelogState, loadMeta, bus } from "../state.js";
 import { esc } from "../components.js";
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +43,33 @@ export function init(hooks = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Sign-up policy (from /api/meta)
+// ---------------------------------------------------------------------------
+// "first_owner" — no accounts yet: the first sign-up becomes the site owner;
+// "invite_only" — only emails in SIGNUP_ALLOWED_EMAILS; "closed" — nobody.
+export function signupMode() {
+  const mode = state.meta && state.meta.signup && state.meta.signup.mode;
+  return mode === "first_owner" || mode === "invite_only" ? mode : "closed";
+}
+export const signupOpen = () => signupMode() !== "closed";
+export const signupLabel = () => (signupMode() === "first_owner" ? "创建所有者账户" : "注册");
+
+const SIGNUP_COPY = {
+  first_owner: {
+    title: "创建所有者账户",
+    sub: "这是本站的第一个账户，它将成为站点所有者。之后只有你加入邀请名单（SIGNUP_ALLOWED_EMAILS）的邮箱才能注册。",
+  },
+  invite_only: {
+    title: "注册",
+    sub: "本站只接受受邀邮箱注册 — 请使用站点所有者为你添加的邮箱。",
+  },
+  closed: {
+    title: "注册",
+    sub: "本站未开放注册。需要账户请让站点所有者把你的邮箱加入邀请名单（SIGNUP_ALLOWED_EMAILS）。",
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Account widget (top-right)
 // ---------------------------------------------------------------------------
 export function renderAccountWidget() {
@@ -57,9 +87,10 @@ export function renderAccountWidget() {
   } else {
     el.innerHTML = `
       <button type="button" class="account-btn" id="acctLogin">登录</button>
-      <button type="button" class="account-btn primary" id="acctSignup">免费体验</button>`;
+      ${signupOpen() ? `<button type="button" class="account-btn primary" id="acctSignup">${esc(signupLabel())}</button>` : ""}`;
     $("acctLogin").addEventListener("click", openLoginModal);
-    $("acctSignup").addEventListener("click", openSignupModal);
+    const su = $("acctSignup");
+    if (su) su.addEventListener("click", openSignupModal);
   }
 }
 
@@ -90,8 +121,8 @@ function closeModal(id) {
 function showEl(id, msg) { const el = $(id); if (el) { el.textContent = msg; el.hidden = false; } }
 function hideEl(id) { const el = $(id); if (el) { el.hidden = true; el.textContent = ""; } }
 
-// Whether the server requires phone + SMS verification (from /api/meta).
-const phoneVerifyOn = () => !state.meta || state.meta.phone_verification !== false;
+// Whether the server turned on phone + SMS verification (/api/meta; off by default).
+const phoneVerifyOn = () => !!(state.meta && state.meta.phone_verification);
 
 // Request an SMS code + run the 60s cooldown (server also rate-caps sends).
 async function requestSmsCode({ phone, email, purpose, btn, statusEl }) {
@@ -153,7 +184,7 @@ function loginModalHTML() {
         <button type="submit" class="run-btn" id="loginSubmit">登录</button>
       </form>
       <p class="modal-foot"><button type="button" class="link-btn" id="loginToReset">忘记密码？</button></p>
-      <p class="modal-foot">还没有账户？<button type="button" class="link-btn" id="loginToSignup">免费体验（送 2 份报告）</button></p>
+      <p class="modal-foot" id="loginSignupFoot"></p>
     </div>
   </div>`;
 }
@@ -165,7 +196,6 @@ function wireLoginModal() {
     e.preventDefault();
     doLogin($("loginEmail").value, $("loginPassword").value);
   });
-  $("loginToSignup").addEventListener("click", () => { closeLoginModal(); openSignupModal(); });
   $("loginToReset").addEventListener("click", () => {
     const email = ($("loginEmail").value || "").trim();
     closeLoginModal();
@@ -177,6 +207,15 @@ export function openLoginModal() {
   hideEl("loginError");
   const form = $("loginForm");
   if (form) form.reset();
+  // The sign-up line follows the current policy (it changes once the owner exists).
+  const foot = $("loginSignupFoot");
+  if (foot) {
+    foot.innerHTML = signupOpen()
+      ? `还没有账户？<button type="button" class="link-btn" id="loginToSignup">${esc(signupLabel())}</button>`
+      : "需要账户？请让站点所有者邀请你的邮箱。";
+    const go = $("loginToSignup");
+    if (go) go.addEventListener("click", () => { closeLoginModal(); openSignupModal(); });
+  }
   openModal("loginModal", "loginEmail");
 }
 
@@ -202,18 +241,18 @@ async function doLogin(email, password) {
 }
 
 // ---------------------------------------------------------------------------
-// 注册（免费体验）— phone-verified per the brief; no API-key reveal.
+// 注册 — the first account becomes the owner; later only invited emails.
 // ---------------------------------------------------------------------------
 function signupModalHTML() {
   return `
   <div id="signupModal" class="modal" aria-hidden="true" hidden>
     <div class="modal-backdrop" id="signupBackdrop"></div>
-    <div class="modal-card wide" role="dialog" aria-modal="true" aria-label="免费体验">
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="signupTitle">
       <div class="modal-head">
-        <h2>免费体验</h2>
+        <h2 id="signupTitle">注册</h2>
         <button id="signupClose" class="modal-close" aria-label="关闭">&times;</button>
       </div>
-      <p class="modal-sub">注册即送 2 份免费报告 — 上传数据，AI 团队替你写好经营周报。</p>
+      <p class="modal-sub" id="signupSub"></p>
       <form id="signupForm" autocomplete="on">
         <div class="modal-grid">
           <div>
@@ -266,6 +305,10 @@ export function openSignupModal() {
   hideEl("signupError");
   const form = $("signupForm");
   if (form) form.reset();
+  const mode = signupMode();
+  $("signupTitle").textContent = SIGNUP_COPY[mode].title;
+  $("signupSub").textContent = SIGNUP_COPY[mode].sub;
+  if (form) form.hidden = mode === "closed";
   // The phone block depends on META (loaded by now); render it fresh each open.
   $("suPhoneBlock").innerHTML = phoneBlockHTML();
   const send = $("suSendCode");
@@ -300,22 +343,25 @@ async function doSignup() {
   const btn = $("signupSubmit");
   btn.disabled = true; btn.textContent = "创建中…";
   try {
-    // The server sets the session and (internally) mints a gateway key. The
-    // customer UI deliberately ignores the key — we sell reports, not APIs.
+    // The server sets the session cookie and returns the new account.
     const data = await api.signup({ name, company, email, password, phone, code });
+    await loadMeta();   // the sign-up mode changes once the owner exists
     setAccount(data.customer);
     closeSignupModal();
     loadChangelogState();
     onLogin({ justSignedUp: true });
   } catch (e) {
     showEl("signupError", e.message || "注册失败，请稍后再试。");
+    // signup_closed: the policy changed under us — refresh it for the next screen.
+    if (e.data && e.data.code === "signup_closed") loadMeta();
   } finally {
     btn.disabled = false; btn.textContent = "创建账户";
   }
 }
 
 // ---------------------------------------------------------------------------
-// 重置密码（短信验证码）
+// 重置密码 — an SMS code when the server has SMS on; otherwise the password is
+// reset on the server (scripts/reset_password.py) and the modal says how.
 // ---------------------------------------------------------------------------
 function resetModalHTML() {
   return `
@@ -325,6 +371,11 @@ function resetModalHTML() {
       <div class="modal-head">
         <h2>重置密码</h2>
         <button id="resetClose" class="modal-close" aria-label="关闭">&times;</button>
+      </div>
+      <div id="resetCliHint" hidden>
+        <p class="modal-sub">本站没有开启短信验证，密码需要在服务器上重置。请站点所有者在项目目录运行：</p>
+        <pre class="modal-code"><code>python scripts/reset_password.py 你的邮箱</code></pre>
+        <p class="modal-hint">按提示输入两次新密码（至少 8 位）。重置后，这个账户在所有浏览器上都会退出登录。</p>
       </div>
       <form id="resetForm" autocomplete="off">
         <label class="field-label" for="resetPhone">手机号</label>
@@ -369,8 +420,11 @@ export function openResetModal(prefillEmail) {
   const form = $("resetForm");
   if (form) form.reset();
   hideEl("resetError"); hideEl("resetMsg");
+  const sms = phoneVerifyOn();
+  $("resetCliHint").hidden = sms;
+  if (form) form.hidden = !sms;
   if (prefillEmail) $("resetEmail").value = prefillEmail;
-  openModal("resetModal", "resetPhone");
+  openModal("resetModal", sms ? "resetPhone" : "resetClose");
 }
 
 export function closeResetModal() { closeModal("resetModal"); }

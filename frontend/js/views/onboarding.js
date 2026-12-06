@@ -10,8 +10,7 @@
 // the branded report view at /reports/<run_id>. The inline preview survives
 // only as the fallback for runs without a run id. Step ④ reuses the shared
 // import_flow.js (the 企业大脑 import tab is the same module); its poll stops
-// on every repaint/close. Step ⑥ is plan-gated per D3: free/基础版 sees the
-// Monday-ritual preview + upgrade CTA, 企业版 one-clicks the weekly job.
+// on every repaint/close. Step ⑥ one-clicks the weekly job.
 // ===========================================================================
 import * as api from "../api.js";
 import { state, loadAgents, loadIndustries } from "../state.js";
@@ -42,7 +41,6 @@ let obFeedStop = null;    // step-5 startRunFeed stop()
 let obImportStop = null;  // step-4 import_flow stop()
 let obScheduleDone = null;
 let obShowReport = false; // inline report preview on step 5 (no-run-id fallback)
-let obPlanInfo = null;    // step-6 D3 branch: {canSchedule, proLabel} (lazy)
 
 function obStopFeed() {
   if (obFeedStop) { obFeedStop(); obFeedStop = null; }
@@ -50,25 +48,6 @@ function obStopFeed() {
 
 function obStopImport() {
   if (obImportStop) { obImportStop(); obImportStop = null; }
-}
-
-// Step 6 is plan-gated per D3 — fetch the plan lazily for the wizard (state.js
-// doesn't hold plans). Failure defaults to the upgrade preview; the backend
-// enforces the real gate with a structured 402 either way.
-async function obLoadPlanInfo() {
-  try {
-    const data = await api.getPlans();
-    const cur = (data && data.current) || {};
-    const plans = (data && data.plans) || [];
-    const row = plans.find((p) => p.code === cur.plan_code) || {};
-    obPlanInfo = {
-      canSchedule: ((row.features) || []).includes("scheduled_delivery"),
-      proLabel: (plans.find((p) => p.code === "pro") || {}).label || "企业版",
-    };
-  } catch (e) {
-    obPlanInfo = { canSchedule: false, proLabel: "企业版" };
-  }
-  if (obOpen && obStep === OB_LAST_STEP) renderOnboard();
 }
 
 export function init() {
@@ -108,12 +87,9 @@ export async function maybeAutoOpenOnboarding() {
 export async function openOnboarding(opts) {
   if (!state.account) { openLoginModal(); return; }
   obError = ""; obBusy = false; obShowReport = false;
-  // Industry packs feed step 1; agent names feed the live feed; the plan
-  // decides step 6's branch (D3). All best-effort.
+  // Industry packs feed step 1; agent names feed the live feed. Best-effort.
   loadIndustries();
   loadAgents();
-  obPlanInfo = null;
-  obLoadPlanInfo();
   try {
     // /start returns the state AND records the funnel's “wizard opened” event.
     obState = await api.onboardingStart();
@@ -297,7 +273,7 @@ function obStep5HTML() {
         <button id="obGenBtn" class="run-btn" type="button" ${obBusy ? "disabled" : ""}>${obBusy ? "启动中…" : "生成第一份报告"}</button>
         ${obSkipBtnHTML()}
       </div>
-      <p class="ob-file-note">将使用你最近一次上传/示例的数据。免费体验包含 2 份完整报告。</p>`;
+      <p class="ob-file-note">将使用你最近一次上传/示例的数据。</p>`;
   }
   return `
     <h2 class="ob-h">第 5 步 · 自动生成第一份报告</h2>
@@ -320,31 +296,6 @@ function obStep6HTML() {
         <div class="ob-actions" style="justify-content:center">
           <button id="obFinish" class="run-btn" type="button">开始使用</button>
           <a class="ob-skip" href="/help">看看帮助中心</a>
-        </div>
-      </div>`;
-  }
-  // D3 — the Monday ritual is 企业版-only: free/基础版 accounts get the ritual
-  // preview + upgrade CTA instead of the one-click creator (the wizard never
-  // dead-ends — 跳过 stays available either way).
-  if (!obPlanInfo) {
-    return `
-      <h2 class="ob-h">第 6 步 · 设置每周定时 + 交付方式</h2>
-      <div class="ob-card">${skeleton({ lines: 3 })}</div>`;
-  }
-  if (!obPlanInfo.canSchedule) {
-    return `
-      <h2 class="ob-h">第 6 步 · 周一早上，报告自己到</h2>
-      <p class="ob-sub">${esc(obPlanInfo.proLabel)}专属：设定一次，之后每周一早上 8 点，经营周报自动生成并送达 — 你什么都不用做。</p>
-      <div class="ob-card">
-        <div class="ritual-preview" aria-hidden="true">
-          <div class="ritual-line"><span class="ritual-ico">⏰</span><span><strong>每周一 08:00</strong> 自动用最近上传的数据生成周报</span></div>
-          <div class="ritual-line"><span class="ritual-ico">📱</span><span>核心结论推送<strong>企业微信群</strong>，PDF 同步到<strong>邮箱</strong></span></div>
-          <div class="ritual-line"><span class="ritual-ico">📂</span><span>平时只需把新数据丢进<strong>数据收件箱</strong></span></div>
-        </div>
-        ${obErrHTML()}
-        <div class="ob-actions">
-          <button id="obUpgradeBtn" class="run-btn" type="button">升级到${esc(obPlanInfo.proLabel)}，开启自动送达 →</button>
-          ${obSkipBtnHTML("跳过，结束引导")}
         </div>
       </div>`;
   }
@@ -386,7 +337,6 @@ function wireOnboardBody(body) {
   });
   on("obNext5", () => { obStep = 6; obError = ""; renderOnboard(); });
   on("obSchedBtn", obSchedule);
-  on("obUpgradeBtn", () => { closeOnboarding(); navigate("/account"); });
   on("obFinish", closeOnboarding);
   const skip = body.querySelector("#obSkipBtn");
   if (skip) skip.addEventListener("click", obSkipStep);

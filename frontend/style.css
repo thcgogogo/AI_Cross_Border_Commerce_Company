@@ -1,10 +1,8 @@
 /* ===========================================================================
    UI redesign Phase 2 — design system.
 
-   Customer surfaces use a light "business document" theme (plan §4). The old
-   dark dev theme survives ONLY inside .founder-scope (the 内部工具 machinery
-   views), giving 前台/后台 a cheap visual split. Tokens first, then shared
-   components, then the founder scope.
+   A light "business document" theme (plan §4). Tokens first, then shared
+   components, then each page's styles.
    =========================================================================== */
 /* ---------------------------------------------------------------------------
    Geist — self-hosted (latin subset) so the marketing landing ("/") can render
@@ -24,8 +22,7 @@
   /* UI redesign (Claude Design "Tangent App") — Apple-like light system.
      Token NAMES are stable (views + components.js reference them); only values
      changed. New names (--muted-2/--ink-2/--line-2/--radius-card/--shadow-lift/
-     --font-sans/--font-mono/--track) are additive. The founder-scope dark theme
-     redefines these locally, so it is unaffected. */
+     --font-sans/--font-mono/--track) are additive. */
   --bg: #f5f5f7;          /* page */
   --ink: #1d1d1f;         /* primary text */
   --ink-2: #424245;       /* body-secondary */
@@ -113,16 +110,6 @@ a { color: var(--accent); }
 .nav-link:hover { color: var(--ink); background: var(--inset); }
 .nav-link.active { color: var(--accent); background: var(--accent-soft); }
 
-/* 内部工具 dropdown (founder mode) */
-.nav-drop { position: relative; }
-.nav-drop-menu {
-  position: absolute; top: calc(100% + 6px); left: 0; min-width: 200px; z-index: 40;
-  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  box-shadow: var(--shadow); padding: 6px; display: none;
-}
-.nav-drop.open .nav-drop-menu { display: block; }
-.nav-drop-menu .nav-link { display: flex; width: 100%; text-align: left; }
-.nav-drop-caret { font-size: 10px; transform: translateY(1px); }
 /* Topbar 返回 button — shown on every page except the home landing. */
 .topbar-back {
   flex: none; width: 38px; height: 38px; border-radius: 11px; cursor: pointer;
@@ -130,10 +117,6 @@ a { color: var(--accent); }
   font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
 }
 .topbar-back:hover { border-color: var(--accent); color: var(--accent); }
-.nav-founder-tag {
-  font-size: 10px; font-weight: 800; letter-spacing: .04em; padding: 2px 7px;
-  border-radius: 999px; background: #111726; color: #cdd5ff;
-}
 
 /* account widget */
 .account { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
@@ -272,14 +255,6 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 }
 .toc a.active, .toc a:hover { color: var(--accent); border-color: var(--accent); }
 
-/* plan card (pricing) */
-.plan-card { display: flex; flex-direction: column; gap: 8px; text-align: left; }
-.plan-name { font-size: 17px; font-weight: 600; }
-.plan-price { font-family: var(--font-num); font-size: 34px; font-weight: 600; letter-spacing: -.03em; }
-.plan-price small { font-size: 14px; color: var(--muted-2); font-weight: 500; }
-.plan-points { margin: 0; padding-left: 18px; color: var(--ink); font-size: 14px; }
-.plan-card.featured { border: 1.5px solid var(--accent); box-shadow: 0 12px 32px -18px rgba(43,107,242,.5); }
-
 /* empty / coming-soon states */
 .empty {
   text-align: center; padding: 48px 24px;
@@ -376,6 +351,8 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .modal-sub { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
 .modal-foot { font-size: 13px; color: var(--muted); margin: 14px 0 0; text-align: center; }
 .modal-hint { font-size: 12px; color: var(--muted); margin: 4px 0 2px; }
+.modal-code { margin: 6px 0 8px; padding: 10px 12px; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+.modal-code code { background: none; border: 0; padding: 0; font-family: var(--font-mono); user-select: all; }
 .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 @media (max-width: 560px) { .modal-grid { grid-template-columns: 1fr; } }
 
@@ -419,75 +396,9 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .report-body li { margin: 4px 0; }
 
 /* ===========================================================================
-   LANDING (Phase 2 placeholder — the full 营销首页 lands in Phase 3)
+   SHARED PAGE ATOMS (hero, chip rows, form messages, help pages)
    =========================================================================== */
 .hero { text-align: center; padding: 72px 20px 44px; max-width: 860px; margin: 0 auto; }
-.hero-kicker {
-  display: inline-block; font-size: 13px; font-weight: 700; color: var(--accent);
-  background: var(--accent-soft); border-radius: 999px; padding: 5px 14px; margin-bottom: 18px;
-}
-.hero-title { font-size: clamp(30px, 6vw, 52px); font-weight: 900; letter-spacing: .01em; line-height: 1.25; }
-.hero-sub { max-width: 560px; margin: 18px auto 0; color: var(--muted); font-size: 16px; line-height: 1.8; }
-.hero-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 30px; }
-.hero-btn {
-  cursor: pointer; font: inherit; font-weight: 700; font-size: 15px;
-  border-radius: 12px; padding: 13px 26px; border: 1px solid var(--line);
-  background: var(--card); color: var(--ink); transition: all .16s ease;
-}
-.hero-btn:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
-.hero-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.hero-btn.primary:hover { background: var(--accent-2); color: #fff; box-shadow: 0 10px 26px rgba(31,94,255,.3); }
-.hero-note { margin-top: 14px; font-size: 12.5px; color: var(--muted); }
-
-.steps3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; max-width: 860px; margin: 26px auto 0; padding: 0 20px; }
-.step3 { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; text-align: left; }
-.step3-num {
-  width: 28px; height: 28px; border-radius: 9px; margin-bottom: 10px;
-  background: var(--accent-soft); color: var(--accent); font-weight: 800; font-size: 14px;
-  display: flex; align-items: center; justify-content: center;
-}
-.step3-title { font-size: 14.5px; font-weight: 800; margin-bottom: 4px; }
-.step3-sub { font-size: 12.5px; color: var(--muted); }
-.landing-trust { text-align: center; color: var(--muted); font-size: 13px; padding: 26px 20px 56px; }
-@media (max-width: 720px) { .steps3 { grid-template-columns: 1fr; } }
-
-/* ---- Phase 3: full 营销首页 sections ---------------------------------------- */
-.lsec { max-width: 1080px; margin: 0 auto; padding: 56px 24px 8px; }
-.lsec-alt {
-  max-width: none; background: var(--card); border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line); margin-top: 48px; padding: 56px 24px;
-}
-.lsec-alt > * { max-width: 1032px; margin-left: auto; margin-right: auto; }
-.lsec-h2 { font-size: clamp(22px, 3.4vw, 30px); font-weight: 900; letter-spacing: -.01em; text-align: center; }
-.lsec-lead { color: var(--muted); font-size: 15px; text-align: center; max-width: 58ch; margin: 10px auto 28px; }
-
-/* 示例报告 showcase — scroll-snap strip of real PDF pages */
-.sample-strip {
-  display: flex; gap: 16px; overflow-x: auto; padding: 6px 2px 14px;
-  scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch;
-}
-.sample-page {
-  flex: none; width: min(380px, 78vw); scroll-snap-align: center;
-  border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
-  background: #fff; box-shadow: var(--shadow); transition: transform .16s ease;
-}
-.sample-page:hover { transform: translateY(-3px); }
-.sample-page img { display: block; width: 100%; height: auto; }
-.sample-note { text-align: center; color: var(--muted); font-size: 13px; margin-top: 4px; }
-
-/* 数字可溯源 */
-.trace-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 36px; align-items: center; }
-.trace-grid .lsec-h2 { text-align: left; }
-.trace-points { list-style: none; margin: 18px 0 0; padding: 0; }
-.trace-points li { position: relative; padding-left: 26px; margin: 12px 0; font-size: 14.5px; color: var(--muted); }
-.trace-points li::before { content: "✓"; position: absolute; left: 0; top: 0; color: var(--green); font-weight: 800; }
-.trace-points strong { color: var(--ink); }
-.trace-foot { margin-top: 18px; font-size: 13.5px; color: var(--ink); font-weight: 600; }
-.trace-figure img {
-  width: 100%; height: auto; display: block;
-  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
-}
-@media (max-width: 860px) { .trace-grid { grid-template-columns: 1fr; } .trace-grid .lsec-h2 { text-align: center; } }
 
 /* 行业模板 chips */
 .chip-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
@@ -495,51 +406,11 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
   font-size: 13.5px; font-weight: 700; color: var(--ink);
   background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 8px 18px;
 }
-.chip-soon { color: var(--muted); border-style: dashed; font-weight: 600; }
 
-/* 企业大脑 trio */
-.brain3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-.brain3 .card p { margin: 0; color: var(--muted); font-size: 13.5px; }
-@media (max-width: 860px) { .brain3 { grid-template-columns: 1fr; } }
-
-/* 定价 */
-.pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; align-items: stretch; }
-.plan-flag {
-  position: absolute; top: -12px; left: 24px;
-  background: var(--accent); color: #fff; font-size: 12px; font-weight: 500;
-  border-radius: var(--radius-pill); padding: 4px 12px; white-space: nowrap;
-}
-.pricing-grid .plan-card { position: relative; }
-.plan-per { font-size: 13px; color: var(--muted); font-weight: 600; }
-.plan-sub { font-size: 13px; color: var(--muted); min-height: 2.6em; }
-.plan-points li { margin: 5px 0; }
-.plan-cta { margin-top: auto; }
-.pricing-note { text-align: center; color: var(--muted); font-size: 13.5px; margin-top: 18px; }
-
-/* 账户与套餐 (Phase 7, §3.8) */
-.plan-flag-current { background: var(--green); }
-.plan-card.current { border-color: var(--green); }
-.acct-plans .plan-card { position: relative; }
+/* inline form messages */
 .form-msg { margin: 10px 0 0; font-size: 13px; font-weight: 600; }
 .form-msg.ok { color: var(--green); }
 .form-msg.err { color: var(--red); }
-.acct-locked {
-  margin-top: 10px; padding: 10px 12px; border-radius: 10px;
-  background: var(--red-soft); color: var(--red); font-size: 13.5px; font-weight: 600;
-}
-.acct-sub-h { font-size: 14px; font-weight: 800; margin: 0 0 2px; }
-.acct-security { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 12px; }
-@media (max-width: 700px) { .acct-security { grid-template-columns: 1fr; } }
-.acct-security .ghost-btn { width: auto; padding: 9px 18px; }
-.acct-promise { background: rgba(43,107,242,.05); border: 1px solid rgba(43,107,242,.16); }
-.pay-panel {
-  margin-top: 12px; padding: 12px; border: 1px solid var(--line);
-  border-radius: 10px; background: var(--inset); font-size: 13.5px;
-}
-.fapiao-form {
-  margin-top: 14px; padding: 14px; border: 1px dashed var(--line);
-  border-radius: 10px; background: var(--inset);
-}
 
 /* 安全与隐私 */
 .sec-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
@@ -547,28 +418,9 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
   background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 14px 16px; font-size: 13.5px; font-weight: 600;
 }
-.lsec:not(.lsec-alt) .sec-item { background: var(--card); }
 
 /* FAQ */
 .faq { max-width: 720px; margin: 0 auto; }
-.faq-item {
-  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 0 18px; margin-bottom: 10px;
-}
-.faq-item summary {
-  cursor: pointer; list-style: none; font-weight: 700; font-size: 14.5px; padding: 14px 0;
-  display: flex; justify-content: space-between; align-items: center; gap: 12px;
-}
-.faq-item summary::-webkit-details-marker { display: none; }
-.faq-item summary::after { content: "+"; color: var(--muted); font-weight: 600; font-size: 18px; flex: none; }
-.faq-item[open] summary::after { content: "−"; }
-.faq-item p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
-
-/* final CTA */
-.cta-final { text-align: center; max-width: 640px; margin: 0 auto; padding: 64px 24px 72px; }
-.cta-final h2 { font-size: clamp(22px, 3.4vw, 30px); font-weight: 900; }
-.cta-final p { color: var(--muted); margin: 12px 0 4px; }
-.cta-final .run-btn { max-width: 320px; margin: 18px auto 0; }
 
 /* ===========================================================================
    FOOTER
@@ -706,8 +558,6 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
   border: none; background: var(--inset); color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer;
 }
 .file-rm:hover { background: var(--red-soft); color: var(--red); }
-.rn-quota { margin-top: 18px; }
-.rn-quota:empty { margin-top: 0; }
 .rn-live-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .run-feed {
   max-height: 380px; overflow-y: auto; border: 1px solid var(--line);
@@ -880,7 +730,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .rep-badge-monthly { color: #7c5cff; background: rgba(124,92,255,.12); }
 .rep-badge-custom { color: var(--amber); background: var(--amber-soft); }
 .rep-badge-import { color: var(--muted); background: var(--inset); }
-.rep-badge-device { color: #0d8a5f; background: rgba(13,138,95,.12); }  /* desktop/local run */
+  /* desktop/local run */
 .rep-date { flex: none; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .rep-actions { flex: none; display: flex; gap: 4px; }
 .rep-act {
@@ -903,322 +753,6 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
   .fb-comment { min-width: 100%; order: 5; }
   .rep-row { flex-wrap: wrap; row-gap: 6px; }
   .rep-main { flex-basis: 100%; }
-}
-
-/* ===========================================================================
-   ===========================================================================
-   FOUNDER SCOPE (内部工具) — the old dark dev theme, alive only in here.
-   The five machinery views are ports of the pre-redesign screens; their HTML
-   keeps the old class names, so these are the old rules scoped + re-tokened.
-   ===========================================================================
-   =========================================================================== */
-.founder-scope {
-  --bg: #0a0c11; --card: #13161d; --inset: #1b1e27; --inset-2: #1f2330;
-  --ink: #e8eaf1; --muted: #939aa8; --line: #262a36;
-  --accent: #7c83ff; --accent-2: #6a72f5; --accent-soft: rgba(124,131,255,.14);
-  --accent-text: #aab0ff;
-  --green: #34d399; --amber: #fbbf24; --red: #f87171;
-  --shadow: 0 1px 2px rgba(0,0,0,.45), 0 14px 36px rgba(0,0,0,.5);
-  /* dark values for the redesign's new shared tokens, so the customer restyle
-     never bleeds light borders/tracks/shadows into the admin theme. */
-  --line-2: #2f3442; --border: #262a36; --muted-2: #7c8494; --ink-2: #c7ccd8;
-  --track: #262a36; --red-2: #f87171; --shadow-lift: 0 1px 2px rgba(0,0,0,.45), 0 16px 40px rgba(0,0,0,.55);
-  background: var(--bg); color: var(--ink);
-  min-height: calc(100vh - 60px);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", Helvetica, Arial, sans-serif;
-}
-.founder-inner { max-width: 980px; margin: 0 auto; padding: 26px 24px 64px; }
-.founder-banner {
-  display: flex; align-items: center; gap: 10px; margin-bottom: 22px;
-  font-size: 12px; font-weight: 700; color: var(--muted);
-  border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 7px 14px;
-  width: fit-content;
-}
-.founder-banner .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
-
-.founder-scope .detail-h { font-size: 25px; font-weight: 700; letter-spacing: -.02em; margin: 0 0 6px; }
-.founder-scope .detail-lead { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
-.founder-scope .detail-section { margin-bottom: 28px; }
-.founder-scope .block-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--muted); margin-bottom: 12px; }
-.founder-scope .section-hint { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
-.founder-scope .muted { color: var(--muted); font-size: 13px; }
-.founder-scope code { background: var(--inset); border: none; padding: 2px 6px; border-radius: 5px; font-size: 13px; color: var(--ink); }
-.founder-scope .form-error { color: var(--red); }
-.founder-scope .beta-badge {
-  display: inline-block; vertical-align: middle; margin-left: 9px; transform: translateY(-3px);
-  font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;
-  color: var(--accent-text); background: var(--accent-soft);
-  border: 1px solid rgba(124,131,255,.35); border-radius: 999px; padding: 3px 9px;
-}
-
-/* buttons / inputs (dark) */
-.founder-scope .run-btn { background: var(--accent); color: #fff; }
-.founder-scope .run-btn:hover { background: var(--accent-2); box-shadow: 0 8px 26px rgba(124,131,255,.35); }
-.founder-scope .run-btn:disabled { background: #3a3f63; color: #aab; }
-.founder-scope .ghost-btn { border: 1px solid var(--line); background: var(--inset); color: var(--muted); }
-.founder-scope .ghost-btn:hover { border-color: var(--red); color: var(--red); }
-.founder-scope .copy-btn {
-  border: 1px solid var(--line); background: var(--inset); color: var(--ink);
-  border-radius: 8px; padding: 7px 14px; font: inherit; font-weight: 600; cursor: pointer; font-size: 13px;
-}
-.founder-scope .copy-btn:hover { border-color: var(--accent); color: var(--accent-text); }
-.founder-scope .field-input, .founder-scope .inline-form input, .founder-scope textarea {
-  background: var(--inset); color: var(--ink); border: 1px solid var(--line);
-}
-.founder-scope .field-input::placeholder, .founder-scope .inline-form input::placeholder,
-.founder-scope textarea::placeholder { color: #6b7180; }
-.founder-scope .field-input:focus, .founder-scope .inline-form input:focus, .founder-scope textarea:focus {
-  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.founder-scope .inline-form { display: flex; gap: 8px; margin-top: 10px; }
-.founder-scope .inline-form.stacked { flex-direction: column; }
-.founder-scope .inline-form input { flex: 1; min-width: 0; border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 13px; }
-.founder-scope .inline-form button {
-  border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 8px 14px;
-  font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap;
-}
-.founder-scope .inline-form button:hover { background: var(--accent-2); }
-
-/* meters (dark) */
-.founder-scope .meter { height: 10px; background: var(--inset); }
-.founder-scope .meter-fill.ok { background: var(--green); }
-.founder-scope .meter-fill.warning { background: var(--amber); }
-.founder-scope .meter-fill.exceeded { background: var(--red); }
-
-/* team — agent cards */
-.founder-scope .agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
-.founder-scope .agent-grid-ceo { grid-template-columns: minmax(240px, 360px); }
-.founder-scope .agent-card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: var(--card); }
-.founder-scope .agent-card.ceo { border-color: rgba(124,131,255,.35); background: var(--accent-soft); }
-.founder-scope .agent-card-top { display: flex; align-items: center; gap: 9px; margin-bottom: 3px; }
-.founder-scope .node-dot { width: 10px; height: 10px; border-radius: 50%; background: #4b5160; flex: none; }
-.founder-scope .agent-name { font-weight: 700; font-size: 15px; }
-.founder-scope .agent-role { color: var(--muted); font-size: 13px; }
-.founder-scope .agent-meta { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.founder-scope .agent-reports { margin-top: 11px; font-size: 12px; color: var(--muted); }
-.founder-scope .chip { font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--inset); color: var(--muted); }
-.founder-scope .chip.model { background: var(--accent-soft); color: var(--accent-text); }
-.founder-scope .model-select {
-  border: 1px solid var(--line); border-radius: 8px; padding: 7px 28px 7px 10px;
-  font: inherit; font-size: 12.5px; font-weight: 600; background-color: var(--inset); color: var(--ink);
-  cursor: pointer; appearance: none; -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239096a3' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 9px center;
-}
-.founder-scope .model-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.founder-scope .model-select:disabled { opacity: .5; cursor: progress; }
-.founder-scope .agent-meta .model-select { flex: 1; min-width: 0; }
-
-/* token manager (成本控制台) */
-.founder-scope .tk-overall { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
-.founder-scope .tk-big { font-size: 32px; font-weight: 800; letter-spacing: -.02em; }
-.founder-scope .tk-of { color: var(--muted); font-size: 15px; }
-.founder-scope .tk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
-.founder-scope .budget-item { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; margin-bottom: 8px; background: var(--inset); }
-.founder-scope .budget-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.founder-scope .budget-name { font-weight: 700; font-size: 13px; word-break: break-word; }
-.founder-scope .budget-badge { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; text-transform: uppercase; letter-spacing: .3px; }
-.founder-scope .badge-ok { background: rgba(52,211,153,.16); color: var(--green); }
-.founder-scope .badge-warning { background: rgba(251,191,36,.16); color: var(--amber); }
-.founder-scope .badge-exceeded { background: rgba(248,113,113,.16); color: var(--red); }
-.founder-scope .budget-vals { font-size: 11px; color: var(--muted); margin: 6px 0; }
-.founder-scope .budget-rm { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
-.founder-scope .budget-rm:hover { color: var(--red); }
-.founder-scope .token-warnings {
-  background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.32); color: #f3cd76;
-  border-radius: 9px; padding: 10px 12px; font-size: 12.5px; margin-bottom: 14px;
-}
-.founder-scope .token-warnings div { margin: 2px 0; }
-
-/* models & pricing */
-.founder-scope .fn-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
-.founder-scope .fn-tab {
-  display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: var(--inset);
-  color: var(--muted); border-radius: 999px; padding: 8px 15px; font: inherit; font-weight: 700; font-size: 13px;
-  cursor: pointer; transition: all .15s ease;
-}
-.founder-scope .fn-tab:hover { border-color: var(--accent); color: var(--accent-text); }
-.founder-scope .fn-tab.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.founder-scope .fn-tab-n { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: rgba(255,255,255,.14); color: inherit; }
-.founder-scope .fn-tab:not(.on) .fn-tab-n { background: var(--accent-soft); color: var(--accent-text); }
-.founder-scope .fn-lead { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 0 0 22px; }
-.founder-scope .provider-group { margin-bottom: 30px; }
-.founder-scope .provider-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
-.founder-scope .provider-name { font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
-.founder-scope .provider-count { font-size: 12px; color: var(--muted); font-weight: 600; }
-.founder-scope .model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
-.founder-scope .model-card {
-  display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; padding: 20px;
-  background: var(--card); transition: border-color .18s ease, transform .18s ease, box-shadow .2s ease;
-}
-.founder-scope .model-card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 14px 34px rgba(0,0,0,.42); }
-.founder-scope .model-card.clickable { cursor: pointer; text-align: left; }
-.founder-scope .mc-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 9px; }
-.founder-scope .mc-name { font-size: 18px; font-weight: 800; letter-spacing: -.02em; }
-.founder-scope .mc-head-chips { display: flex; align-items: center; gap: 6px; flex: none; }
-.founder-scope .mc-tier { flex: none; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--accent-text); background: var(--accent-soft); border-radius: 999px; padding: 4px 10px; }
-.founder-scope .mc-approx { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--amber); background: rgba(251,191,36,.14); border-radius: 999px; padding: 3px 8px; }
-.founder-scope .mc-live { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--green); background: rgba(52,211,153,.14); border-radius: 999px; padding: 3px 8px; }
-.founder-scope .mc-id { align-self: flex-start; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); background: var(--inset); border: 1px solid var(--line); border-radius: 7px; padding: 3px 8px; margin-bottom: 13px; }
-.founder-scope .mc-blurb { color: var(--muted); font-size: 13.5px; line-height: 1.5; margin: 0 0 16px; }
-.founder-scope .mc-prices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: auto; }
-.founder-scope .mc-prices.one { grid-template-columns: 1fr; }
-.founder-scope .mc-price { border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; background: var(--inset); }
-.founder-scope .mc-price-val { display: block; font-size: 20px; font-weight: 800; letter-spacing: -.02em; color: var(--ink); }
-.founder-scope .mc-price-label { display: block; font-size: 11.5px; color: var(--muted); margin-top: 3px; }
-.founder-scope .mc-ctx { display: flex; align-items: center; justify-content: space-between; margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--line); }
-.founder-scope .mc-ctx-label { font-size: 12.5px; color: var(--muted); }
-.founder-scope .mc-ctx-val { font-size: 13px; font-weight: 700; color: var(--ink); }
-.founder-scope .models-foot { color: var(--muted); font-size: 12px; margin-top: 22px; }
-.founder-scope .md-back {
-  display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--inset);
-  color: var(--muted); border-radius: 8px; padding: 7px 13px; font: inherit; font-weight: 600; font-size: 13px;
-  cursor: pointer; margin-bottom: 18px; transition: all .15s ease;
-}
-.founder-scope .md-back:hover { border-color: var(--accent); color: var(--accent-text); }
-.founder-scope .md-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 6px; }
-.founder-scope .md-id { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; color: var(--muted); background: var(--inset); border: 1px solid var(--line); border-radius: 7px; padding: 3px 9px; }
-.founder-scope .md-specs { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.founder-scope .md-spec { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 16px; background: var(--card); }
-.founder-scope .md-k { font-size: 13px; color: var(--muted); font-weight: 600; flex: none; }
-.founder-scope .md-v { font-size: 13.5px; color: var(--ink); font-weight: 600; text-align: right; }
-.founder-scope .md-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: middle; }
-.founder-scope .md-dot.live { background: var(--green); }
-
-/* fusion */
-.founder-scope .fusion-presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-.founder-scope .fusion-preset {
-  border: 1px solid var(--line); background: var(--inset); color: var(--muted);
-  border-radius: 999px; padding: 7px 16px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
-}
-.founder-scope .fusion-preset:hover { border-color: var(--accent); color: var(--accent-text); }
-.founder-scope .fusion-preset.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
-.founder-scope .fusion-models { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-bottom: 16px; }
-.founder-scope .fusion-chip {
-  display: inline-flex; align-items: center; gap: 8px;
-  border: 1px solid var(--accent); background: var(--accent-soft); color: var(--ink);
-  border-radius: 999px; padding: 7px 8px 7px 14px; font-size: 13px; font-weight: 700;
-}
-.founder-scope .fc-rm {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 19px; height: 19px; border: none; border-radius: 50%;
-  background: rgba(255,255,255,.08); color: var(--ink); font-size: 15px; line-height: 1; cursor: pointer;
-}
-.founder-scope .fc-rm:hover { background: var(--red); color: #fff; }
-.founder-scope .fusion-add {
-  border: 1px dashed var(--line); border-radius: 999px; padding: 8px 30px 8px 14px;
-  font: inherit; font-size: 13px; font-weight: 700; color: var(--accent-text);
-  background-color: transparent; cursor: pointer; appearance: none; -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239096a3' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 11px center;
-}
-.founder-scope .fusion-addfull { font-size: 12px; color: var(--muted); font-weight: 600; padding: 7px 4px; }
-.founder-scope .fusion-fuse-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.founder-scope .fusion-fuse-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.founder-scope .fusion-fuser {
-  border: 1px solid var(--line); border-radius: 9px; padding: 8px 30px 8px 12px;
-  font: inherit; font-size: 13px; font-weight: 600; background-color: var(--inset); color: var(--ink);
-  cursor: pointer; appearance: none; -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239096a3' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 10px center;
-}
-.founder-scope .fusion-prompt {
-  width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 14px;
-  font: inherit; font-size: 15px; resize: vertical; color: var(--ink); background: var(--inset); min-height: 96px;
-}
-.founder-scope .fusion-compose .run-btn { width: auto; padding: 11px 26px; margin-top: 12px; }
-.founder-scope .fusion-running { display: flex; align-items: center; gap: 12px; margin-top: 18px; color: var(--muted); font-size: 14px; font-weight: 600; }
-.founder-scope .spinner { border-color: var(--line); border-top-color: var(--accent); }
-.founder-scope .fusion-final { border: 1px solid rgba(124,131,255,.42); background: rgba(124,131,255,.07); border-radius: 14px; padding: 20px; }
-.founder-scope .fusion-final.empty { border-color: var(--line); background: var(--inset); }
-.founder-scope .ff-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-.founder-scope .ff-title { font-size: 16px; font-weight: 800; letter-spacing: -.01em; color: var(--accent-text); flex: none; }
-.founder-scope .ff-by { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.founder-scope .fusion-billing { margin-top: 12px; font-size: 13px; color: var(--muted); }
-.founder-scope .fusion-billing strong { color: var(--ink); }
-.founder-scope .fusion-answers { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
-.founder-scope .fusion-answer { border: 1px solid var(--line); border-radius: 12px; padding: 15px; background: var(--card); }
-.founder-scope .fusion-answer.failed { opacity: .75; }
-.founder-scope .fa-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 9px; }
-.founder-scope .fa-label { font-size: 14px; font-weight: 800; }
-.founder-scope .fa-state { flex: none; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; border-radius: 999px; padding: 3px 9px; }
-.founder-scope .fa-state.ok { color: var(--green); background: rgba(52,211,153,.14); }
-.founder-scope .fa-state.bad { color: var(--red); background: rgba(248,113,113,.14); }
-.founder-scope .fr-text { font-size: 13.5px; max-height: 300px; overflow-y: auto; }
-.founder-scope .fr-error { color: var(--red); font-size: 13px; font-weight: 600; }
-.founder-scope .report-body { font-size: 15px; line-height: 1.6; color: #cdd2dd; }
-.founder-scope .report-body h1, .founder-scope .report-body h2, .founder-scope .report-body h3 { color: var(--ink); }
-.founder-scope .report-body strong { color: var(--ink); }
-.founder-scope .report-body code { background: var(--inset); }
-
-/* unified API dashboard */
-.founder-scope .dash { margin-top: 18px; border: 1px solid var(--line); border-radius: 14px; padding: 20px; background: var(--card); }
-.founder-scope .dash-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
-.founder-scope .dash-name { font-size: 18px; font-weight: 800; letter-spacing: -.01em; }
-.founder-scope .dash-key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); margin-top: 3px; }
-.founder-scope .dash-balance { text-align: right; flex: none; }
-.founder-scope .dash-bal-val { display: block; font-size: 26px; font-weight: 800; letter-spacing: -.02em; color: var(--green); }
-.founder-scope .dash-bal-val.low { color: var(--red); }
-.founder-scope .dash-bal-label { font-size: 11px; color: var(--muted); }
-.founder-scope .dash-stats { display: flex; align-items: center; gap: 26px; padding: 16px 2px 0; flex-wrap: wrap; }
-.founder-scope .dash-stat { display: flex; flex-direction: column; }
-.founder-scope .ds-val { font-size: 18px; font-weight: 800; color: var(--ink); }
-.founder-scope .ds-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
-.founder-scope .dash-refresh {
-  margin-left: auto; border: 1px solid var(--line); background: var(--inset); color: var(--ink);
-  border-radius: 8px; padding: 7px 14px; font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer;
-}
-.founder-scope .dash-refresh:hover { border-color: var(--accent); color: var(--accent-text); }
-.founder-scope .dash-topup { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--inset); }
-.founder-scope .dash-topup-label { display: block; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--muted); margin-bottom: 10px; }
-.founder-scope .dash-topup-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.founder-scope .topup-quick { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 8px 14px; font: inherit; font-weight: 700; font-size: 13px; cursor: pointer; }
-.founder-scope .topup-quick:hover { border-color: var(--accent); color: var(--accent-text); }
-.founder-scope .topup-form { margin-top: 0; flex: 1; min-width: 180px; }
-.founder-scope .pay-panel { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--inset); }
-.founder-scope .shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.founder-scope .shelf-item {
-  display: flex; align-items: center; gap: 11px; cursor: pointer;
-  border: 1px solid var(--line); border-radius: 11px; padding: 11px 13px; background: var(--card);
-}
-.founder-scope .shelf-item:hover { border-color: var(--accent); }
-.founder-scope .shelf-item.on { border-color: var(--accent); background: var(--accent-soft); }
-.founder-scope .shelf-item input { flex: none; width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; }
-.founder-scope .shelf-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.founder-scope .shelf-name { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
-.founder-scope .shelf-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.founder-scope .shelf-price { flex: none; text-align: right; font-size: 14px; font-weight: 800; color: var(--ink); }
-.founder-scope .shelf-price-label { display: block; font-size: 10px; font-weight: 600; color: var(--muted); }
-.founder-scope .live-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4b5160; }
-.founder-scope .live-dot.live { background: var(--green); box-shadow: 0 0 0 3px rgba(52,211,153,.16); }
-.founder-scope .dash-group-all {
-  background: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 11px;
-  font: inherit; font-size: 12px; font-weight: 600; color: var(--accent-text); cursor: pointer;
-}
-.founder-scope .dash-group-all:hover { border-color: var(--accent); background: var(--accent-soft); }
-.founder-scope .dash-editor { margin-top: 4px; }
-.founder-scope .dash-editor .provider-group { margin-bottom: 22px; }
-.founder-scope .dash-save-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 12px; }
-.founder-scope .dash-save-bar .run-btn { width: auto; margin-top: 0; padding: 11px 22px; }
-.founder-scope .store-summary { font-size: 13px; color: var(--muted); }
-.founder-scope .store-summary #dashModelCount { color: var(--accent-text); font-weight: 800; font-size: 15px; }
-.founder-scope .dash-save-msg { margin: 12px 0 0; font-size: 13px; font-weight: 600; }
-.founder-scope .dash-save-msg.ok { color: var(--green); }
-.founder-scope .dash-save-msg.err { color: var(--red); }
-.founder-scope .dash-usage { width: 100%; border-collapse: collapse; font-size: 13px; }
-.founder-scope .dash-usage th { text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.founder-scope .dash-usage td { padding: 9px 10px; border-bottom: 1px solid var(--line); color: #c2c7d2; }
-.founder-scope .dash-usage tr:last-child td { border-bottom: none; }
-.founder-scope .dash-usage code { background: none; padding: 0; font-size: 12px; }
-.founder-scope .pill-running { background: rgba(251,191,36,.15); color: var(--amber); }
-.founder-scope .pill-done { background: rgba(52,211,153,.15); color: var(--green); }
-.founder-scope .pill-error { background: rgba(248,113,113,.15); color: var(--red); }
-.founder-scope .pill-idle { background: rgba(255,255,255,.06); color: var(--muted); }
-
-@media (max-width: 720px) {
-  .founder-inner { padding: 20px 16px 48px; }
-  .founder-scope .fusion-answers { grid-template-columns: 1fr; }
-  .founder-scope .fusion-compose .run-btn, .founder-scope .dash-save-bar .run-btn { width: 100%; }
 }
 
 /* ===========================================================================
@@ -1273,14 +807,6 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 /* Segmented toggle (mockup: a grey track holding pills, active = white/filled).
    Used by the Fusion tier toggle + the schedule frequency picker in later phases.
    .seg is the track; .seg-pill the options. */
-.seg { display: inline-flex; gap: 4px; background: var(--inset); padding: 4px; border-radius: var(--radius-pill); }
-.seg-pill {
-  border: none; background: none; border-radius: var(--radius-pill); cursor: pointer;
-  padding: 8px 20px; font: inherit; font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap;
-  transition: all .15s ease;
-}
-.seg-pill.on { background: #fff; color: var(--accent); box-shadow: 0 1px 2px rgba(16,24,40,.08); }
-.seg-pill.on.filled { background: var(--accent); color: #fff; box-shadow: none; }
 .sch-grid { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .sch-grid[hidden] { display: none !important; } /* hidden attr must beat display:flex */
 .sch-grid .ob-select, .sch-grid .field-input { width: auto; min-width: 110px; }
@@ -1388,12 +914,6 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .wb-card-cta .ghost-btn { width: auto; margin: 0; padding: 8px 16px; }
 
 /* ---- D3 upsell: the Monday-ritual preview ------------------------------------ */
-.ritual-preview {
-  border: 1.5px dashed var(--line); border-radius: 12px; padding: 16px;
-  background: var(--inset); margin-top: 12px;
-}
-.ritual-line { display: flex; align-items: center; gap: 10px; font-size: 13.5px; padding: 7px 0; }
-.ritual-ico { flex: none; }
 @media (max-width: 640px) {
   .sch-job-acts { margin-left: 0; width: 100%; justify-content: flex-end; }
   .wb-hero .run-btn { width: 100%; }
@@ -1462,8 +982,8 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 }
 
 /* ===========================================================================
-   Public Fusion chat (views/fusion.js) — the "Consensus" landing. Light theme,
-   scoped under .fusion-page so it never touches the dark founder Fusion view.
+   Fusion chat (views/fusion.js) — the "Consensus" layout. Scoped under
+   .fusion-page.
    The ask box is the hero; the signature is the CONSENSUS STACK (model voices →
    one verified fused answer). Primary accent stays blue; green/amber are the
    已核验 / 已纠正 semantic signals only.
@@ -1481,17 +1001,14 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .fusion-page.signed-in.conversing .fusion-main {
   display: flex; flex-direction: column; height: calc(100vh - 150px); min-height: 440px;
 }
-.fusion-splash-cta { margin: 18px 0 4px; }
 .fusion-splash-btn {
   border: none; background: var(--accent); color: #fff; border-radius: 999px;
   padding: 11px 26px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
 }
 .fusion-splash-btn:hover { background: var(--accent-2); }
-.fusion-example-static { cursor: default; }
-.fusion-example-static:hover { border-color: var(--line); color: var(--muted); }
 .fusion-loading { text-align: center; padding: 48px 0; }
 
-/* the anonymous free-quota login gate (replaces the composer once spent) */
+/* the sign-in card (logged out) and the no-models notice (replaces the composer) */
 .fusion-gate {
   text-align: center; background: var(--card); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 22px 18px; box-shadow: var(--shadow);
@@ -1499,6 +1016,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 }
 .fusion-gate-title { font-size: 17px; font-weight: 800; color: var(--ink); margin: 0 0 4px; }
 .fusion-gate-sub { font-size: 14px; color: var(--muted); margin: 0 0 14px; }
+.fusion-gate-alt { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
 
 /* the rail */
 .fusion-rail { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 14px; padding-top: 8px; }
@@ -1940,26 +1458,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 #miNav .wf-tab:hover { border-color: var(--accent); color: var(--accent); }
 
 /* ===========================================================================
-   founder/analytics.js — 数据/经营分析 (dark founder scope; reuses .meter)
-   =========================================================================== */
-.founder-scope .an-row { margin-bottom: 12px; }
-.founder-scope .an-row-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; }
-.founder-scope .an-row-n { font-weight: 700; font-variant-numeric: tabular-nums; }
-.founder-scope .an-stat { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 12px; }
-.founder-scope .an-big { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.founder-scope .an-bars { display: flex; align-items: flex-end; gap: 2px; height: 60px; margin-top: 6px; }
-.founder-scope .an-bar { flex: 1; min-width: 2px; min-height: 2px; background: var(--accent); border-radius: 2px 2px 0 0; opacity: .85; }
-.founder-scope .an-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.founder-scope .an-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-.founder-scope .an-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
-.founder-scope .an-td-bar { width: 48%; }
-.founder-scope .an-td-n { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
-.founder-scope .an-split { display: flex; gap: 28px; flex-wrap: wrap; }
-.founder-scope .an-split > div { display: flex; flex-direction: column; }
-.founder-scope .an-split .muted { font-size: 12px; }
-
-/* ===========================================================================
-   MARKETING LANDING ("/") — views/landing.js. Self-contained, scoped to .lp so
+   LANDING ("/") — views/landing.js. Self-contained, scoped to .lp so
    it never bleeds into the app. Recreated from the Tangent AI design handoff
    (Geist + blue #2b6bf2, white with two dark bands). The shared topbar/footer are
    hidden on this route (body.landing-mode); the page renders its own nav + footer.

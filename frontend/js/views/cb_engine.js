@@ -90,7 +90,7 @@ async function mountForm(el, ctx, kind) {
     <section class="card cbf-sched">
       <h2>定时自动核验并发送</h2>
       <p class="muted">用上面选好的文件，按周期自动核验并把报告送达邮箱 / 企业微信 —
-        企业版专属，催收类不在此列（绝不自动发送给客户）。</p>
+        催收类不在此列（绝不自动发送给客户）。</p>
       <div class="cbf-sched-grid">
         <label class="field"><span class="field-label">任务名称</span>
           <input id="cbSchName" class="field-input" type="text" value="${esc(cfg.label)}"></label>

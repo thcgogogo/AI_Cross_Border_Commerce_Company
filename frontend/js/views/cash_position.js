@@ -69,15 +69,11 @@ async function mountDashboard(el, ctx, base) {
   const $ = (id) => el.querySelector("#" + id);
   let pollTimer = null;
 
-  const [setRes, histRes, plansRes] = await Promise.allSettled([
-    api.getCashSettings(), api.getCashHistory(), api.getPlans(),
+  const [setRes, histRes] = await Promise.allSettled([
+    api.getCashSettings(), api.getCashHistory(),
   ]);
   const settings = (setRes.status === "fulfilled" && setRes.value) || {};
   const history = (histRes.value && histRes.value.reports) || [];
-  const plans = (plansRes.value && plansRes.value) || {};
-  const curCode = (plans.current && plans.current.plan_code) || "free";
-  const curRow = (plans.plans || []).find((p) => p.code === curCode) || {};
-  const hasFeature = ((curRow.features) || []).includes("cash_position");
 
   const assume = settings.assumptions || {};
   const manual = settings.manual_inputs || {};
@@ -91,10 +87,7 @@ async function mountDashboard(el, ctx, base) {
 
   // ---- data-completeness banner -------------------------------------------
   const missing = dc.missing || [];
-  if (!hasFeature) {
-    $("cpBanner").innerHTML = `<div class="audit-banner"><div class="ab-title">基础版及以上功能</div>
-      <p>升级后即可基于你的对账数据看清「真正能动用多少、还能撑多久」。<a href="/account" data-nav>查看套餐 →</a></p></div>`;
-  } else if (!latest) {
+  if (!latest) {
     $("cpBanner").innerHTML = `<div class="audit-banner"><div class="ab-title">先算一次</div>
       <p>设置好假设后点「立即计算」，即可得到你的现金位置与资金跑道。还没对账？
         <a href="/cross-border/recon" data-nav>先去回款核对 →</a></p></div>`;
@@ -247,11 +240,10 @@ async function mountDashboard(el, ctx, base) {
     btn.disabled = false; btn.textContent = "保存";
   }
   $("cpEditBtn").addEventListener("click", () => toggleEditor($("cpEditor").hidden));
-  if (hasFeature && !latest) toggleEditor(true);   // first-time: open the editor
+  if (!latest) toggleEditor(true);   // first-time: open the editor
 
   // ---- 立即计算 -----------------------------------------------------------
   $("cpRun").addEventListener("click", async () => {
-    if (!hasFeature) { ctx.navigate("/account"); return; }
     const btn = $("cpRun"); btn.disabled = true; btn.textContent = "计算中…";
     try {
       const res = await api.startCash();
@@ -275,7 +267,7 @@ async function mountDashboard(el, ctx, base) {
   });
 
   // ---- Phase 2: interactive affordability solver + scenarios (synchronous, no run) -------
-  if (hasFeature) renderInteractive();
+  renderInteractive();
 
   function renderInteractive() {
     const solve = $("cpSolve"); const scen = $("cpScenario");
