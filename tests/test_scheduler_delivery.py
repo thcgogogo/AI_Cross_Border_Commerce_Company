@@ -344,8 +344,10 @@ def test_crossborder_scheduled_job_runs_and_delivers(
     store = _make_account("cb@corp.com")
     monkeypatch.setattr(app, "CUSTOMERS", store)
 
-    updir = tmp_path / "cbfiles"
-    updir.mkdir()
+    # Where /api/crossborder/<kind>/schedule pins files (a fire reads nothing else).
+    updir = tmp_path / "cbsched-root" / "cbsched" / str(cid) / "0123456789abcdef"
+    updir.mkdir(parents=True)
+    monkeypatch.setattr(app, "UPLOAD_DIR", str(tmp_path / "cbsched-root"))
 
     def role_file(name, header, row):
         p = str(updir / name)

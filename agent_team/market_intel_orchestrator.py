@@ -9,7 +9,7 @@ driver only slices the shared pool to ONE customer and words the prose:
   1. PERSONALIZE  market_intel_engine.personalize_for_watchlist filters the recency-gated
                   pool to this watchlist, assigns 【N】 anchors, and builds the masthead +
                   the date-sorted 截止日期 table + the 数据来源 table (all deterministic, NO LLM).
-  2. WRITE        ONE writer LLM call returns prose for 今日要点/政策/成本/需求/竞争态势 (JSON), which
+  2. WRITE        The writer or council returns prose for 今日要点/政策/成本/需求/竞争态势 (JSON), which
                   Python drops into a deterministic 8-section skeleton. A complete
                   deterministic fallback is used if the call fails / returns bad JSON.
   3. AUDIT        a deterministic 【N】 anchor-integrity check (Python): any anchor the writer
@@ -29,6 +29,7 @@ from . import (config, market_intel_engine, metrics_store, verification,
 _ANCHOR_NUM_RE = re.compile(r"【\s*(\d+)\s*】")   # captures the integer inside 【N】
 from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
+from .workflow_fusion import step_options, workflow_router
 
 _NARRATIVE_KEYS = ("highlights", "policy", "cost", "demand", "competition")
 
@@ -59,7 +60,8 @@ class MarketIntelOrchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = ModelRouter(cost_listener=_tally)
+            self.llm = workflow_router("market_intel", company_id, run_id, memory=memory,
+                                       cost_listener=_tally, legacy_factory=ModelRouter)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -71,12 +73,12 @@ class MarketIntelOrchestrator:
             self.memory.log("ceo", "市场情报团队已就位，正在为本店生成跨境市场情报日报。",
                             type="thinking")
             p = self._personalize()                      # deterministic slice + anchors
-            final = self._write_report(p)                # one LLM call + assemble + audit
+            final = self._write_report(p)
             # Section 8 lives in the report BODY (a markdown table) — set EMPTY structured
             # sources so the shared PDF renderer skips its own table (no double / no banner).
             self.memory.set_sources([], "ok")
-            self.memory.set_final_report(final)
             self._persist(p, final)
+            self.memory.set_final_report(final)
             self.memory.log("ceo", "跨境市场情报日报已生成。", type="success")
             self._finish_run(RUN_SUCCEEDED)
         except ValueError as e:
@@ -110,21 +112,37 @@ class MarketIntelOrchestrator:
 
     # ----------------------------------------------------------------------
     def _write_report(self, p):
-        """One writer call for the four narrative sections (JSON), assembled into the
+        """Generate five narrative sections (JSON), assembled into the
         fixed 8-section skeleton with the deterministic tables. Falls back to the
         engine's deterministic prose if the call fails or returns bad JSON."""
         det = p.get("det_sections") or {}
         narrative = dict(det)   # start from the deterministic baseline
+        def valid_narrative(raw):
+            try:
+                obj = json.loads(raw)
+            except (TypeError, ValueError):
+                return False
+            if not isinstance(obj, dict) or not all(isinstance(obj.get(k), str)
+                    and obj[k].strip() for k in _NARRATIVE_KEYS):
+                return False
+            used = {int(n) for k in _NARRATIVE_KEYS for n in _ANCHOR_NUM_RE.findall(obj[k])}
+            return bool(used) and used <= p["anchor_set"]
+
+        checked = False
         try:
+            if getattr(self.llm, "fusion_enabled", False) and not p.get("anchor_set"):
+                raise ValueError("本期缺少可核验的来源")
             raw = self.llm.complete(
                 system_prompt=config.market_intel_writer()["system_prompt"],
                 user_content=self._writer_prompt(p),
                 model=config.market_intel_writer_model(),
                 effort=config.market_intel_writer().get("effort", "low"),
                 max_tokens=config.market_intel_writer().get("max_tokens", 6000),
+                **step_options(self.llm, "market_intel.report", valid_narrative),
                 web_search=False,   # collection already happened; never search at write time
             )
             parsed = _extract_json_object(raw)
+            checked = True
             for k in _NARRATIVE_KEYS:
                 v = (parsed.get(k) or "").strip() if isinstance(parsed, dict) else ""
                 if v:
@@ -138,6 +156,8 @@ class MarketIntelOrchestrator:
         prose_blob = "\n".join(narrative.get(k, "") for k in _NARRATIVE_KEYS)
         used = {int(m) for m in _ANCHOR_NUM_RE.findall(prose_blob)}
         orphans = sorted(used - anchor_set)
+        if getattr(self.llm, "fusion_enabled", False):
+            self.memory.record_workflow_check("source_anchors", "passed" if checked else "not_checked")
         warning = ""
         if orphans:
             warning = verification.build_audit_warning(
@@ -198,6 +218,8 @@ class MarketIntelOrchestrator:
                 self.company_id, self.run_id, payload,
                 account_id=self.account_id, period_label=self.period_label)
         except Exception as e:
+            if getattr(self.llm, "fusion_enabled", False):
+                raise
             self.memory.log("ceo", f"跨境市场情报日报保存时出现问题（{e}）。", type="info")
 
     def _finish_run(self, status):

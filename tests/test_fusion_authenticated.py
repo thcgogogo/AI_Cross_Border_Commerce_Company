@@ -950,3 +950,28 @@ def test_handoff_empty_conversation_rejected(env, monkeypatch):
     cid = _create_convo(client)                 # created, but no turns yet
     r = client.post(f"/api/fusion/conversations/{cid}/handoff")
     assert r.status_code == 400
+
+
+def test_council_agent_executes_one_file_and_rejects_replayed_request(env, monkeypatch):
+    monkeypatch.setenv("FUSION_WORKFLOWS", "fusion_agent")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    calls = []
+
+    def select(model, messages, **opts):
+        calls.append(model)
+        answer = ({"answer": "Ready"} if "Tool observation for" in str(messages[-1]["content"])
+                  else {"tool": "create_excel_workbook", "arguments": {
+                      "title": "Book", "sheets": [{"name": "S", "rows": [[10]]}]}})
+        return {"text": json.dumps(answer), "input_tokens": 9, "output_tokens": 3}
+
+    monkeypatch.setattr(app.providers, "gateway_chat", select)
+    client = _client_for(env["store"], A_EMAIL)
+    data = {"agent": True, "models": ["deepseek-v4-flash"], "text": "Create a workbook",
+            "request_id": "unique-client-turn"}
+    first = client.post("/api/fusion/chat", json=data)
+    assert first.status_code == 200, first.get_data(as_text=True)
+    body = first.get_json()
+    assert len(body["files"]) == 1 and body["fused"]["text"] == "Ready"
+    repeat = client.post("/api/fusion/chat", json=data)
+    assert repeat.status_code == 409 and repeat.get_json()["conversation_id"] == body["conversation_id"]
+    assert len(calls) == 2

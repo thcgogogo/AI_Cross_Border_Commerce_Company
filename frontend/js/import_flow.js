@@ -194,6 +194,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
     let headline;
     if (job.status === "running") headline = `正在导入… ${job.done} / ${job.total} 个文件`;
+    else if (job.status === "error") headline = "导入未全部完成，请检查出错的文件。";
     else if (job.status === "stopped_budget") headline = "导入提前结束，已记住的部分仍然有效。";
     else headline = "✅ 导入完成 — 历史已记入企业大脑。";
     box.innerHTML = `

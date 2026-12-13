@@ -18,11 +18,14 @@ import { state, loadIndustries } from "../state.js";
 import { esc, fmtNum, pageHead, skeleton, skeletonCard, statTile, sparklineSVG, tabsHTML } from "../components.js";
 import { mountImportFlow } from "../import_flow.js";
 
+import { renderExperienceTab } from "./experience.js";
+
 const TABS = [
   { key: "profile", label: "公司档案" },
   { key: "kpi", label: "指标定义" },
   { key: "glossary", label: "术语表" },
   { key: "prefs", label: "报告偏好" },
+  { key: "experience", label: "经验学习" },
   { key: "brand", label: "品牌" },
   { key: "import", label: "历史数据导入" },
 ];
@@ -73,6 +76,7 @@ export function mount(el, ctx) {
       kpi: renderKpiTab,
       glossary: renderGlossaryTab,
       prefs: renderPrefsTab,
+      experience: renderExperienceTab,
       brand: renderBrandTab,
       import: renderImportTab,
     }[active];

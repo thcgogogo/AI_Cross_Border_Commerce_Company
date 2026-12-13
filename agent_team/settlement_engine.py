@@ -429,12 +429,21 @@ def _build_exceptions(l1, l3, in_transit_orders, unexplained_amount, tol):
     summarized) so the worklist isn't noisy and the headline ties to one line."""
     exc = []
 
+    def evidence(txn, field):
+        # row_id is the one-based normalized record index. In particular, the Amazon
+        # adapter groups multiple export lines into one normalized order.
+        return {"role": txn["source"], "record": txn.get("row_id"),
+                "file": txn.get("source_file") or "", "field": field,
+                "value": f"{txn.get(field) or _ZERO:.2f}",
+                "date": txn["event_time"].isoformat() if txn.get("event_time") else None,
+                "currency": txn.get("currency") or None}
+
     def _ex(layer, bucket, amount, cause, *, platform_ref="", bank_ref="",
-            ledger_ref="", detail=""):
+            ledger_ref="", detail="", sources=()):
         exc.append({
             "layer": layer, "bucket": bucket, "amount": _f2(amount), "cause": cause,
             "platform_ref": platform_ref, "bank_ref": bank_ref, "ledger_ref": ledger_ref,
-            "detail": detail,
+            "detail": detail, "sources": list(sources),
         })
 
     transit_ids = {id(p) for p in in_transit_orders}
@@ -442,18 +451,19 @@ def _build_exceptions(l1, l3, in_transit_orders, unexplained_amount, tol):
     for lg in l1["unmatched_ours"]:
         _ex("L1", "单边挂账(本方)", lg.get("gross_amount") or _ZERO, CAUSE_UNEXPLAINED,
             ledger_ref=lg.get("merchant_order_no") or "",
-            detail="账本有此订单，平台结算单中未找到")
+            detail="账本有此订单，平台结算单中未找到", sources=[evidence(lg, "gross_amount")])
     for p in l1["unmatched_theirs"]:
         cause = CAUSE_IN_TRANSIT if id(p) in transit_ids else CAUSE_UNEXPLAINED
         _ex("L1", "单边挂账(对方)", p.get("net_amount") or _ZERO, cause,
             platform_ref=p.get("merchant_order_no") or p.get("platform_txn_no") or "",
-            detail="平台结算单有此订单，账本中未找到")
+            detail="平台结算单有此订单，账本中未找到", sources=[evidence(p, "net_amount")])
     for lg, p in l1["partial"]:
         diff = (lg.get("gross_amount") or _ZERO) - (p.get("gross_amount") or _ZERO)
         _ex("L1", "部分匹配", diff, CAUSE_UNEXPLAINED,
             ledger_ref=lg.get("merchant_order_no") or "",
             platform_ref=p.get("merchant_order_no") or "",
-            detail="订单号匹配但金额不一致")
+            detail="订单号匹配但金额不一致",
+            sources=[evidence(lg, "gross_amount"), evidence(p, "gross_amount")])
 
     # L3: one residual line equal to the headline 未解释差异 (= Σ未匹配批次 − Σ未匹配到账).
     if abs(unexplained_amount) > tol:

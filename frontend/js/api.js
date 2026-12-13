@@ -40,6 +40,11 @@ const delJSON = (url) => request(url, { method: "DELETE" });
 // ---- boot / catalog ---------------------------------------------------------
 export const getMeta = () => getJSON("/api/meta");
 export const getMe = () => getJSON("/api/me");
+export const getCommerceWorkflows = () => getJSON("/api/workflows");
+export const startCommerceWorkflow = (workflow, fields) => workflow.encoding === "json"
+  ? postJSON(workflow.endpoint, Object.fromEntries(fields)) : postForm(workflow.endpoint, fields);
+export const getCommerceWorkflowStatus = (workflow, jobId) =>
+  getJSON(workflow.status.replace("{job_id}", encodeURIComponent(jobId)));
 export const getAgents = () => getJSON("/api/agents");
 export const getIndustries = () => getJSON("/api/industries");
 export const getChangelogState = () => getJSON("/api/changelog/state");
@@ -109,6 +114,8 @@ export const approveArDunning = (id) =>
   postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/approve`, {});
 export const dismissArDunning = (id) =>
   postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/dismiss`, {});
+export const reconcileArDunning = (id, received) =>
+  postJSON(`/api/ar/dunning/${id}/reconcile`, { received });
 export const sendArDunning = (id, payload) =>
   postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/send`, payload);
 
@@ -168,6 +175,11 @@ export const attachFusionFile = (conversationId, file) => {
 };
 
 // ---- 企业大脑 (company brain) ---------------------------------------------------
+const expPath = "/api/company-brain/experience";
+export const getExperience = () => getJSON(expPath);
+export const updateExperience = (body) => postJSON(expPath, body);
+export const forgetExperience = (body) => request(expPath, { method: "DELETE",
+  headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 export const getBrainSummary = () => getJSON("/api/company-brain/summary");
 export const getBrainProfile = () => getJSON("/api/company-brain/profile");
 export const saveBrainProfile = (payload) => postJSON("/api/company-brain/profile", payload);

@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 
 class SharedMemory:
-    def __init__(self, job_id, store_dir="memory_store", goal="", output_dir=None):
+    def __init__(self, job_id, store_dir="memory_store", goal="", output_dir=None, owner_account_id=None):
         self.job_id = job_id
         self.store_dir = store_dir
         # Where agents write REAL output files (decks, PDFs, etc.). Defaults to a
@@ -46,6 +46,7 @@ class SharedMemory:
             # terms the Data Analyst flagged it couldn't interpret (UNKNOWN_TERMS).
             # The result page reads `unknown_terms` to show the "confirm" banner.
             "company_id": None,
+            "owner_account_id": owner_account_id,
             "unknown_terms": [],
             # Phase 6 — the DB run id (so the result page can attach 👍/👎 feedback),
             # the parsed verification trail (数据来源与核验), and whether parsing the
@@ -175,6 +176,26 @@ class SharedMemory:
             self._state["sources"] = list(sources or [])
             self._state["sources_status"] = status
             self._state["sources_recovered"] = bool(recovered)
+            self._save()
+
+    def start_fusion_workflow(self, workflow, version, models):
+        with self._lock:
+            self._state["fusion"] = {"workflow": workflow, "version": version,
+                                     "members": list(models), "steps": []}
+            self._save()
+
+    def record_workflow_check(self, name, status):
+        with self._lock:
+            # A later passing draft cannot clear an earlier failure in this run.
+            checks = self._state.setdefault("verification", {})
+            severity = {"passed": 0, "not_checked": 1, "failed": 2}
+            if name not in checks or severity[status] > severity[checks[name]]:
+                checks[name] = status
+            self._save()
+
+    def record_fusion_step(self, event):
+        with self._lock:
+            self._state["fusion"]["steps"].append(event)
             self._save()
 
     # ---- reads ------------------------------------------------------------

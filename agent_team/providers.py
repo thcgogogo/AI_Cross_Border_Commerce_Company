@@ -26,6 +26,9 @@ instead of silently doing nothing.
 import json
 import os
 import re
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from . import config
 from .llm import (LLMClient, LLMError, WEB_SEARCH_TOOL, _serialize_blocks,  # noqa: F401
@@ -34,6 +37,28 @@ from .llm import (LLMClient, LLMError, WEB_SEARCH_TOOL, _serialize_blocks,  # no
 
 class ProviderKeyMissing(LLMError):
     """Raised when a model's provider key is not present in the environment."""
+
+
+_REQUEST_DEADLINE = ContextVar("fusion_request_deadline", default=None)
+
+
+@contextmanager
+def request_deadline(deadline):
+    token = _REQUEST_DEADLINE.set(deadline)
+    try:
+        yield
+    finally:
+        _REQUEST_DEADLINE.reset(token)
+
+
+def _request_options():
+    deadline = _REQUEST_DEADLINE.get()
+    if deadline is None:
+        return {}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise LLMError("Step deadline exceeded")
+    return {"timeout": remaining, "max_retries": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -116,8 +141,7 @@ def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False
     client = openai.OpenAI(
         api_key=key,
         base_url=config.provider_base_url(pid),
-        timeout=120.0,
-        max_retries=max_retries,
+        **(_request_options() or {"timeout": 120.0, "max_retries": max_retries}),
     )
     kwargs = {"model": model_id, "messages": messages, "max_tokens": max_tokens}
     if web_search and pid == "qwen":
@@ -144,6 +168,7 @@ def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False
     usage = getattr(resp, "usage", None)
     return {
         "text": text or "(The model returned no text.)",
+        "stop_reason": getattr(choice, "finish_reason", None),
         "input_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
         "output_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
     }
@@ -222,7 +247,7 @@ def _anthropic_chat(model_id, messages, max_tokens, web_search=False):
     if not convo:
         convo = [{"role": "user", "content": ""}]
 
-    client = anthropic.Anthropic(api_key=key)
+    client = anthropic.Anthropic(api_key=key, **_request_options())
     kwargs = dict(model=model_id, max_tokens=max_tokens, messages=convo)
     if system_parts:
         kwargs["system"] = "\n\n".join(system_parts)
@@ -233,6 +258,9 @@ def _anthropic_chat(model_id, messages, max_tokens, web_search=False):
 
     final, in_tok, out_tok = None, 0, 0
     for _ in range(6):   # cap web-search 'pause_turn' resumes
+        options = _request_options()
+        if options:
+            kwargs["timeout"] = options["timeout"]
         try:
             with client.messages.stream(**kwargs) as stream:
                 final = stream.get_final_message()
@@ -250,7 +278,8 @@ def _anthropic_chat(model_id, messages, max_tokens, web_search=False):
                       "content": _serialize_blocks(getattr(final, "content", []) or [])})
         kwargs["messages"] = convo
 
-    return {"text": _text_of(final), "input_tokens": in_tok, "output_tokens": out_tok}
+    return {"text": _text_of(final), "input_tokens": in_tok, "output_tokens": out_tok,
+            "stop_reason": getattr(final, "stop_reason", None)}
 
 
 def gateway_chat(model_id, messages, max_tokens=1024, web_search=False):

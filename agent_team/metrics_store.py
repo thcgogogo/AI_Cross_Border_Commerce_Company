@@ -7,9 +7,8 @@ This is the glue between the agent pipeline and the long-term memory:
         bookkeeping for each account and each job.
 
   extract_metrics_to_db(analysis, company_id, run_id, llm)
-        ONE cheap LLM call that pulls concrete numeric metrics out of the Data
-        Analyst's output and stores them. Best-effort: any failure is logged and
-        swallowed — extraction must NEVER fail the agent run.
+        Extract concrete numeric metrics from analysis or a historical file.
+        Reporting treats extraction as best effort. Dedicated imports report failures.
 
   load_memory_context(company_id)  /  build_memory_block(company_id)
         assemble what previous runs learned (profile + report preferences +
@@ -49,6 +48,8 @@ from .models import (
     DUNNING_STATE_DRAFT,
     DUNNING_STATE_EDITED,
     DUNNING_STATE_SENT,
+    DUNNING_STATE_SENDING,
+    DUNNING_STATE_UNKNOWN,
     DUNNING_STATE_DISMISSED,
     RUN_FAILED,
     RUN_KIND_REPORT,
@@ -232,13 +233,14 @@ def finish_run(run_id, status, total_cost_yuan=None, report_path=None):
 # ---------------------------------------------------------------------------
 # Metric extraction (one extra LLM call after the Data Analyst)
 # ---------------------------------------------------------------------------
-def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=None):
+def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=None,
+                          require_result=False):
     """Extract numeric metrics from an analysis and store them. Returns the count
     of rows inserted.
 
     BEST-EFFORT BY DESIGN: missing inputs, an LLM error, malformed JSON, or a DB
-    error are all logged (via the optional `log` callback) and swallowed — this
-    must NEVER raise into / fail the agent run.
+    error are logged and swallowed during report generation. A dedicated import
+    can require a usable result and surface a failed file to its operator.
     """
     def _note(msg):
         if log:
@@ -254,11 +256,23 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
     # every other model call. Only build a fresh one as a last resort.
     if llm is None:
         try:
-            from .providers import ModelRouter
-            llm = ModelRouter()
+            from .workflow_fusion import workflow_router
+            llm = workflow_router("import", company_id, run_id)
         except Exception as e:  # pragma: no cover - depends on env keys
             _note(f"metric extraction skipped (no LLM available: {e}).")
             return 0
+
+    from .workflow_fusion import step_options
+
+    validate = None
+    if getattr(llm, "fusion_enabled", False):
+        # Reject hallucinated values before selection and again at reconciliation.
+        # Grouped numbers and percentages follow the same convention as _coerce_float.
+        amounts = {_coerce_float(n) for n in re.findall(
+            r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?", analysis_output)}
+
+        def validate(raw):
+            return _valid_metric_rows(raw, amounts)
 
     rows = None
     for attempt in (1, 2):  # one retry on total failure
@@ -272,6 +286,7 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
                 model=config.extraction_model(),
                 effort="low",            # ignored for Haiku, harmless if not
                 max_tokens=METRIC_EXTRACTION_MAX_TOKENS,
+                **step_options(llm, "extract_metrics", validate),
             )
         except Exception as e:
             _note(f"metric extraction LLM call failed on attempt {attempt} ({e}).")
@@ -280,11 +295,15 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
             _note("metric extraction reply hit the output-token limit — "
                   "salvaging complete rows from the truncated array.")
         rows = _parse_metrics_json(raw)
+        if rows == [] and validate is not None:
+            return 0
         if rows:
             break
         _note(f"metric extraction attempt {attempt} produced no parseable metric rows.")
     if not rows:
         _note(METRIC_EXTRACTION_FAILURE_WARNING)
+        if require_result:
+            raise ValueError("No validated metric extraction was available.")
         return 0
 
     inserted = 0
@@ -297,10 +316,24 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
                     inserted += 1
     except Exception as e:  # never let a DB hiccup fail the run
         _note(f"metric extraction DB write failed — skipping ({e}).")
+        if require_result:
+            raise
         return 0
 
     _note(f"metric extraction stored {inserted} metric(s) to the company brain.")
     return inserted
+
+
+def _valid_metric_rows(raw, amounts):
+    try:
+        rows = json.loads(raw)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(rows, list) and all(
+        isinstance(row, dict) and isinstance(row.get("metric_name"), str)
+        and row["metric_name"].strip() and _coerce_float(row.get("value")) is not None
+        and _coerce_float(row["value"]) in amounts
+        for row in rows)
 
 
 def _parse_metrics_json(raw):
@@ -472,17 +505,24 @@ def metric_briefs(metric_ids):
 # ---------------------------------------------------------------------------
 # Memory context (injected into the CEO + Report Writer before the run)
 # ---------------------------------------------------------------------------
-def build_memory_block(company_id):
+def metric_cutoff(company_id):
+    """Pin the last visible company metric before a report starts."""
+    with db.session_scope() as s:
+        return s.query(func.max(Metric.id)).filter_by(company_id=company_id).scalar() or 0
+
+
+def build_memory_block(company_id, *, cutoff=None):
     """The full block to inject: the verbatim header + the memory body. Returns
     "" when there's nothing to inject (a brand-new company), so the caller can
     skip injection cleanly."""
-    body = load_memory_context(company_id)
+    body = load_memory_context(company_id, cutoff=cutoff)
     if not body:
         return ""
     return f"{MEMORY_HEADER}\n{body}"
 
 
-def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMORY_MAX_TOKENS):
+def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMORY_MAX_TOKENS,
+                        *, cutoff=None):
     """Assemble what previous runs learned into a compact string:
       - the company profile JSON,
       - all active report preferences,
@@ -503,7 +543,17 @@ def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMOR
 
         profile = s.query(CompanyProfile).filter_by(company_id=company_id).one_or_none()
         if profile and (profile.profile_json or "").strip():
-            head_sections.append("## 公司档案 / Company profile\n" + profile.profile_json.strip())
+            try:
+                profile_data = json.loads(profile.profile_json)
+            except (TypeError, ValueError):
+                profile_data = {}
+            fields = ("company_name", "industry", "business_desc", "fiscal_week_start",
+                      "kpi_mappings")
+            public = {k: profile_data[k] for k in fields if isinstance(profile_data, dict)
+                      and k in profile_data}
+            if public:
+                head_sections.append("## 公司档案 / Company profile\n"
+                                     + json.dumps(public, ensure_ascii=False))
 
         prefs = (s.query(ReportPreference)
                  .filter_by(company_id=company_id, active=True)
@@ -523,7 +573,7 @@ def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMOR
 
         head = "\n\n".join(head_sections)
 
-        period_blocks = _recent_metric_blocks(s, company_id, max_periods)
+        period_blocks = _recent_metric_blocks(s, company_id, max_periods, cutoff=cutoff)
 
         if not head and not period_blocks:
             return ""
@@ -531,16 +581,16 @@ def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMOR
         return _assemble_capped(head, period_blocks, max_tokens)
 
 
-def _recent_metric_blocks(session, company_id, max_periods):
+def _recent_metric_blocks(session, company_id, max_periods, *, cutoff=None):
     """Return formatted metric tables, one per period, NEWEST period first.
 
     "Newest" is defined by the largest metric id seen in each period_label, which
     is deterministic and matches insertion order across runs.
     """
-    metrics = (session.query(Metric)
-               .filter(Metric.company_id == company_id)
-               .order_by(Metric.id.asc())
-               .all())
+    query = session.query(Metric).filter(Metric.company_id == company_id)
+    if cutoff is not None:
+        query = query.filter(Metric.id <= cutoff)
+    metrics = query.order_by(Metric.id.asc()).all()
     if not metrics:
         return []
 
@@ -1180,13 +1230,18 @@ def mark_job_run(job_id, status):
 
 
 # ---- Deliveries (one row per channel attempt; never stores creds/URLs) -----
+# Keep existing delivery enums readable on both SQLite and PostgreSQL. An
+# unresolved attempt has a durable reason from before the transport was called.
+DELIVERY_UNCONFIRMED = "送达状态待核实，请检查发送记录后再决定是否重发。"
+
+
 def _delivery_to_dict(d):
     return {
         "id": d.id,
         "job_id": d.job_id,
         "run_id": d.run_id,
         "channel": d.channel,
-        "status": d.status,
+        "status": "unknown" if d.error == DELIVERY_UNCONFIRMED else d.status,
         "error": d.error or "",
         "created_at": _iso(d.created_at),
     }
@@ -1208,6 +1263,13 @@ def record_delivery(channel, status, job_id=None, run_id=None, error=None):
         s.add(d)
         s.flush()
         return d.id
+
+
+def finish_delivery(delivery_id, status, error):
+    with db.session_scope() as s:
+        row = s.get(Delivery, delivery_id)
+        row.status = status
+        row.error = error
 
 
 def list_deliveries(job_id=None, run_id=None, company_id=None, limit=200):
@@ -1288,7 +1350,7 @@ def list_feedback(company_id=None, vote=None, limit=1000):
         return [_feedback_to_dict(f, email) for (f, email) in rows]
 
 
-def known_numbers_for_company(company_id):
+def known_numbers_for_company(company_id, *, cutoff=None, run_id=None):
     """Every numeric metric value known for this company, as a set of normalized
     strings — the auditor's "system-verified numbers" set. Includes a few common
     renderings (raw, integer, comma-grouped) so the cheap auditor matches figures
@@ -1297,9 +1359,10 @@ def known_numbers_for_company(company_id):
     if not company_id:
         return out
     with db.session_scope() as s:
-        rows = (s.query(Metric.value)
-                .filter(Metric.company_id == company_id, Metric.value.isnot(None))
-                .all())
+        query = s.query(Metric.value).filter(Metric.company_id == company_id, Metric.value.isnot(None))
+        if cutoff is not None:
+            query = query.filter((Metric.id <= cutoff) | (Metric.run_id == run_id))
+        rows = query.all()
     for (v,) in rows:
         out.update(_number_variants(v))
     return out
@@ -1598,6 +1661,7 @@ def _settlement_report_to_dict(r):
         "bridge_ok": bool(r.bridge_ok),
         "unexplained_amount": float(r.unexplained_amount or 0),
         "unexplained_count": int(r.unexplained_count or 0),
+        "review": result.get("review") or None,
         "summary": result.get("summary") or {},
         "buckets": result.get("buckets") or {},
         "attributions": result.get("attributions") or [],
@@ -2496,7 +2560,9 @@ def _dunning_to_dict(m):
     return {
         "id": m.id, "run_id": m.run_id, "customer_key": m.customer_key,
         "invoice_key": m.invoice_key or "", "tier": m.tier, "channel": m.channel or "",
-        "grade": m.grade or "", "state": m.state,
+        "grade": m.grade or "",
+        "state": (DUNNING_STATE_UNKNOWN if m.state == DUNNING_STATE_SENDING
+                  and m.updated_at < datetime.utcnow() - timedelta(minutes=5) else m.state),
         "days_overdue": int(m.days_overdue_at_draft or 0),
         "amount": float(m.amount_at_draft or 0), "facts": facts,
         "draft_body": m.draft_body or "", "edited_body": m.edited_body or "",
@@ -2530,6 +2596,17 @@ def record_dunning_draft(company_id, customer_key, tier, *, run_id=None, account
     if not company_id or not customer_key or not tier:
         return None
     with db.session_scope() as s:
+        # Serialize even the first draft for a customer. Locking only a matching
+        # draft wouldn't cover a pair of workers both finding no row.
+        if not s.query(Company).filter_by(id=company_id).update(
+                {"id": Company.id}, synchronize_session=False):
+            return None
+        uncertain = (s.query(DunningMessage)
+                     .filter_by(company_id=company_id, customer_key=customer_key)
+                     .filter(DunningMessage.state.in_((DUNNING_STATE_SENDING, DUNNING_STATE_UNKNOWN)))
+                     .order_by(DunningMessage.id.desc()).first())
+        if uncertain:
+            return _dunning_to_dict(uncertain)
         m = (s.query(DunningMessage)
              .filter_by(company_id=company_id, customer_key=customer_key,
                         invoice_key=invoice_key, tier=tier)
@@ -2578,117 +2655,85 @@ def list_dunning_messages(company_id, run_id=None, state=None, limit=500):
         return [_dunning_to_dict(m) for m in rows]
 
 
-def save_dunning_edit(company_id, message_id, body):
-    """Human edited a draft's wording. -> state EDITED, edited_body set. Never sends."""
-    if not company_id or not message_id:
-        return None
+_DUNNING_OPEN = (DUNNING_STATE_DRAFT, DUNNING_STATE_EDITED, DUNNING_STATE_APPROVED)
+
+
+def _transition_dunning(company_id, message_id, allowed, values, extra=()):
     with db.session_scope() as s:
-        m = (s.query(DunningMessage)
-             .filter_by(id=message_id, company_id=company_id)
-             .with_for_update().one_or_none())
-        if m is None or m.state == DUNNING_STATE_SENT:
-            return None
-        m.edited_body = body or ""
-        m.state = DUNNING_STATE_EDITED
-        m.updated_at = datetime.utcnow()
-        return _dunning_to_dict(m)
+        row = s.query(DunningMessage).filter_by(id=message_id, company_id=company_id)
+        updated = row.filter(DunningMessage.state.in_(allowed), *extra).update(
+            dict(values, updated_at=datetime.utcnow()), synchronize_session=False)
+        return _dunning_to_dict(row.one()) if updated else None
+
+
+def save_dunning_edit(company_id, message_id, body):
+    return _transition_dunning(company_id, message_id, _DUNNING_OPEN, {
+        "state": DUNNING_STATE_EDITED, "edited_body": body or "",
+    })
 
 
 def set_dunning_state(company_id, message_id, state, *, channel=None, delivery_id=None):
-    """Transition a draft (approve / dismiss / sent). The ONLY path to SENT — called by
-    the human approve-then-send route, NEVER the orchestrator/scheduler. Stamps
-    approved_at on APPROVED and sent_at (the cadence anchor) on SENT."""
-    if not company_id or not message_id or state not in (
-            DUNNING_STATE_APPROVED, DUNNING_STATE_DISMISSED, DUNNING_STATE_SENT):
+    if state not in (DUNNING_STATE_APPROVED, DUNNING_STATE_DISMISSED, DUNNING_STATE_SENT):
         return None
-    with db.session_scope() as s:
-        m = (s.query(DunningMessage)
-             .filter_by(id=message_id, company_id=company_id)
-             .with_for_update().one_or_none())
-        if m is None:
-            return None
-        now = datetime.utcnow()
-        if state == DUNNING_STATE_APPROVED:
-            m.approved_at = now
-        if channel:
-            m.channel = channel[:16]
-        if state == DUNNING_STATE_SENT:
-            if m.approved_at is None:
-                m.approved_at = now
-            m.sent_at = now
-            if delivery_id is not None:
-                m.delivery_id = int(delivery_id)
-        m.state = state
-        m.updated_at = now
-        return _dunning_to_dict(m)
+    values = {"state": state}
+    if state in (DUNNING_STATE_APPROVED, DUNNING_STATE_SENT):
+        values["approved_at"] = datetime.utcnow()
+    if state == DUNNING_STATE_SENT:
+        values.update(sent_at=datetime.utcnow(), channel=channel, delivery_id=delivery_id)
+    return _transition_dunning(company_id, message_id, _DUNNING_OPEN, values)
 
 
-def claim_dunning_for_send(company_id, message_id):
-    """Atomically CLAIM a draft for sending so two concurrent /send requests can't both
-    deliver (the no-double-dun guarantee). Under the row lock: if the message is already
-    sent/claimed, refuse; otherwise stamp state=SENT + sent_at to claim it before any
-    network send happens. The caller MUST then either finalize_dunning_sent() on a
-    successful delivery, or release_dunning_claim() if delivery fails (so a human can
-    retry). Returns {"already_sent": True} if lost the race, {"claimed": True,
-    "prior_state": ..., "message": {...}} on a successful claim, or None if not found."""
-    if not company_id or not message_id:
-        return None
+def claim_dunning_for_send(company_id, message_id, channel=None):
+    """CAS works in SQLite and Postgres. Commit the intent before contacting the receiver."""
     with db.session_scope() as s:
-        m = (s.query(DunningMessage)
-             .filter_by(id=message_id, company_id=company_id)
-             .with_for_update().one_or_none())
-        if m is None:
+        row = s.query(DunningMessage).filter_by(id=message_id, company_id=company_id)
+        msg = row.one_or_none()
+        if msg is None:
             return None
-        if m.state == DUNNING_STATE_SENT or m.sent_at is not None:
+        prior = msg.state
+        if prior not in _DUNNING_OPEN or msg.sent_at:
             return {"already_sent": True}
         now = datetime.utcnow()
-        prior_state = m.state
-        if m.approved_at is None:
-            m.approved_at = now
-        m.sent_at = now
-        m.state = DUNNING_STATE_SENT
-        m.updated_at = now
-        return {"claimed": True, "prior_state": prior_state,
-                "message": _dunning_to_dict(m)}
+        changed = row.filter_by(state=prior, updated_at=msg.updated_at).update({
+            "state": DUNNING_STATE_SENDING, "updated_at": now, "channel": channel,
+            "approved_at": msg.approved_at or now,
+        }, synchronize_session=False)
+        if not changed:
+            return {"already_sent": True}
+        s.refresh(msg)
+        return {"claimed": True, "prior_state": prior, "claimed_at": now,
+                "message": _dunning_to_dict(msg)}
 
 
-def finalize_dunning_sent(company_id, message_id, *, channel=None, delivery_id=None):
-    """Attach the delivery channel + id after a CLAIMED send succeeded. The row is
-    already SENT (claimed); this only records how/where it went out."""
-    if not company_id or not message_id:
-        return None
-    with db.session_scope() as s:
-        m = (s.query(DunningMessage)
-             .filter_by(id=message_id, company_id=company_id)
-             .with_for_update().one_or_none())
-        if m is None:
-            return None
-        if channel:
-            m.channel = channel[:16]
-        if delivery_id is not None:
-            m.delivery_id = int(delivery_id)
-        m.updated_at = datetime.utcnow()
-        return _dunning_to_dict(m)
+def finalize_dunning_sent(company_id, message_id, *, channel=None, delivery_id=None, claimed_at=None):
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_SENDING,), {
+        "state": DUNNING_STATE_SENT, "sent_at": datetime.utcnow(),
+        "channel": channel, "delivery_id": delivery_id,
+    }, (DunningMessage.updated_at == claimed_at,) if claimed_at else ())
 
 
-def release_dunning_claim(company_id, message_id, prior_state):
-    """Revert a claim when the delivery FAILED, restoring the pre-claim state and
-    clearing sent_at so the human can retry. Never demotes an already-finalized send."""
-    if not company_id or not message_id:
-        return None
-    with db.session_scope() as s:
-        m = (s.query(DunningMessage)
-             .filter_by(id=message_id, company_id=company_id)
-             .with_for_update().one_or_none())
-        if m is None:
-            return None
-        m.sent_at = None
-        m.delivery_id = None
-        m.state = prior_state if prior_state in (
-            DUNNING_STATE_DRAFT, DUNNING_STATE_EDITED,
-            DUNNING_STATE_APPROVED, DUNNING_STATE_DISMISSED) else DUNNING_STATE_APPROVED
-        m.updated_at = datetime.utcnow()
-        return _dunning_to_dict(m)
+def release_dunning_claim(company_id, message_id, prior_state, claimed_at=None):
+    """Release only a confirmed pre-delivery failure or explicit receiver rejection."""
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_SENDING,), {
+        "state": prior_state if prior_state in _DUNNING_OPEN else DUNNING_STATE_APPROVED,
+    }, (DunningMessage.updated_at == claimed_at,) if claimed_at else ())
+
+
+def mark_dunning_unknown(company_id, message_id, claimed_at):
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_SENDING,), {
+        "state": DUNNING_STATE_UNKNOWN,
+    }, (DunningMessage.updated_at == claimed_at,))
+
+
+def reconcile_dunning(company_id, message_id, received):
+    """A human verified the destination. A confirmed non-delivery allows a later explicit send."""
+    from sqlalchemy import or_
+    cutoff = datetime.utcnow() - timedelta(minutes=5)
+    eligible = or_(DunningMessage.state == DUNNING_STATE_UNKNOWN, DunningMessage.updated_at < cutoff)
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_UNKNOWN, DUNNING_STATE_SENDING), {
+        "state": DUNNING_STATE_SENT if received else DUNNING_STATE_APPROVED,
+        "sent_at": datetime.utcnow() if received else None,
+    }, (eligible,))
 
 
 # ===========================================================================
@@ -2888,7 +2933,7 @@ def get_fusion_messages(conversation_id):
 
 def append_fusion_message(conversation_id, role, content, answers=None,
                           fused_meta=None, models_used=None, input_tokens=None,
-                          output_tokens=None, cost_yuan=None, status=None):
+                          output_tokens=None, cost_yuan=None, status=None, return_index=False):
     """Append a turn (encrypting `content` + `answers_json`), bump the conversation's
     counters/timestamp, auto-title from the first user turn, and return the message id.
     `answers` is the per-model list; `fused_meta` is {by, by_label, note}."""
@@ -2939,7 +2984,7 @@ def append_fusion_message(conversation_id, role, content, answers=None,
         if not c.title and role == FUSION_ROLE_USER and content:
             c.title = content.strip().replace("\n", " ")[:60]
         s.flush()
-        return m.id
+        return (m.id, idx) if return_index else m.id
 
 
 def rename_fusion_conversation(account_id, conversation_id, title):

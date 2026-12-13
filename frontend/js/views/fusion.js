@@ -15,6 +15,7 @@
 import * as api from "../api.js";
 import { state, loadFusionModels, fusionModelById } from "../state.js";
 import { esc, renderMarkdown } from "../components.js";
+import { workflowLauncherHTML, wireWorkflowLauncher } from "./fusion_workflows.js";
 import { requestLogin } from "../errors.js";
 import { openLoginModal, openSignupModal, signupLabel, signupOpen } from "./auth.js";
 
@@ -34,7 +35,8 @@ let fuser = "auto";         // which model reconciles them
 let preset = "budget";      // quality | budget | custom
 let advanced = false;       // is the model picker revealed?
 let webSearch = false;      // live web search toggle (Claude + Qwen actually search)
-let agentMode = false;      // agent mode: one model runs a tool loop + can generate files
+let agentMode = false;
+let lastAgentRequest = null;
 let personas = [];          // preset personas (lazy-loaded)
 let personaOpen = false;    // is the persona panel open?
 let activePersona = "";     // the current conversation's persona (system prompt), if set
@@ -54,6 +56,24 @@ let handoffTimer = null;    // poll timer for an in-flight hand-off
 
 const available = () => state.fusionModels.filter((m) => m.available);
 
+function clearPrivateState() {
+  if (handoffTimer) clearTimeout(handoffTimer);
+  handoffTimer = null;
+  handoff = null;
+  lastAgentRequest = null;
+  conversationId = null;
+  messages = [];
+  conversations = [];
+  pendingAttachments = [];
+  activePersona = "";
+  personaOpen = false;
+  convoQuery = "";
+  draft = "";
+  error = "";
+  loadingConvo = false;
+  sending = false;
+}
+
 function applyPreset(key) {
   const ids = key === "quality" ? QUALITY : BUDGET;
   let pick = ids.filter((id) => { const m = fusionModelById(id); return m && m.available; }).slice(0, maxModels());
@@ -68,14 +88,17 @@ export async function mount(el, ctx) {
   if (!state.account) {
     // Signed out: forget the previous account's chat, then show the sign-in card.
     lastAccountId = null; modelsForAccount = undefined;
-    conversationId = null; messages = []; conversations = [];
-    pendingAttachments = []; activePersona = ""; error = "";
+    clearPrivateState();
     render(el, ctx);
     return () => {};
   }
   // Which models have a key on this server (and the per-turn cap). Refetch when the
   // account changed, so a key added since the last visit shows up.
   const acctKey = state.account.email || state.account.id || "?";
+  if (acctKey !== lastAccountId) {
+    clearPrivateState();
+    lastAccountId = acctKey;
+  }
   if (acctKey !== modelsForAccount) {
     await loadFusionModels(true);
     modelsForAccount = acctKey;
@@ -84,10 +107,7 @@ export async function mount(el, ctx) {
     await loadFusionModels();
     if (!selected.length) applyPreset(preset);
   }
-  if (acctKey !== lastAccountId) {
-    lastAccountId = acctKey;          // a different account: start with a fresh chat
-    conversationId = null; messages = [];
-  }
+  if (acctKey !== lastAccountId) return () => {};
   await refreshConversations();
   render(el, ctx);
   return () => {}; // no timers/listeners outside `el`
@@ -103,12 +123,20 @@ function render(el, ctx) {
   const main = loadingConvo
     ? `<div class="fusion-loading muted"><span class="spinner"></span> 加载对话…</div>`
     : (conversing ? threadLayout() : heroLayout());
+  const previousLauncher = el.querySelector(".fusion-workflows");
+  const owner = state.account.id || state.account.email;
   el.innerHTML = `<div class="fusion-page ${conversing ? "conversing" : "landing"} signed-in">
       <div class="fusion-app">
         ${railHTML()}
-        <div class="fusion-main">${main}</div>
+        <div class="fusion-main">${main}${workflowLauncherHTML()}</div>
       </div>
     </div>`;
+  const launcher = el.querySelector(".fusion-workflows");
+  if (previousLauncher && previousLauncher.dataset.owner === owner) {
+    launcher.replaceWith(previousLauncher); // preserve role-labelled file inputs and an in-flight run
+  } else {
+    launcher.dataset.owner = owner;
+  }
   wireRail(el, ctx);
   wire(el, ctx);
   wireGate(el, ctx);
@@ -221,8 +249,10 @@ function attachChipHTML(cid, a) {
 }
 
 async function refreshConversations() {
+  const owner = lastAccountId;
   try {
     const r = await api.getFusionConversations();
+    if (owner !== lastAccountId) return;
     conversations = (r && r.conversations) || [];
   } catch (e) { /* keep the stale list — a rail blip must not break the chat */ }
 }
@@ -245,6 +275,8 @@ function fromServerMsg(m) {
 function newConversation(el, ctx) {
   if (sending) return;
   conversationId = null;
+  pendingAttachments = [];
+  lastAgentRequest = null;
   messages = [];
   error = "";
   draft = "";
@@ -253,24 +285,30 @@ function newConversation(el, ctx) {
   render(el, ctx);
 }
 
-async function openConversation(el, ctx, id) {
-  if (sending || id === conversationId) return;
+async function openConversation(el, ctx, id, { reload = false } = {}) {
+  if (!reload && (sending || id === conversationId)) return;
+  const owner = lastAccountId;
   loadingConvo = true;
   conversationId = id;
+  pendingAttachments = [];
   messages = [];
   error = "";
   render(el, ctx);
   try {
     const r = await api.getFusionConversation(id);
+    if (owner !== lastAccountId || id !== conversationId) return;
     messages = (r.messages || []).map(fromServerMsg);
     activePersona = r.system_prompt || "";
     personaOpen = false;
   } catch (e) {
+    if (owner !== lastAccountId || id !== conversationId) return;
     error = (e && e.message) || "加载对话失败。";
     conversationId = null;
   } finally {
-    loadingConvo = false;
-    render(el, ctx);
+    if (owner === lastAccountId && (id === conversationId || conversationId === null)) {
+      loadingConvo = false;
+      render(el, ctx);
+    }
   }
 }
 
@@ -407,12 +445,15 @@ function handoffBarHTML() {
 async function startHandoff(el, ctx) {
   if (!conversationId || (handoff && handoff.status === "running")) return;
   handoff = { convoId: conversationId, status: "running" };
+  const current = handoff;
   render(el, ctx);
   try {
     const r = await api.fusionConversationHandoff(conversationId);
+    if (current !== handoff) return;
     handoff.jobId = r.job_id;
     handoff.runId = r.run_id;
   } catch (e) {
+    if (current !== handoff) return;
     handoff.status = "error";
     handoff.error = (e && e.message) || "无法启动报告生成。";
     render(el, ctx);
@@ -430,6 +471,7 @@ function pollHandoff(el, ctx) {
     if (!handoff || handoff.jobId !== job) return;   // superseded / cleared
     let s;
     try { s = await api.getJobStatus(job); } catch (e) { pollHandoff(el, ctx); return; }
+    if (!handoff || handoff.jobId !== job) return;
     const status = (s && s.status) || "running";
     if (status === "done") {
       handoff.status = "done";
@@ -500,7 +542,7 @@ function controlsHTML() {
       <button type="button" class="fusion-adv-toggle ${advanced ? "on" : ""}" data-adv
         aria-expanded="${advanced ? "true" : "false"}">自定义模型 <span class="fusion-caret">${advanced ? "▴" : "▾"}</span></button>
       <button type="button" class="fusion-preset ${webSearch ? "on" : ""}" data-websearch aria-pressed="${webSearch}" title="部分模型支持（Claude / Qwen）">${ICON_WEB}联网搜索</button>
-      <button type="button" class="fusion-preset ${agentMode ? "on" : ""}" data-agent aria-pressed="${agentMode}" title="单模型 + 工具，可生成 Excel / PDF / PPT / Word 文件">${ICON_AGENT}Agent</button>
+      <button type="button" class="fusion-preset ${agentMode ? "on" : ""}" data-agent aria-pressed="${agentMode}" title="使用工具生成 Excel / PDF / PPT / Word 文件">${ICON_AGENT}Agent</button>
       <button type="button" class="fusion-preset ${activePersona ? "on" : ""}" data-persona-toggle aria-pressed="${personaOpen}" title="给这个对话设定一个角色（系统指令），整组模型都会遵循">${ICON_PERSONA}角色${activePersona ? " ·已设" : ""}</button>
     </div>
     ${personaPanelHTML()}
@@ -621,15 +663,20 @@ function composerHTML(placeholder) {
 // creates one first (it then appears in the rail).
 async function uploadAttachments(el, ctx, files) {
   if (!files || !files.length) return;
+  const owner = lastAccountId;
   error = "";
   try {
     if (!conversationId) {
       const r = await api.createFusionConversation();
+      if (owner !== lastAccountId) return;
       conversationId = r.conversation_id;
       await refreshConversations();
     }
+    const target = conversationId;
     for (const file of Array.from(files)) {
-      const r = await api.attachFusionFile(conversationId, file);
+      if (owner !== lastAccountId || target !== conversationId) return;
+      const r = await api.attachFusionFile(target, file);
+      if (owner !== lastAccountId || target !== conversationId) return;
       if (r && r.attachment) pendingAttachments.push(r.attachment);
     }
   } catch (e) {
@@ -640,6 +687,7 @@ async function uploadAttachments(el, ctx, files) {
 
 // ---- events -----------------------------------------------------------------
 function wire(el, ctx) {
+  el.openCommerceWorkflow = wireWorkflowLauncher(el);
   el.querySelectorAll(".fusion-preset").forEach((b) =>
     b.addEventListener("click", () => { preset = b.dataset.preset; applyPreset(preset); render(el, ctx); }));
   const adv = el.querySelector(".fusion-adv-toggle");
@@ -725,11 +773,19 @@ function scrollThread(el) { const t = el.querySelector("#fusionThread"); if (t) 
 
 async function send(el, ctx) {
   if (sending) return;
+  const owner = lastAccountId;
   const input = el.querySelector("#fusionInput");
   if (input) draft = input.value;        // read the live value, not just the mirror
   const text = (draft || "").trim();
   error = "";
   if (!text) return;
+  const workflow = text.match(/^\/workflow(?:\s+([^\s]+))?\s*$/i);
+  if (workflow) {
+    draft = "";
+    if (input) input.value = "";
+    el.openCommerceWorkflow(workflow[1] || "");
+    return;
+  }
   if (!selected.length) { error = "请至少选择一个模型。"; render(el, ctx); return; }
 
   const sentAtts = pendingAttachments.slice();
@@ -745,9 +801,20 @@ async function send(el, ctx) {
     // The SERVER is the source of truth: send the new user `text` + the conversation id
     // (null on the first turn → the server creates one + returns it); prior turns are
     // loaded from the stored conversation server-side.
-    const res = await api.fusionChat({ conversation_id: conversationId, text, models: selected, fuser,
-                                       attachment_ids: sentAtts.map((a) => a.id), web_search: webSearch,
-                                       agent: agentMode });
+    const payload = { conversation_id: conversationId, text, models: selected, fuser,
+                      attachment_ids: sentAtts.map((a) => a.id), web_search: webSearch, agent: agentMode };
+    if (agentMode) {
+      const signature = JSON.stringify(payload);
+      if (lastAgentRequest?.signature !== signature) {
+        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                              n => n.toString(16).padStart(2, "0")).join("");
+        lastAgentRequest = { signature, id };
+      }
+      payload.request_id = lastAgentRequest.id;
+    }
+    const res = await api.fusionChat(payload);
+    if (owner !== lastAccountId) return;
+    lastAgentRequest = null;
     if (res.conversation_id) conversationId = res.conversation_id;
     const fused = res.fused;
     if (fused && fused.text) {
@@ -760,7 +827,11 @@ async function send(el, ctx) {
     }
     await refreshConversations();   // surface the new/updated chat in the rail
   } catch (e) {
-    if (e.data && e.data.code === "no_models_configured") {
+    if (owner !== lastAccountId) return;
+    if (e.data?.code === "agent_request_exists") {
+      lastAgentRequest = null;
+      await openConversation(el, ctx, e.data.conversation_id, { reload: true });
+    } else if (e.data && e.data.code === "no_models_configured") {
       // No picked model has a key: refresh the list so the notice says how to add one.
       unsend();
       await loadFusionModels(true);
@@ -776,7 +847,9 @@ async function send(el, ctx) {
       error = e.message || "运行失败，请重试。";
     }
   } finally {
-    sending = false;
-    render(el, ctx);
+    if (owner === lastAccountId) {
+      sending = false;
+      render(el, ctx);
+    }
   }
 }

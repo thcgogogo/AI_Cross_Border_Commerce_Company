@@ -22,11 +22,12 @@ import os
 import re
 import secrets
 import shutil
+import tempfile
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from html import escape as _h
 
 from flask import (Flask, Response, g, jsonify, redirect, request, send_file,
@@ -50,6 +51,7 @@ from agent_team import (  # noqa: E402
     ar_templates,
     cash_position_engine,
     cash_templates,
+    commerce_workflows,
     config,
     crossborder_orchestrator,
     crypto,
@@ -57,6 +59,7 @@ from agent_team import (  # noqa: E402
     deliverables,
     delivery,
     fusion_attachments,
+    fusion_runtime,
     helpdocs,
     industry_packs,
     market_intel_engine,
@@ -68,6 +71,7 @@ from agent_team import (  # noqa: E402
     sms,
     trends,
     workflow_chassis,
+    workspace,
 )
 from agent_team.customers import CustomerStore, SignupClosed
 from agent_team.file_tools import parse_file
@@ -83,6 +87,8 @@ from agent_team.models import (
     DUNNING_STATE_APPROVED,
     DUNNING_STATE_DISMISSED,
     DUNNING_STATE_SENT,
+    DUNNING_STATE_SENDING,
+    DUNNING_STATE_UNKNOWN,
     DUNNING_TIER_HANDOFF,
     ONBOARDING_COMPLETED,
     ONBOARDING_LAST_STEP,
@@ -110,6 +116,7 @@ from agent_team.cash_position_orchestrator import (CashPositionOrchestrator,
 from agent_team.market_intel_orchestrator import MarketIntelOrchestrator
 from agent_team.orchestrator import Orchestrator
 from agent_team.providers import ModelRouter
+from agent_team.workflow_fusion import workflow_enabled, workflow_router
 from agent_team.settlement_orchestrator import SettlementOrchestrator
 from agent_team.scheduler import ReportScheduler
 
@@ -655,7 +662,7 @@ def run():
             return jsonify({"error": f"文件 “{f.filename}” 超过单个文件 {max_mb} MB 的上限。"}), 400
 
     job_id = uuid.uuid4().hex[:12]
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+    memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                           output_dir=os.path.join(OUTPUT_DIR, job_id))
     JOBS[job_id] = memory
 
@@ -669,6 +676,11 @@ def run():
         # 六月销售明细.csv landed (and displayed in the feed) as "csv".
         safe_name = _inbox_safe_filename(f.filename)
         path = os.path.join(job_upload_dir, safe_name)
+        stem, extension = os.path.splitext(safe_name)
+        suffix = 2
+        while os.path.exists(path):
+            path = os.path.join(job_upload_dir, f"{stem}-{suffix}{extension}")
+            suffix += 1
         f.save(path)
         saved_paths.append(path)
         doc = parse_file(path)
@@ -831,7 +843,7 @@ def _run_market_intel_daily():
         company_name = (metrics_store.get_profile(company_id) or {}).get("company_name") or ""
         job_id = uuid.uuid4().hex[:12]
         goal = f"跨境市场情报日报：{period_label}"
-        memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+        memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                               output_dir=os.path.join(OUTPUT_DIR, job_id))
         JOBS[job_id] = memory
         try:
@@ -845,12 +857,13 @@ def _run_market_intel_daily():
             company_id=company_id, run_id=run_id, account_id=customer_id)
         # Deliver the finished report on the customer's channels (best-effort).
         try:
-            _deliver_market_intel(company_id, run_id, company_name, memory)
+            _deliver_market_intel(company_id, run_id, company_name, memory,
+                                  occurrence=f"market_intel:{period_label}")
         except Exception as e:
             memory.log("ceo", f"日报送达跳过（{e}）。", type="info")
 
 
-def _deliver_market_intel(company_id, run_id, company_name, memory):
+def _deliver_market_intel(company_id, run_id, company_name, memory, *, occurrence=None):
     """Email / 企业微信 delivery of a finished 跨境市场情报日报, reusing delivery.deliver_report.
     Channels come from the customer's 送达设置 (profile 'mi_delivery_channels', default email);
     企业微信 is dropped if no group webhook is configured (it would silently fail otherwise)."""
@@ -864,20 +877,23 @@ def _deliver_market_intel(company_id, run_id, company_name, memory):
     channels = channels or ["email"]
     email = metrics_store.get_company_account_email(company_id)
     snap = memory.snapshot()
+    if snap.get("status", "done") != "done" or not snap.get("final_report"):
+        return
     pdf_path = metrics_store.report_pdf_path(company_id, run_id)
     delivery.deliver_report(
         company_id=company_id, run_id=run_id, channels=channels,
         pdf_path=(pdf_path if os.path.isfile(pdf_path) else None),
         report_markdown=snap.get("final_report") or "",
         company_name=company_name or "本公司",
-        recipient_email=email, job_id=memory.job_id)
+        # No scheduled_jobs row behind this delivery: memory.job_id is the run's
+        # in-memory key, not deliveries.job_id (an integer FK to scheduled_jobs).
+        recipient_email=email, job_id=None, occurrence=occurrence)
 
 
 def _run_crossborder(memory, kind, files_by_role, period_label=None,
                      company_id=None, run_id=None, account_id=None):
     """Background target for a 跨境财务 evidence-engine run (三流合一 / 退税 / 发票审核 /
-    无票免税). These engines have NO LLM (every number is deterministic), so there is no
-    cost_listener — the run folds into the report quota via RUN_KIND_CROSSBORDER at 0 cost."""
+    无票免税). The engine computes each number. Optional Fusion review ranks exceptions."""
     try:
         crossborder_orchestrator.CrossBorderRunner(
             memory, kind, files_by_role, period_label=period_label,
@@ -901,7 +917,7 @@ def _run_cash_position(memory, *, period_label=None, company_id=None, run_id=Non
             memory.set_error(f"{type(e).__name__}: {e}")
 
 
-def _deliver_cash_position(company_id, run_id, company_name, memory):
+def _deliver_cash_position(company_id, run_id, company_name, memory, *, occurrence=None):
     """Email / 企业微信 delivery of a finished 现金位置/资金跑道 report, reusing delivery.deliver_report.
     Channels come from the cash settings' prefs (default email); 企业微信 is dropped if no group
     webhook is configured (it would silently fail otherwise). Mirrors _deliver_market_intel."""
@@ -916,13 +932,17 @@ def _deliver_cash_position(company_id, run_id, company_name, memory):
     channels = channels or ["email"]
     email = metrics_store.get_company_account_email(company_id)
     snap = memory.snapshot()
+    if snap.get("status", "done") != "done" or not snap.get("final_report"):
+        return
     pdf_path = metrics_store.report_pdf_path(company_id, run_id)
     delivery.deliver_report(
         company_id=company_id, run_id=run_id, channels=channels,
         pdf_path=(pdf_path if os.path.isfile(pdf_path) else None),
         report_markdown=snap.get("final_report") or "",
         company_name=company_name or "本公司",
-        recipient_email=email, job_id=memory.job_id)
+        # No scheduled_jobs row behind this delivery: memory.job_id is the run's
+        # in-memory key, not deliveries.job_id (an integer FK to scheduled_jobs).
+        recipient_email=email, job_id=None, occurrence=occurrence)
 
 
 def _run_cash_position_cadence():
@@ -934,8 +954,8 @@ def _run_cash_position_cadence():
         return
     # Weekday in Asia/Shanghai (the scheduler's tz) — a naive datetime.now() on a non-Shanghai
     # server would gate weekly delivery on the wrong day.
-    from zoneinfo import ZoneInfo
-    is_monday = datetime.now(ZoneInfo("Asia/Shanghai")).weekday() == 0
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    is_monday = today.weekday() == 0
     for st in metrics_store.list_active_cash_settings():
         company_id = st.get("company_id")
         if not company_id:
@@ -951,7 +971,7 @@ def _run_cash_position_cadence():
         company_name = (metrics_store.get_profile(company_id) or {}).get("company_name") or ""
         job_id = uuid.uuid4().hex[:12]
         goal = "现金位置与资金跑道"
-        memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+        memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                               output_dir=os.path.join(OUTPUT_DIR, job_id))
         JOBS[job_id] = memory
         try:
@@ -963,7 +983,8 @@ def _run_cash_position_cadence():
         _run_cash_position(memory, company_id=company_id, run_id=run_id,
                            account_id=customer_id)
         try:
-            _deliver_cash_position(company_id, run_id, company_name, memory)
+            _deliver_cash_position(company_id, run_id, company_name, memory,
+                                   occurrence=f"cash:{today.isoformat()}")
         except Exception as e:
             memory.log("ceo", f"现金位置送达跳过（{e}）。", type="info")
 
@@ -972,23 +993,98 @@ def _run_cash_position_cadence():
 # Scheduled runs ("定时任务") — the product shows up on its own cadence.
 # A fire reuses the EXACT interactive run path and per-call cost metering.
 # ---------------------------------------------------------------------------
+def _fixed_file_roots(company_id):
+    """Where a 定时任务 may pin files from: the account's own uploads, the server-made
+    跨境 pin folders (UPLOAD_DIR/cbsched/<company>/<random>/), and any folder the owner lists in
+    TANGENT_WORKSPACE_ROOTS. Nothing else on the server — a pinned file is sent to the
+    model providers and quoted in an emailed report."""
+    roots = []
+    if company_id:
+        roots.extend([metrics_store.company_uploads_dir(company_id),
+                      os.path.join(UPLOAD_DIR, "cbsched", str(company_id))])
+    return roots + workspace.roots_from_env()
+
+
+def _fixed_file_path(path, company_id, *, stored_job=None):
+    """The real path of one pinned file if it is allowed (see _fixed_file_roots), else
+    None. Relative paths resolve against BASE_DIR; symlinks are followed before the
+    check, so a link inside an upload folder cannot point outside it."""
+    if isinstance(path, dict):
+        path = path.get("path")
+    p = (path or "").strip() if isinstance(path, str) else ""
+    if not p:
+        return None
+    full = p if os.path.isabs(p) else os.path.join(BASE_DIR, p)
+    pins = os.path.realpath(os.path.join(UPLOAD_DIR, "cbsched"))
+    actual = os.path.realpath(full)
+    if workspace.is_in_workspace(actual, [pins]):
+        if not company_id:
+            return None
+        if workspace.is_in_workspace(actual, [os.path.join(pins, str(company_id))]):
+            return actual
+        # Older releases pinned under cbsched/<random>/. Only the original
+        # persisted, role-tagged workflow job may read one of these legacy files.
+        relative = os.path.relpath(actual, pins).split(os.sep)
+        legacy = (len(relative) == 2 and re.fullmatch(r"[0-9a-f]{16}", relative[0]))
+        if legacy and stored_job and stored_job.get("company_id") == company_id:
+            allowed = stored_job.get("fixed_file_paths") or []
+            if (crossborder_orchestrator.is_kind(stored_job.get("engine_kind"))
+                    and any(isinstance(i, dict) and i.get("role")
+                            and os.path.abspath(i.get("path") or "") == actual for i in allowed)):
+                return actual
+        return None
+    if not workspace.is_in_workspace(full, _fixed_file_roots(company_id)):
+        return None
+    return os.path.realpath(full)
+
+
+def _fixed_paths_rejected(paths, company_id):
+    """The entries of a client-sent fixed_file_paths list that are not allowed."""
+    if not isinstance(paths, list):
+        return ["(not a list)"]
+    return [p for p in paths if _fixed_file_path(p, company_id) is None]
+
+
+_FIXED_PATH_ERROR = ("固定文件只能来自你上传过的文件，或站点所有者在 TANGENT_WORKSPACE_ROOTS "
+                     "中允许的文件夹。")
+
+
 def _scheduled_job_source_files(job, company_id):
-    """The input file paths for one fire. 'fixed_files' → the pinned list (relative
-    paths resolved against BASE_DIR); 'latest_upload' → every file in the account's
-    most recent persisted upload batch (data/uploads/<company_id>/<batch>/)."""
+    """The input file paths for one fire. 'fixed_files' → the pinned list, each one
+    re-checked against _fixed_file_roots (relative paths resolved against BASE_DIR);
+    'latest_upload' → every file in the account's most recent persisted upload batch
+    (data/uploads/<company_id>/<batch>/)."""
     mode = job.get("source_mode") or SOURCE_LATEST_UPLOAD
     if mode == SOURCE_FIXED_FILES:
         out = []
         for p in (job.get("fixed_file_paths") or []):
-            p = (p or "").strip()
-            if not p:
-                continue
-            full = p if os.path.isabs(p) else os.path.join(BASE_DIR, p)
-            if os.path.isfile(full):
+            full = _fixed_file_path(p, company_id)
+            if full and os.path.isfile(full):
                 out.append(full)
         return out
     latest = metrics_store.latest_upload_dir(company_id)
     return metrics_store.list_files(latest) if latest else []
+
+
+def _snapshot_schedule_files(job, destination):
+    """Freeze each role once for the engine, preserving encrypted file contents."""
+    roles = crossborder_orchestrator.REGISTRY[job["engine_kind"]]["roles"]
+    allowed = {role for role, _, _, _ in roles}
+    files = {}
+    for item in job.get("fixed_file_paths") or []:
+        role = item.get("role") if isinstance(item, dict) else None
+        if role not in allowed or role in files:
+            raise ValueError("定时任务的文件角色无效或重复。")
+        source = _fixed_file_path(item, job["company_id"], stored_job=job)
+        if not source or not os.path.isfile(source):
+            raise ValueError("定时任务的文件缺失或无法使用。")
+        name = os.path.basename(source)
+        target = os.path.join(destination, role + os.path.splitext(name)[1])
+        shutil.copyfile(source, target)
+        files[role] = (target, name)
+    if any(required and role not in files for role, _, required, _ in roles):
+        raise ValueError("定时任务缺少必要的核验文件。")
+    return files
 
 
 def _execute_scheduled_job(job, llm=None):
@@ -1011,7 +1107,7 @@ def _execute_scheduled_job(job, llm=None):
     result = {"job_id": job_id, "ran": False, "status": None, "run_id": None}
 
     customer = CUSTOMERS.find_by_email(email) if email else None
-    if not customer:
+    if not customer or metrics_store.get_company_account_email(company_id) != customer["email"]:
         metrics_store.mark_job_run(job_id, "skipped_no_account")
         result["status"] = "skipped_no_account"
         return result
@@ -1022,12 +1118,8 @@ def _execute_scheduled_job(job, llm=None):
     # report on the same rails. (AR 催收 is NOT a cross-border kind and never auto-sends.)
     engine_kind = (job.get("engine_kind") or "").strip()
     if crossborder_orchestrator.is_kind(engine_kind):
-        files_by_role = {}
-        for item in (job.get("fixed_file_paths") or []):
-            if isinstance(item, dict) and item.get("role") and item.get("path"):
-                files_by_role[item["role"]] = (item["path"], os.path.basename(item["path"]))
         headless_job_id = "sched-%s-%s" % (job_id, uuid.uuid4().hex[:8])
-        memory = SharedMemory(headless_job_id, store_dir=MEMORY_DIR, goal=goal,
+        memory = SharedMemory(headless_job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                               output_dir=os.path.join(OUTPUT_DIR, headless_job_id))
         try:
             run_id = metrics_store.create_run(company_id, goal, kind=RUN_KIND_CROSSBORDER)
@@ -1035,12 +1127,15 @@ def _execute_scheduled_job(job, llm=None):
             run_id = None
         result["run_id"] = run_id
         try:
-            crossborder_orchestrator.CrossBorderRunner(
-                memory, engine_kind, files_by_role, period_label=None,
-                company_id=company_id, run_id=run_id, account_id=customer["id"]).run()
+            with tempfile.TemporaryDirectory(prefix="commerce-fire-") as staging:
+                files_by_role = _snapshot_schedule_files(job, staging)
+                crossborder_orchestrator.CrossBorderRunner(
+                    memory, engine_kind, files_by_role, period_label=None,
+                    company_id=company_id, run_id=run_id, account_id=customer["id"]).run()
         except Exception as e:
             if memory.snapshot().get("status") != "error":
                 memory.set_error("%s: %s" % (type(e).__name__, e))
+                metrics_store.finish_run(run_id, RUN_FAILED)
         result["ran"] = True
         status = RUN_SUCCEEDED
         if run_id:
@@ -1048,6 +1143,10 @@ def _execute_scheduled_job(job, llm=None):
                 status = (metrics_store.get_run(run_id) or {}).get("status") or RUN_SUCCEEDED
             except Exception:
                 status = RUN_FAILED
+        if not run_id or status != RUN_SUCCEEDED or memory.snapshot().get("status") != "done":
+            metrics_store.mark_job_run(job_id, RUN_FAILED)
+            result["status"] = RUN_FAILED
+            return result
         try:
             report_md = memory.snapshot().get("final_report") or ""
             pdf_path = (metrics_store.report_pdf_path(company_id, run_id)
@@ -1058,7 +1157,7 @@ def _execute_scheduled_job(job, llm=None):
                 company_id=company_id, run_id=run_id, channels=channels,
                 pdf_path=pdf_path, report_markdown=report_md,
                 company_name=company_name, recipient_email=recipient_email,
-                job_id=job_id)
+                job_id=job_id, occurrence=job.get("occurrence"))
         except Exception:
             pass
         metrics_store.mark_job_run(job_id, status)
@@ -1071,7 +1170,7 @@ def _execute_scheduled_job(job, llm=None):
     # Build shared memory headlessly — a synthetic job id keeps outputs/<id>/ tidy
     # and never collides with an interactive browser job.
     headless_job_id = "sched-%s-%s" % (job_id, uuid.uuid4().hex[:8])
-    memory = SharedMemory(headless_job_id, store_dir=MEMORY_DIR, goal=goal,
+    memory = SharedMemory(headless_job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                           output_dir=os.path.join(OUTPUT_DIR, headless_job_id))
     for path in files:
         try:
@@ -1110,6 +1209,10 @@ def _execute_scheduled_job(job, llm=None):
         except Exception:
             status = RUN_FAILED
 
+    if not run_id or status != RUN_SUCCEEDED or memory.snapshot().get("status") != "done":
+        metrics_store.mark_job_run(job_id, RUN_FAILED)
+        result["status"] = RUN_FAILED
+        return result
     # Deliver the finished report (best-effort; each channel logs its own row).
     try:
         report_md = memory.snapshot().get("final_report") or ""
@@ -1121,7 +1224,7 @@ def _execute_scheduled_job(job, llm=None):
             company_id=company_id, run_id=run_id, channels=channels,
             pdf_path=pdf_path, report_markdown=report_md,
             company_name=company_name, recipient_email=recipient_email,
-            job_id=job_id)
+            job_id=job_id, occurrence=job.get("occurrence"))
     except Exception:
         pass
 
@@ -1246,7 +1349,16 @@ def _job_owner_check(job_id):
     Returns (error_response, status_code) to refuse the request, or (None, None)
     to let it through."""
     memory = _load_job_memory(job_id)
-    owner_company = memory.snapshot().get("company_id") if memory is not None else None
+    snapshot = memory.snapshot() if memory is not None else {}
+    owner = snapshot.get("owner_account_id")
+    if owner:
+        customer = _current_customer()
+        if not customer:
+            return jsonify({"error": "请先登录。"}), 401
+        if owner != customer["id"]:
+            return jsonify({"error": "无权访问该任务。"}), 403
+        return None, None
+    owner_company = snapshot.get("company_id")
     if not owner_company:
         return None, None
     customer, company_id = _brain_company()
@@ -1270,12 +1382,16 @@ def status(job_id):
         return jsonify({"error": "Unknown job id."}), 404
     snap = memory.snapshot()
     # Phase 4 — a job owned by a company is only pollable by that company.
-    if snap.get("company_id"):
+    if snap.get("company_id") or snap.get("owner_account_id"):
         refusal, code = _job_owner_check(job_id)
         if refusal is not None:
             return refusal, code
     # The feed drops internal bookkeeping lines (prompt-echo debug, token
     # accounting); errors are shown redacted + capped. What is LOGGED is unchanged.
+    snap.pop("owner_account_id", None)
+    if "fusion" in snap:
+        for step in snap["fusion"].get("steps", []):
+            step.pop("usage", None)
     snap["activity"] = _customer_safe_activity(snap.get("activity"))
     if snap.get("error"):
         snap["error"] = _public_run_error(snap["error"])
@@ -1622,6 +1738,45 @@ def _brain_company():
     except Exception:
         company_id = None
     return customer, company_id
+
+
+@app.route("/api/company-brain/experience", methods=["GET", "POST", "DELETE"])
+def brain_experience():
+    """Controls always operate on the company resolved from the current session."""
+    from agent_team import experience
+    customer, company_id = _brain_company()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    if not company_id:
+        return jsonify({"error": "企业资料暂不可用。"}), 503
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "无效的操作。"}), 400
+    try:
+        if request.method == "GET":
+            return jsonify(experience.controls(company_id))
+        if request.method == "DELETE":
+            if data.get("all") is True:
+                return jsonify(experience.controls(company_id, forget=True))
+            if type(data.get("principle_id")) is int:
+                return jsonify(experience.controls(company_id, pid=data["principle_id"], forget=True))
+        if request.method == "POST":
+            action = data.get("action")
+            if action == "consent":
+                experience.set_consent(company_id, data.get("enabled"))
+            elif action == "correct" and type(data.get("feedback_id")) is int and isinstance(data.get("step"), str):
+                experience.submit_correction(company_id, data["feedback_id"], data["step"])
+            elif action == "rate" and data.get("applied") is True and type(data.get("run_id")) is int and type(data.get("principle_id")) is int and isinstance(data.get("step"), str):
+                experience.rate_application(company_id, data["run_id"], data["step"],
+                                            data["principle_id"], data.get("helpful"))
+            elif action == "principle" and type(data.get("principle_id")) is int and type(data.get("enabled")) is bool:
+                return jsonify(experience.controls(company_id, pid=data["principle_id"], enabled=data["enabled"]))
+            else:
+                raise ValueError("无效的经验操作。")
+            return jsonify(experience.controls(company_id))
+        raise ValueError("请指定要删除的经验。")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 def _clean_kpi_mappings(raw):
@@ -2018,18 +2173,24 @@ def _jobs_payload(company_id, customer=None):
 
 def _cleanup_sched_pinned_files(job):
     """GC the per-schedule pinned-file dir we created for a 跨境财务 定时任务 (under
-    UPLOAD_DIR/cbsched/<uuid>/). ONLY removes dirs WE created for that job — it never
+    UPLOAD_DIR/cbsched/<company>/<uuid>/). ONLY removes dirs WE created for that job — it never
     touches user-pinned report files (those live elsewhere). Best-effort + path-guarded."""
     import shutil
-    base = os.path.abspath(os.path.join(UPLOAD_DIR, "cbsched"))
+    if not job.get("company_id") or not crossborder_orchestrator.is_kind(job.get("engine_kind")):
+        return
+    base = os.path.realpath(os.path.join(UPLOAD_DIR, "cbsched"))
     dirs = set()
     for item in (job.get("fixed_file_paths") or []):
         path = item.get("path") if isinstance(item, dict) else None
         if not path:
             continue
-        ap = os.path.abspath(path)
-        if ap.startswith(base + os.sep):
-            dirs.add(os.path.dirname(ap))
+        ap = _fixed_file_path(path, job["company_id"], stored_job=job)
+        if ap and ap.startswith(base + os.sep):
+            folder = os.path.dirname(ap)
+            parent, leaf = os.path.split(folder)
+            if (parent in (base, os.path.join(base, str(job["company_id"])))
+                    and re.fullmatch(r"[0-9a-f]{16}", leaf)):
+                dirs.add(folder)
     for d in dirs:
         if os.path.abspath(d).startswith(base + os.sep) and os.path.isdir(d):
             try:
@@ -2063,6 +2224,8 @@ def scheduled_jobs():
     engine_kind = (data.get("engine_kind") or "").strip()
     if engine_kind and not crossborder_orchestrator.is_kind(engine_kind):
         engine_kind = ""
+    if _fixed_paths_rejected(data.get("fixed_file_paths") or [], company_id):
+        return jsonify({"error": _FIXED_PATH_ERROR}), 400
     job_id = metrics_store.create_scheduled_job(
         company_id, name_cn, cron_expr,
         goal_template=(data.get("goal_template") or "").strip(),
@@ -2095,6 +2258,9 @@ def scheduled_jobs_update():
         fields["engine_kind"] = ek if crossborder_orchestrator.is_kind(ek) else None
     if "cron_expr" in fields and not _valid_cron((fields.get("cron_expr") or "").strip()):
         return jsonify({"error": "频率无效（cron 表达式无法解析）。"}), 400
+    if "fixed_file_paths" in fields and _fixed_paths_rejected(
+            fields["fixed_file_paths"] or [], company_id):
+        return jsonify({"error": _FIXED_PATH_ERROR}), 400
     if "delivery_channels" in fields:
         fields["delivery_channels"] = _clean_channels(fields["delivery_channels"])
     ok = metrics_store.update_scheduled_job(company_id, data.get("id"), **fields)
@@ -2431,10 +2597,15 @@ def download_report_pdf(run_id):
 # audit-ready Excel ledger. NOT founder-gated (it's a customer product); ¥ COGS is
 # metered internally and never surfaced here.
 # ---------------------------------------------------------------------------
-_RECON_ROLE_FIELDS = (("platform", "platform_file", True),
-                      ("bank", "bank_file", True),
-                      ("ledger", "ledger_file", False))
-_RECON_ROLE_CN = {"platform": "平台结算单", "bank": "银行流水", "ledger": "账本"}
+_RECON_ROLE_FIELDS = commerce_workflows.RECON_ROLES
+_RECON_ROLE_CN = commerce_workflows.RECON_LABELS
+
+
+@app.get("/api/workflows")
+def commerce_workflow_catalogue():
+    if not _current_customer():
+        return jsonify({"error": "请先登录。"}), 401
+    return jsonify(commerce_workflows.catalogue())
 
 
 @app.route("/api/recon/platforms")
@@ -2475,13 +2646,13 @@ def recon_run():
 
     job_id = uuid.uuid4().hex[:12]
     goal = (f"对账：{platform_key or '平台结算'} {period_label}").strip()
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+    memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                           output_dir=os.path.join(OUTPUT_DIR, job_id))
     JOBS[job_id] = memory
 
     files_by_role = workflow_chassis.save_role_uploads(
         role_files, os.path.join(UPLOAD_DIR, job_id), _inbox_safe_filename,
-        memory=memory, role_labels=_RECON_ROLE_CN)
+        role_prefix=True, memory=memory, role_labels=_RECON_ROLE_CN)
 
     company_id = run_id = None
     try:
@@ -2535,6 +2706,7 @@ def recon_result(run_id):
         "bridge": report.get("bridge", {}),
         "bridge_ok": report.get("bridge_ok", True),
         "unexplained_count": report.get("unexplained_count", 0),
+        "review": report.get("review"),
         "has_pdf": has_pdf,
         "download_url": ("/api/reports/%s/download" % run_id) if has_pdf else None,
         "ledger_url": ("/api/recon/ledger/%s" % run_id) if report else None,
@@ -2673,7 +2845,7 @@ def market_intel_run():
     period_label = pool.get("period_label")
     job_id = uuid.uuid4().hex[:12]
     goal = f"跨境市场情报日报：{period_label}"
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+    memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                           output_dir=os.path.join(OUTPUT_DIR, job_id))
     JOBS[job_id] = memory
     company_name = (customer.get("company") or customer.get("name") or "").strip()
@@ -2820,7 +2992,7 @@ def cash_run():
 
     job_id = uuid.uuid4().hex[:12]
     goal = "现金位置与资金跑道"
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+    memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                           output_dir=os.path.join(OUTPUT_DIR, job_id))
     JOBS[job_id] = memory
     run_id = None
@@ -3009,10 +3181,8 @@ def recon_ledger(run_id):
 # screening + customer-safe payloads. The aging report can auto-deliver; 催收 messages
 # NEVER auto-send — only the human-gated /api/ar/dunning/<id>/send route reaches 'sent'.
 # ===========================================================================
-_AR_ROLE_FIELDS = (("invoices", "invoices_file", True),
-                   ("payments", "payments_file", True),
-                   ("customers", "customers_file", False))
-_AR_ROLE_CN = {"invoices": "应收发票台账", "payments": "回款记录", "customers": "客户主数据"}
+_AR_ROLE_FIELDS = commerce_workflows.AR_ROLES
+_AR_ROLE_CN = commerce_workflows.AR_LABELS
 
 
 @app.route("/api/ar/packs")
@@ -3052,13 +3222,13 @@ def ar_run():
 
     job_id = uuid.uuid4().hex[:12]
     goal = (f"应收账款核算 {period_label}").strip()
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+    memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                           output_dir=os.path.join(OUTPUT_DIR, job_id))
     JOBS[job_id] = memory
 
     files_by_role = workflow_chassis.save_role_uploads(
         role_files, os.path.join(UPLOAD_DIR, job_id), _inbox_safe_filename,
-        memory=memory, role_labels=_AR_ROLE_CN)
+        role_prefix=True, memory=memory, role_labels=_AR_ROLE_CN)
 
     company_id = run_id = None
     try:
@@ -3280,6 +3450,8 @@ def ar_dunning_send(msg_id):
         return jsonify({"error": "无权操作该草稿，或草稿不存在。"}), 404
     if msg.get("tier") == DUNNING_TIER_HANDOFF or not (msg.get("body") or "").strip():
         return jsonify({"error": "该条目为转人工/法务，无可发送的催收消息。"}), 400
+    if msg.get("state") in (DUNNING_STATE_SENDING, DUNNING_STATE_UNKNOWN):
+        return jsonify({"error": "上一笔发送尚未确认，请核实送达情况后再处理。"}), 409
     if msg.get("state") == DUNNING_STATE_SENT:
         return jsonify({"error": "该催收消息已发送，请勿重复发送。"}), 409
 
@@ -3298,34 +3470,52 @@ def ar_dunning_send(msg_id):
 
     # Atomically claim the row BEFORE the network send: a concurrent double-click /
     # retried request / second tab loses the race here and cannot double-dun.
-    claim = metrics_store.claim_dunning_for_send(company_id, msg_id)
+    claim = metrics_store.claim_dunning_for_send(company_id, msg_id, channel)
     if claim is None:
         return jsonify({"error": "无权操作该草稿，或草稿不存在。"}), 404
     if claim.get("already_sent"):
         return jsonify({"error": "该催收消息已发送，请勿重复发送。"}), 409
     prior_state = claim.get("prior_state")
 
+    body = claim["message"]["body"]
     if channel == "email":
         ok, err = delivery.send_email(to, "应收账款付款提醒", body)
     else:  # wechat (validated above)
         ok, err = delivery.send_wechat_webhook(webhook, body)
 
+    if not ok and isinstance(err, delivery.DeliveryUncertain):
+        metrics_store.mark_dunning_unknown(company_id, msg_id, claim["claimed_at"])
+        return jsonify({"ok": False, "state": "unknown",
+                        "error": "发送结果待确认，请检查收件记录。"}), 409
     did = metrics_store.record_delivery(
         channel, DELIVERY_SENT if ok else DELIVERY_FAILED,
         run_id=msg.get("run_id"), error=(None if ok else err))
     if not ok:
         # Delivery failed — release the claim so the human can retry.
-        metrics_store.release_dunning_claim(company_id, msg_id, prior_state)
+        metrics_store.release_dunning_claim(company_id, msg_id, prior_state, claim["claimed_at"])
         return jsonify({"ok": False, "error": err or "发送失败"}), 502
     updated = metrics_store.finalize_dunning_sent(
-        company_id, msg_id, channel=channel, delivery_id=did)
+        company_id, msg_id, channel=channel, delivery_id=did, claimed_at=claim["claimed_at"])
+    return jsonify({"ok": True, "message": updated})
+
+
+@app.post("/api/ar/dunning/<int:msg_id>/reconcile")
+def ar_dunning_reconcile(msg_id):
+    customer, company_id = _brain_company()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    received = (request.get_json(silent=True) or {}).get("received")
+    if type(received) is not bool:
+        return jsonify({"error": "请先核实送达记录。"}), 400
+    updated = metrics_store.reconcile_dunning(company_id, msg_id, received)
+    if not updated:
+        return jsonify({"error": "未找到可核实的发送记录。"}), 409
     return jsonify({"ok": True, "message": updated})
 
 
 # ---------------------------------------------------------------------------
 # 跨境财务 engines (三流合一 / 退税 / 发票审核 / 无票免税) — ONE shared, kind-parameterized
-# surface. Mirrors /api/ar/* (auth + breaker + plan gate + upload screening +
-# customer-safe payloads); the engines have NO LLM, so every number is the engine's.
+# surface. The engines own the figures. Fusion can prioritize existing exceptions.
 # ---------------------------------------------------------------------------
 def _cb_kind_or_404(kind):
     if not crossborder_orchestrator.is_kind(kind):
@@ -3373,7 +3563,7 @@ def crossborder_run(kind):
 
     job_id = uuid.uuid4().hex[:12]
     goal = (f"{cfg['label']} {period_label}").strip()
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+    memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                           output_dir=os.path.join(OUTPUT_DIR, job_id))
     JOBS[job_id] = memory
 
@@ -3530,7 +3720,7 @@ def crossborder_schedule(kind):
 
     # Persist the role files to a STABLE per-schedule dir (not an ephemeral run dir) so
     # every fire re-reads the same pinned, encrypted files. role_prefix avoids collisions.
-    sched_dir = os.path.join(UPLOAD_DIR, "cbsched", uuid.uuid4().hex[:16])
+    sched_dir = os.path.join(UPLOAD_DIR, "cbsched", str(company_id), uuid.uuid4().hex[:16])
     files_by_role = workflow_chassis.save_role_uploads(
         role_files, sched_dir, _inbox_safe_filename, role_prefix=True)
     fixed = [{"role": role, "path": path} for role, (path, _n) in files_by_role.items()]
@@ -3815,7 +4005,7 @@ def onboarding_generate():
         return jsonify({"error": "还没有数据：请先上传文件或选择「用示例数据体验」。"}), 400
 
     job_id = "onboard-" + uuid.uuid4().hex[:10]
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=ONBOARDING_FIRST_GOAL,
+    memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=ONBOARDING_FIRST_GOAL,
                           output_dir=os.path.join(OUTPUT_DIR, job_id))
     JOBS[job_id] = memory
     for path in files:
@@ -4037,13 +4227,23 @@ def brain_import_estimate():
     if not parsed:
         return jsonify({"error": "请上传至少一个文件。"}), 400
     total, items = 0.0, []
+    members = (fusion_runtime.workflow_models() if workflow_enabled("import")
+               else [config.extraction_model()])
+    if not members:
+        return jsonify({"error": "历史导入没有可用模型，请先检查 Fusion 配置。"}), 503
+    judge = config.fuser_fallback_model()
+    if judge not in members:
+        judge = members[0]
     for name, text in parsed:
         in_tok = max(1, len(text) // 4)
-        c = config.cost_cny(config.extraction_model(), in_tok, IMPORT_EST_OUTPUT_TOKENS)
+        c = sum(config.cost_cny(model, in_tok, IMPORT_EST_OUTPUT_TOKENS) for model in members)
+        if len(members) > 1:
+            judge_input = in_tok + len(members) * IMPORT_EST_OUTPUT_TOKENS
+            c += config.cost_cny(judge, judge_input, IMPORT_EST_OUTPUT_TOKENS)
         total += c
         items.append({"name": name, "chars": len(text), "cost": round(c, 4)})
     out = {"file_count": len(parsed),
-           "estimated_seconds": IMPORT_EST_SECONDS_PER_FILE * len(parsed),
+           "estimated_seconds": IMPORT_EST_SECONDS_PER_FILE * len(parsed) * (2 if len(members) > 1 else 1),
            "estimated_cost": round(total, 4), "files": items}
     return jsonify(out)
 
@@ -4108,9 +4308,8 @@ def brain_import_status(job_id):
 
 def _run_import_job(job, customer_id, company_id, files, llm=None,
                     onboarding_step=False):
-    """Back-fill worker: for each parsed (name, text), run ONLY the cheap
-    metric-extraction path (Haiku + extract_metrics_to_db) and store the numbers in
-    the company brain — NOT the full report pipeline. Each call's ¥ cost is tallied
+    """Extract metrics from each historical file into the company brain.
+    Each call's ¥ cost is tallied
     on the job and recorded on its run row. `llm` is an injection seam for tests;
     production builds the real router.
 
@@ -4124,7 +4323,6 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
         except Exception:
             pass
 
-    router = llm or ModelRouter(cost_listener=tally)
 
     try:
         # kind="import": back-fills never eat the plan's report quota and never
@@ -4134,20 +4332,36 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
     except Exception:
         run_id = None
 
+    job["run_id"] = run_id
+    try:
+        router = llm or workflow_router("import", company_id, run_id,
+                                        cost_listener=tally, legacy_factory=ModelRouter)
+    except Exception:
+        job["status"] = "error"
+        if run_id:
+            metrics_store.finish_run(run_id, RUN_FAILED)
+        return
+    if getattr(router, "fusion_enabled", False):
+        job["fusion"] = {"workflow": "import", "steps": []}
     final_status = RUN_SUCCEEDED
     for i, (name, text) in enumerate(files):
         fj = job["files"][i] if i < len(job["files"]) else None
         if fj:
             fj["status"] = "working"
         try:
-            n = metrics_store.extract_metrics_to_db(text, company_id, run_id, llm=router)
+            n = metrics_store.extract_metrics_to_db(text, company_id, run_id, llm=router,
+                                                    require_result=bool(getattr(router, "fusion_enabled", False)))
             if fj:
                 fj["status"] = "done"
                 fj["metrics"] = n
         except Exception as e:
+            final_status = RUN_FAILED
             if fj:
                 fj["status"] = "error"
                 fj["error"] = str(e)
+        if "fusion" in job:
+            job["fusion"]["steps"] = [
+                {"step": event["step"], "outcome": event["outcome"]} for event in router.trace]
         job["done"] += 1
 
     try:
@@ -4165,78 +4379,7 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
             pass
 
     if job["status"] == "running":
-        job["status"] = "done"
-
-
-# ---------------------------------------------------------------------------
-# MODEL FUSION — run one prompt across several models, then fuse to the best answer
-# ---------------------------------------------------------------------------
-# A "council" of models each answer the same prompt; a fuser model then cross-
-# checks them against one another (catching where one is wrong and another right)
-# and returns one clean, reconciled answer. This is a showcase feature like the
-# Chat bot — it uses the server's own provider keys, not a customer gateway key.
-
-
-def _fuse_answers(prompt, answers, fuser, history=None):
-    """Reconcile several model answers into one best result. Returns
-    {"text", "by", "by_label", "note"} or None if every model failed. `history` is the
-    prior conversation the candidates saw (the turns BEFORE `prompt`); pass it on a
-    follow-up so the fuser judges with the same context, not a bare last message."""
-    ok = [a for a in answers if a.get("ok")]
-    if not ok:
-        return None
-    if len(ok) == 1:
-        a = ok[0]
-        return {"text": a["text"], "by": a["model"], "by_label": a["label"],
-                "note": "Only one model returned an answer, so it's shown as-is."}
-
-    # Choose the fuser. An explicit, live choice wins; "auto" prefers the configured
-    # fuser fallback (Opus, or the domestic model under TEAM_MODEL_PRESET) when its
-    # key is present, and falls back to the first model that answered.
-    fallback = config.fuser_fallback_model()
-    if fuser and fuser != "auto" and config.get_model(fuser) and providers.model_available(fuser):
-        fuser_model = fuser
-    elif providers.model_available(fallback):
-        fuser_model = fallback
-    else:
-        fuser_model = ok[0]["model"]
-    fuser_label = (config.get_model(fuser_model) or {}).get("label", fuser_model)
-
-    transcript = "\n\n".join(
-        f"### Candidate {i + 1} — from {a['label']}\n{a['text']}"
-        for i, a in enumerate(ok))
-    system = (
-        "You are the Fusion judge. Several AI models were each given the SAME prompt. "
-        "Return the single BEST answer by cross-checking the candidates against one "
-        "another: where they agree, treat it as more reliable; where they disagree, "
-        "reason out which is correct and discard the false claims; incorporate any "
-        "good point one model caught that the others missed. Output one clean, "
-        "self-contained answer for the user. Do NOT mention the candidates, the other "
-        "models, or that any fusion happened — just give the best possible response."
-    )
-    # Give the fuser the SAME conversation context the candidates saw, so it can reconcile
-    # a history-dependent follow-up (a pronoun, "再详细点", "那第二个方案呢") correctly instead
-    # of judging a context-free last message.
-    ctx = ""
-    convo = "\n".join(f"{'用户' if h.get('role') == 'user' else '助手'}：{h.get('content', '')}"
-                      for h in (history or []) if h.get("content"))
-    if convo:
-        ctx = f"Earlier turns in this conversation, for context:\n\n{convo}\n\n"
-    user = (f"{ctx}The user's latest prompt was:\n\n{prompt}\n\n"
-            f"Here are the candidate answers:\n\n{transcript}\n\n"
-            "Now write the single best, fact-checked answer to the user's latest prompt.")
-    fuse_messages = [{"role": "system", "content": system},
-                     {"role": "user", "content": user}]
-    try:
-        r = providers.gateway_chat(fuser_model, fuse_messages, max_tokens=1600)
-        # input/output tokens are returned so the caller can cost this fuser call.
-        return {"text": r["text"], "by": fuser_model, "by_label": fuser_label,
-                "note": f"Fused from {len(ok)} model answers.",
-                "input_tokens": r["input_tokens"], "output_tokens": r["output_tokens"]}
-    except (providers.ProviderKeyMissing, providers.LLMError):
-        a = ok[0]  # fusion failed — fall back to the first successful answer
-        return {"text": a["text"], "by": a["model"], "by_label": a["label"],
-                "note": "The fuser was unavailable, so the first model's answer is shown."}
+        job["status"] = "done" if final_status == RUN_SUCCEEDED else "error"
 
 
 # ---------------------------------------------------------------------------
@@ -4397,6 +4540,22 @@ def _fusion_chat_member(customer):
     if not text:
         return jsonify({"error": "Type a question to start."}), 400
 
+    # An explicit workflow command is resolved before creating a chat or calling a model.
+    # Clients collect the declared inputs and submit to the existing, owner-checked route.
+    if text.split(maxsplit=1)[0].lower() == "/workflow":
+        definition = commerce_workflows.catalogue()
+        command = text.split(maxsplit=1)
+        if len(command) == 1:
+            return jsonify(definition)
+        requested = command[1].strip().lower()
+        for task in definition["workflows"]:
+            if task["id"] == requested:
+                return jsonify({"status": "inputs_required", "workflow": task})
+        for task in definition["planned"]:
+            if task["id"] == requested:
+                return jsonify({"status": "planned", "workflow": task}), 409
+        return jsonify({"error": "工作流不存在。", "code": "unknown_workflow"}), 404
+
     models = data.get("models")
     if not isinstance(models, list) or not models:
         return jsonify({"error": "Pick at least one model."}), 400
@@ -4410,12 +4569,30 @@ def _fusion_chat_member(customer):
     # Live web search: models that support it (Claude / Qwen) search; the rest answer
     # normally.
     web_search = bool(data.get("web_search"))
-    # Agent mode (R5): instead of the council fan-out, ONE model runs a tool loop and can
-    # GENERATE files (the deliverables builders). Single answer, no fusion.
+    from agent_team import fusion_tools, workflow_fusion
     agent_mode = bool(data.get("agent"))
 
     # Resolve / create the conversation (account-owned; 404 on a foreign/missing id).
     conversation_id = data.get("conversation_id")
+    council_tools = agent_mode and workflow_fusion.workflow_enabled("fusion_agent")
+    turn_key = data.get("request_id") or request.headers.get("Idempotency-Key")
+    if council_tools and turn_key is not None:
+        if not isinstance(turn_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", turn_key):
+            return jsonify({"error": "无效的请求标识。"}), 400
+        if conversation_id:
+            _, err = _fusion_owned_convo_or_404(conversation_id, customer)
+            if err:
+                return err
+        try:
+            conversation_id, claimed = fusion_tools.claim_chat_request(
+                customer["id"], turn_key, conversation_id,
+                [conversation_id, text, picked, fuser, data.get("attachment_ids"), web_search])
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 409
+        if not claimed:
+            _, err = _fusion_owned_convo_or_404(conversation_id, customer)
+            return err or (jsonify({"error": "请求已接收，请查看原对话中的进度和文件。",
+                                    "code": "agent_request_exists", "conversation_id": conversation_id}), 409)
     if conversation_id:
         convo, err = _fusion_owned_convo_or_404(conversation_id, customer)
         if err:
@@ -4425,7 +4602,6 @@ def _fusion_chat_member(customer):
     else:
         conversation_id = metrics_store.create_fusion_conversation(customer["id"])
         prior, persona = [], None
-    user_index = len(prior)   # the message_index the new user turn will get
 
     # Attachments (signed-in only): DOCUMENTS are parsed to text and prepended to the user
     # message every model sees; IMAGES ride the vision path and go ONLY to vision-capable
@@ -4458,22 +4634,39 @@ def _fusion_chat_member(customer):
     vision_final = ({"role": "user", "content":
                      [{"type": "text", "text": messages[-1]["content"]}] + image_parts}
                     if image_parts else None)
-    # The fuser reconciles the candidate ANSWERS, so it gets the clean history (no persona /
-    # no system turn). The persona, if set, is prepended as a system message the models see.
-    fuser_history = messages[:-1]
     if persona:
         messages = [{"role": "system", "content": persona}] + messages
 
     # Persist the user turn FIRST so the question is always recorded (even if the fan-out
     # then fails) — never a half-saved conversation. The plain question is stored; the
     # attachment text lives in fusion_attachments, linked to this turn by message_index.
-    metrics_store.append_fusion_message(conversation_id, "user", text)
+    turn = metrics_store.append_fusion_message(conversation_id, "user", text, return_index=True)
+    if turn is None:
+        return jsonify({"error": "对话不存在。"}), 404
+    user_message_id, user_index = turn
     if atts:
         metrics_store.link_fusion_attachments(conversation_id, customer["id"],
                                               [a["id"] for a in atts], user_index)
 
     collected_files = []
-    if agent_mode:
+    if council_tools:
+        out_dir = os.path.join(fusion_attachments.generated_files_dir(customer["id"], conversation_id),
+                               str(user_message_id))
+        build = fusion_attachments.make_tool_executor(customer["id"], conversation_id, out_dir, collected_files)
+
+        def execute_owned(name, args):
+            _, err = _fusion_owned_convo_or_404(conversation_id, customer)
+            if err:
+                raise providers.LLMError("对话已关闭，无法写入文件。")
+            return build(name, args)
+
+        answers, fused, usage = fusion_tools.chat_tools(
+            messages=messages, models=picked,
+            fuser=config.fuser_fallback_model() if fuser == "auto" else fuser,
+            vision_final=vision_final, specs=deliverables.specs_for(fusion_attachments.AGENT_TOOL_NAMES),
+            executor=execute_owned, scope=(customer["id"], conversation_id, "fusion_agent", user_message_id),
+            web_search=web_search)
+    elif agent_mode:
         # Single tool-capable model runs the deliverables tool loop — no council, no fusion.
         amodel = picked[0]
         alabel = (config.get_model(amodel) or {}).get("label", amodel)
@@ -4495,36 +4688,30 @@ def _fusion_chat_member(customer):
             answers = [{"model": amodel, "label": alabel, "ok": False, "error": str(e)}]
             fused = None
     else:
-        def run_one(mid):
-            label = (config.get_model(mid) or {}).get("label", mid)
-            msgs = (messages[:-1] + [vision_final]
-                    if vision_final and config.model_has_vision(mid) else messages)
-            try:
-                r = providers.gateway_chat(mid, msgs, max_tokens=1024, web_search=web_search)
-                return {"model": mid, "label": label, "ok": True, "text": r["text"],
-                        "provider": r["provider"], "input_tokens": r["input_tokens"],
-                        "output_tokens": r["output_tokens"]}
-            except (providers.ProviderKeyMissing, providers.LLMError) as e:
-                return {"model": mid, "label": label, "ok": False, "error": str(e)}
+        def evidence_for(model):
+            if vision_final and config.model_has_vision(model):
+                return messages[:-1] + [vision_final]
+            return messages
 
-        with ThreadPoolExecutor(max_workers=min(len(picked), 5)) as pool:
-            answers = list(pool.map(run_one, picked))
-        fused = _fuse_answers(text, answers, fuser, history=fuser_history)
+        # Chat retains its operator-configured default judge. The original persona,
+        # attachment evidence and conversation history accompany the candidate answers.
+        judge = config.fuser_fallback_model() if fuser == "auto" else fuser
+        council = fusion_runtime.run_council(
+            messages, picked, fuser=judge, max_tokens=1024, judge_max_tokens=1600,
+            web_search=web_search, messages_for_model=evidence_for)
+        answers, fused = council.answers, council.chat_answer()
 
-    # COST — what this turn cost at catalog prices, stored on the message (cost_yuan).
-    total_cost = 0.0
-    in_tok = out_tok = 0
-    for a in answers:
-        if a.get("ok"):
-            total_cost += config.cost_cny(a["model"], a.get("input_tokens", 0),
-                                          a.get("output_tokens", 0))
-            in_tok += a.get("input_tokens", 0)
-            out_tok += a.get("output_tokens", 0)
-    if fused and fused.get("input_tokens") is not None:
-        total_cost += config.cost_cny(fused["by"], fused.get("input_tokens", 0),
-                                      fused.get("output_tokens", 0))
-        in_tok += fused.get("input_tokens", 0)
-        out_tok += fused.get("output_tokens", 0)
+    # Include received usage even for a syntactically invalid or truncated response.
+    if not agent_mode:
+        usage = council.usage
+    elif not council_tools:
+        usage = [a for a in answers if "input_tokens" in a]
+        if fused and "input_tokens" in fused:
+            usage.append(dict(fused, model=fused["by"]))
+    total_cost = sum(config.cost_cny(a["model"], a.get("input_tokens", 0),
+                                     a.get("output_tokens", 0)) for a in usage)
+    in_tok = sum(a.get("input_tokens", 0) for a in usage)
+    out_tok = sum(a.get("output_tokens", 0) for a in usage)
 
     # Persist the assistant turn. The per-model voices + the fused reply are stored
     # encrypted. A turn where EVERY model failed is a 'failed' marker (no fused text
@@ -4532,27 +4719,26 @@ def _fusion_chat_member(customer):
     breakdown = [{k: a.get(k) for k in ("model", "label", "ok", "text", "error") if k in a}
                  for a in answers]
     if fused:
-        metrics_store.append_fusion_message(
+        assistant_turn = metrics_store.append_fusion_message(
             conversation_id, "assistant", fused["text"], answers=breakdown,
             fused_meta={"by": fused.get("by"), "by_label": fused.get("by_label"),
                         "note": fused.get("note")},
             models_used=picked, input_tokens=in_tok, output_tokens=out_tok,
-            cost_yuan=total_cost, status="ok")
+            cost_yuan=total_cost, status="ok", return_index=True)
     else:
-        metrics_store.append_fusion_message(
+        assistant_turn = metrics_store.append_fusion_message(
             conversation_id, "assistant", "", answers=breakdown, models_used=picked,
             input_tokens=in_tok, output_tokens=out_tok, cost_yuan=total_cost,
-            status="failed")
-    # Agent-generated files belong to the ASSISTANT turn (user_index + 1) so they render +
-    # download from that bubble.
-    if collected_files:
+            status="failed", return_index=True)
+    # Use the committed index; concurrent turns can interleave.
+    if collected_files and assistant_turn:
         metrics_store.link_fusion_attachments(conversation_id, customer["id"],
-                                              [f["id"] for f in collected_files], user_index + 1)
+                                              [f["id"] for f in collected_files], assistant_turn[1])
 
     # Public shape — model NAMES stay (the voices are shown by design), NEVER ¥ / tokens.
     public_answers = [{k: a[k] for k in ("model", "label", "ok", "text", "error") if k in a}
                       for a in answers]
-    public_fused = ({k: fused[k] for k in ("text", "by", "by_label", "note") if k in fused}
+    public_fused = ({k: fused[k] for k in ("text", "by", "by_label", "note", "outcome") if k in fused}
                     if fused else None)
     return jsonify({"conversation_id": conversation_id, "answers": public_answers,
                     "fused": public_fused, "files": collected_files})
@@ -4790,7 +4976,7 @@ def fusion_conversation_handoff(conversation_id):
             "请综合对话中讨论的要点与随附的数据文件，输出结论先行、每个数字都可溯源的一页式报告。")
 
     job_id = uuid.uuid4().hex[:12]
-    memory = SharedMemory(job_id, store_dir=MEMORY_DIR, goal=goal,
+    memory = SharedMemory(job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
                           output_dir=os.path.join(OUTPUT_DIR, job_id))
     JOBS[job_id] = memory
     # The conversation transcript is itself a document the team reads (the user's intent +

@@ -1006,6 +1006,13 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
   padding: 11px 26px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
 }
 .fusion-splash-btn:hover { background: var(--accent-2); }
+.fusion-workflows { width: min(100%, 720px); margin: 16px auto 0; }
+.fusion-workflows summary { width: fit-content; margin: 0 auto; }
+.fusion-workflows [data-workflow-body]:not(:empty) { margin-top: 14px; }
+.fusion-workflows .field { display: grid; gap: 6px; margin-bottom: 12px; min-width: 0; }
+.fusion-workflows .field-input { width: 100%; min-width: 0; box-sizing: border-box; }
+.fusion-workflows [data-run-status] { overflow-wrap: anywhere; }
+.fusion-page.conversing .fusion-workflows { flex: none; max-height: 44vh; overflow-y: auto; }
 .fusion-loading { text-align: center; padding: 48px 0; }
 
 /* the sign-in card (logged out) and the no-models notice (replaces the composer) */

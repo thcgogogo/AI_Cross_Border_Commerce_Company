@@ -6,14 +6,13 @@ lifecycle wiring but is NOT a subclass and shares none of the report team's mach
 AR is linear like 对账, and the engine already produces every number, so the flow is:
 
   1. COMPUTE   the deterministic ar_aging_engine applies payments + ages + grades (NO LLM).
-  2. EXPLAIN   ONE writer LLM call turns the engine's pre-computed facts into a one-page
+  2. EXPLAIN   The writer or council turns the engine's pre-computed facts into a one-page
                《应收账款账龄报告》 it must quote verbatim (it can only word prose).
   3. SELF-AUDIT  the engine's bridge flag is prepended deterministically;
                verification.audit_report flags any number the writer introduced.
-  4. PERSIST + FINISH  save the result + flag worklist, record cost, render the PDF.
-  5. 催收 DRAFTS (best-effort tail)  one LLM call per NEW/ESCALATED overdue account drafts
-               a dunning message with engine numbers INJECTED — never auto-sent. The
-               aging report is the primary deliverable.
+  4. PERSIST   Save the result and the flagged items.
+  5. DRAFT     Draft and audit each eligible reminder for human review.
+  6. FINISH    Record cost and render the PDF.
 
 Every figure is the engine's; the LLM never computes, decides overdue, or alters a
 number — the entire reliability story, identical to 对账 / the weekly report's moat.
@@ -25,6 +24,7 @@ from . import (ar_aging_engine, ar_templates, config, dunning, metrics_store,
                verification, workflow_chassis)
 from .models import (DUNNING_TIER_HANDOFF, RUN_FAILED, RUN_SUCCEEDED)
 from .providers import ModelRouter
+from .workflow_fusion import step_options, workflow_router
 
 # Verbatim header the aging facts are injected under (same contract as RECON_HEADER).
 AR_HEADER = (
@@ -65,7 +65,8 @@ class AROrchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = ModelRouter(cost_listener=_tally)
+            self.llm = workflow_router("ar", company_id, run_id, memory=memory,
+                                       cost_listener=_tally, legacy_factory=ModelRouter)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -77,12 +78,12 @@ class AROrchestrator:
             self.memory.log("ceo", "应收账款团队已就位，开始核算本期应收与账龄。",
                             type="thinking")
             result = self._compute()                    # deterministic engine
-            final = self._write_report(result)          # one LLM call + self-audit
+            final = self._write_report(result)
             self.memory.set_sources(result.get("source_rows") or [], "ok")
-            self.memory.set_final_report(final)
             self._persist(result)
-            self.memory.log("ceo", "应收账款账龄报告已生成。", type="success")
             self._draft_dunning(result)                 # best-effort 催收 tail (no send)
+            self.memory.set_final_report(final)
+            self.memory.log("ceo", "应收账款账龄报告已生成。", type="success")
             self._finish_run(RUN_SUCCEEDED, result)
         except ValueError as e:
             self.memory.set_error(str(e))
@@ -143,9 +144,12 @@ class AROrchestrator:
     def _write_report(self, result):
         cfg = config.ar_writer()
         user = self._writer_prompt(result)
+        if getattr(self.llm, "fusion_enabled", False):
+            user += verification.QUOTE_FACTS
         try:
             prose = self.llm.complete(
                 system_prompt=cfg["system_prompt"], user_content=user,
+                **step_options(self.llm, "ar.report", verification.fact_validator(result.get("facts_block"))),
                 model=config.ar_writer_model(), effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 4000))
         except Exception as e:
@@ -160,16 +164,22 @@ class AROrchestrator:
 
         warning = ""
         try:
-            unverified = verification.audit_report(
+            audit = verification.audit_report_result(
                 prose, self._known_numbers(result), self.llm)
-            warning = verification.build_audit_warning(unverified)
+            unverified = audit["unverified"]
+            warning = verification.build_audit_result_warning(audit)
+            if getattr(self.llm, "fusion_enabled", False):
+                self.memory.record_workflow_check("numeric_audit", audit["status"])
+                if audit["status"] != "passed":
+                    prose = self._fallback_body(result)
             if unverified:
                 self.memory.log(
                     "ceo",
                     f"自动核验发现 {len(unverified)} 个未匹配数字，已加注人工确认提示。",
                     type="warning")
         except Exception:
-            warning = ""
+            warning = verification.build_audit_result_warning({"status": "not_checked"})
+            prose = self._fallback_body(result)
 
         return banner + warning + prose
 
@@ -270,8 +280,7 @@ class AROrchestrator:
             type="success")
 
     def _write_dunning_draft(self, facts, pack):
-        """One LLM call wording a 催收 draft over injected engine numbers, then a
-        number-audit. Returns (body, reviewer_only_audit_warning)."""
+        """Draft from engine facts, then audit. Return the body and reviewer-only warning."""
         cfg = config.dunning_writer(facts["tier"])
         cap = ar_templates.dunning_config(pack)["length_caps"].get("email", 400)
         user = (
@@ -280,20 +289,29 @@ class AROrchestrator:
             f"请撰写一封发给该客户的催款消息，控制在约 {cap} 字以内。"
             "务必逐字引用上面的金额/到期日/发票号与【N】锚点，不要新增或改写任何数字。"
         )
+        if getattr(self.llm, "fusion_enabled", False):
+            user += verification.QUOTE_FACTS + "逐条保留本次催收的全部发票和合计。"
         try:
             body = self.llm.complete(
                 system_prompt=cfg["system_prompt"], user_content=user,
+                **step_options(self.llm, "ar.draft",
+                               verification.fact_validator(facts["facts_block"], require_all=True)),
                 model=config.dunning_writer_model(), effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 800))
         except Exception:
             body = self._fallback_draft(facts)
         warning = ""
         try:
-            unverified = verification.audit_report(
-                body, set(facts.get("known_numbers") or []), self.llm)
-            warning = verification.build_audit_warning(unverified)
+            audit = verification.audit_report_result(
+                body, set(facts.get("known_numbers") or []), self.llm, step="ar.draft_audit")
+            warning = verification.build_audit_result_warning(audit)
+            if getattr(self.llm, "fusion_enabled", False):
+                self.memory.record_workflow_check("draft_audit", audit["status"])
+                if audit["status"] != "passed":
+                    body = self._fallback_draft(facts)
         except Exception:
-            warning = ""
+            warning = verification.build_audit_result_warning({"status": "not_checked"})
+            body = self._fallback_draft(facts)
         return body, warning
 
     def _fallback_draft(self, facts):
@@ -314,6 +332,8 @@ class AROrchestrator:
                 format_key=(self._pack or {}).get("_key"),
                 period_label=self.period_label)
         except Exception as e:
+            if getattr(self.llm, "fusion_enabled", False):
+                raise
             self.memory.log("ceo", f"应收结果保存时出现问题（{e}）。", type="info")
 
     def _finish_run(self, status, result=None):

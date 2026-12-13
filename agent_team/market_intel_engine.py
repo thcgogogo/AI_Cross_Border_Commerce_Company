@@ -182,15 +182,15 @@ def collect_daily_intel(watchlists, *, today=None, log=None):
 def _matches_watchlist(item, platforms, markets, category, competitors, keywords):
     """An item is in scope if its query context matches the watchlist (a blank context
     field = topic-agnostic, applies to everyone)."""
-    if item.get("q_platform") and platforms and item["q_platform"] not in platforms:
+    if item.get("q_platform") and item["q_platform"] not in platforms:
         return False
-    if item.get("q_market") and markets and item["q_market"] not in markets:
+    if item.get("q_market") and item["q_market"] not in markets:
         return False
-    if item.get("q_category") and category and item["q_category"] != category:
+    if item.get("q_category") and item["q_category"] != category:
         return False
-    if item.get("q_competitor") and competitors and item["q_competitor"] not in competitors:
+    if item.get("q_competitor") and item["q_competitor"] not in competitors:
         return False
-    if item.get("q_keyword") and keywords and item["q_keyword"] not in keywords:
+    if item.get("q_keyword") and item["q_keyword"] not in keywords:
         return False
     return True
 

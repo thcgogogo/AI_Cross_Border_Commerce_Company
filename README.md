@@ -25,8 +25,8 @@ User should input their desired model provider's API key along with API access t
 ## Core Architectures: Fusion + Experience Architecture
 
 ✅ **Fusion** (`/fusion`, sign-in required) is a multi-turn multi-model chatbot: ask a
-question, several models answer, and one fused answer is reconciled from them (when one model
-is wrong, the others catch it). Every chat is a **persisted, per-conversation memory** owned
+question, several models answer, and a judge reconciles them against the evidence.
+Every chat is a **persisted, per-conversation memory** owned
 by the account, with a conversation list to revisit past chats (encrypted at rest when
 `FERNET_KEYS` is set). Only models whose key you configured take part; each account is
 limited to `FUSION_ACCOUNT_RATE_LIMIT` turns (default 500 a day).
@@ -35,16 +35,20 @@ limited to `FUSION_ACCOUNT_RATE_LIMIT` turns (default 500 a day).
 attach **documents** (PDF/Excel/CSV/Word — every model reads them) or **images** (vision-capable
 models see them; `qwen-vl-max` gives a domestic vision path); **organize** with pin / title-search
 / Markdown-export; toggle **🌐 live web search** (Qwen `enable_search` + Claude's native tool); and
-**🛠 Agent mode**, where one model runs a tool loop and **generates real files** (Excel / PDF / PPT
+**🛠 Agent mode**, where the selected workflow **generates real files** (Excel / PDF / PPT
 / Word / SVG) you can download. Attachments are account/conversation-scoped (encrypted at
 rest when `FERNET_KEYS` is set). Per-conversation personas (角色) and a hand-off that turns a
 conversation into a full report are shipped too.
 
-🚧 **Experience Architecture** (planned, not built yet; today's seeds are listed under
-[How the engines stay trustworthy](#how-the-engines-stay-trustworthy))
-Using Evolve R architecture. It treats experience not as a log to be stored, but as a living architecture that the agent continually builds and draws from. The system runs on a closed loop: during offline self-distillation, the agent reviews its own past trajectories—both wins and losses—and compresses them into a small set of reusable strategic principles. These principles are deduplicated, merged, and scored by how often they actually help, so the experience base stays lean and high-signal. In the online phase, the agent retrieves those principles on demand through a <search_experience> action, letting distilled wisdom shape its reasoning before it ever touches an external knowledge base.
+**Commerce workflows** are available from the Fusion launcher or `/workflow settlement`.
+Ten named tasks share the same authenticated routes as their dedicated pages. The operator
+can enable council decisions for each workflow and for Agent mode. See the
+[rollout guide](docs/fusion-workflows.md) and [settlement evaluation](docs/settlement-pilot.md).
 
-Then reinforcement learning closes the cycle: trajectories generated under the guidance of these principles are used to update the policy, so the agent learns not just what to do, but when and which experience is worth leaning on. It's a fusion of reflection, retrieval, and reinforcement—all driven by the agent's own interactions rather than an external teacher.
+**Private experience** is an opt-in adaptation of EvolveR. A user can submit a correction
+for a completed Fusion step. An offline worker distills it into a reusable principle.
+Future runs retrieve relevant principles from that account for the same workflow and step.
+Explicit ratings update retrieval scores. Model weights stay fixed.
 
 ---
 
@@ -106,10 +110,9 @@ Everything is optional except one model key. The full list with comments is in
 
 ## The automation loop
 
-One pipeline from product selection to the final report. Each shipped stage is a
-**deterministic engine** (pure Python — the model never does the arithmetic) whose results
-one writer model explains, and every stage's output feeds the next. Having the Fusion
-council explain each stage is 🚧 planned.
+Each shipped task has a dedicated pipeline. Python engines calculate the financial
+figures. Fusion can review exceptions, explain the results, and run the report team.
+Reconciliation and rebate results also feed cash projections.
 
 | # | Stage | What it does | Status |
 |---|---|---|---|
@@ -134,10 +137,9 @@ is supported today via `templates_platforms/amazon`).
   数据来源与核验 source table; an auto-audit flags any figure it cannot trace.
 - **Deterministic trends.** 环比/同比, streaks and anomalies come from a real engine,
   never from a model.
-- **Seeds of the learning loop** — 👍/👎 report feedback is collected (later runs don't use
-  it yet), learned exception classifications are reused, and the company brain remembers
-  KPIs, glossary terms and every metric. The Experience Architecture (🚧 planned) builds on
-  these.
+- **Account controls** keep business records, glossary terms and KPIs separate from
+  optional learned principles. Users select feedback for distillation and can disable,
+  rate or delete their principles in 企业大脑.
 
 ## Status & roadmap
 
@@ -191,7 +193,7 @@ docker compose up -d      # nginx → gunicorn app + scheduler worker + PostgreS
 ```
 
 Set the production env (`SECRET_KEY`, `DATABASE_URL`, `SMTP_*`, `FERNET_KEYS` — all
-documented in [.env.example](.env.example)), run `alembic upgrade head` (0001–0020), and
+documented in [.env.example](.env.example)), run `alembic upgrade head` (0001–0022), and
 schedule `scripts/backup.sh`. Full runbook: **[docs/ops.md](docs/ops.md)**.
 
 ## Tests
@@ -245,7 +247,7 @@ Company_Agent_Demo/
 │   ├── pdf_report.py / delivery.py / scheduler.py
 │   └── customers.py / onboarding.py / helpdocs.py / workspace.py
 ├── scripts/                ← reset_password.py · backup.sh · entrypoint.sh
-├── migrations/             ← Alembic 0001–0020 (`alembic upgrade head`)
+├── migrations/             ← Alembic 0001–0022 (`alembic upgrade head`)
 ├── templates_industry/ templates_ar/ templates_platforms/  ← editable YAML packs (platforms: amazon + generic)
 ├── frontend/               ← vanilla-JS SPA: index.html + style.css + js/
 ├── docs/                   ← ops.md · product-brief.md · connector-architecture.md · help/

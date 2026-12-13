@@ -7,8 +7,7 @@ team's PLAN→DELEGATE→SYNTHESIZE machinery). 对账 is far more linear than t
 周报, and the engine already produces every number, so the flow is:
 
   1. RECONCILE   the deterministic settlement_engine matches + attributes (NO LLM).
-  2. EXPLAIN     ONE writer LLM call turns the engine's pre-computed facts into a
-                 one-page 对账报告 it must quote verbatim (it can only word prose).
+  2. EXPLAIN     the selected writer or Fusion council reviews the engine facts.
   3. SELF-AUDIT  the engine's bridge-balance flag is prepended deterministically;
                  verification.audit_report flags any number the writer introduced.
   4. FINISH      record the run + ¥ cost, persist the result + worklist, render the PDF.
@@ -18,10 +17,13 @@ figure is the engine's; the LLM never computes, matches, or alters a number — 
 the entire reliability story, identical to the weekly report's trends.py moat.
 """
 
-from . import (config, metrics_store, settlement_engine, settlement_templates,
+import json
+
+from . import (config, metrics_store, settlement_engine, settlement_evidence, settlement_templates,
                verification, workflow_chassis)
 from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
+from .workflow_fusion import workflow_router
 
 # Verbatim header the engine's pre-computed facts are injected under — same contract
 # as orchestrator.TRENDS_HEADER: the writer must use these numbers as-is.
@@ -57,7 +59,8 @@ class SettlementOrchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = ModelRouter(cost_listener=_tally)
+            self.llm = workflow_router("settlement", company_id, run_id, memory=memory,
+                                       cost_listener=_tally, legacy_factory=ModelRouter)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -68,10 +71,10 @@ class SettlementOrchestrator:
             self.memory.set_status("running")
             self.memory.log("ceo", "对账团队已就位，开始核对本期结算。", type="thinking")
             result = self._reconcile()                 # deterministic engine
-            final = self._write_report(result)         # one LLM call + self-audit
+            final = self._write_report(result)
             self.memory.set_sources(result.get("source_rows") or [], "ok")
-            self.memory.set_final_report(final)
             self._persist(result)
+            self.memory.set_final_report(final)
             self.memory.log("ceo", "对账报告已生成。", type="success")
             self._finish_run(RUN_SUCCEEDED, result)
         except ValueError as e:
@@ -126,11 +129,13 @@ class SettlementOrchestrator:
 
     # ----------------------------------------------------------------------
     def _write_report(self, result):
-        """One writer LLM call over the engine's pre-computed facts, then the
-        deterministic bridge banner + the verification number-audit. Falls back to a
-        fully-deterministic report if the writer call fails."""
+        """Review source-bound exceptions or use the legacy writer and numeric audit.
+        Both paths keep the engine's bridge banner and deterministic fallback."""
+        if getattr(self.llm, "fusion_enabled", False):
+            return self._bridge_banner(result) + self._council_report(result)
         cfg = config.settlement_writer()
         user = self._writer_prompt(result)
+        outcome = "legacy_model"
         try:
             prose = self.llm.complete(
                 system_prompt=cfg["system_prompt"],
@@ -140,32 +145,67 @@ class SettlementOrchestrator:
                 max_tokens=cfg.get("max_tokens", 4000),
             )
         except Exception as e:
+            outcome = "unavailable"
             self.memory.log("ceo", f"报告撰写改用系统结果直接生成（{e}）。", type="info")
             prose = self._fallback_body(result)
 
-        # Deterministic, never-hidden bridge-balance banner (prepended in Python).
+        audit = verification.audit_report_result(prose, self._known_numbers(result), self.llm)
+        result["review"] = {"outcome": outcome, "verification": audit["status"]}
+        return self._bridge_banner(result) + verification.build_audit_result_warning(audit) + prose
+
+    @staticmethod
+    def _bridge_banner(result):
         bridge = result.get("bridge", {})
-        banner = ""
-        if not bridge.get("ok", True):
-            banner = (f"## ⚠️ 桥式核对未平\n\n本期『应收 − 优惠』与平台应结金额相差 "
-                      f"¥{bridge.get('imbalance', 0):,.2f}，结算单内部金额不一致，请人工复核。\n\n")
+        if bridge.get("ok", True):
+            return ""
+        return (f"## ⚠️ 桥式核对未平\n\n本期『应收 − 优惠』与平台应结金额相差 "
+                f"¥{bridge.get('imbalance', 0):,.2f}，结算单内部金额不一致，请人工复核。\n\n")
 
-        # Verification number-audit: flag any figure the writer introduced that the
-        # engine didn't produce (best-effort; reuses the report-flow auditor).
-        warning = ""
+    def _council_report(self, result):
+        body = self._fallback_body(result)
+        state = {"outcome": "unavailable", "verification": "not_checked", "reviewed": 0}
+        result["review"] = state  # persisted with the same owner and engine snapshot
+        if not self.company_id or not self.run_id:
+            return body + "\n\n未能确认本次对账记录，已仅生成系统核算报告。"
         try:
-            unverified = verification.audit_report(
-                prose, self._known_numbers(result), self.llm)
-            warning = verification.build_audit_warning(unverified)
-            if unverified:
-                self.memory.log(
-                    "ceo",
-                    f"自动核验发现 {len(unverified)} 个未匹配数字，已加注人工确认提示。",
-                    type="warning")
-        except Exception:
-            warning = ""
+            packet = settlement_evidence.build_packet(result, company_id=self.company_id,
+                                                       run_id=self.run_id)
+        except ValueError:
+            state["verification"] = "failed"
+            return body + "\n\n异常记录的来源币种不一致，请人工确认后复核。"
+        state["snapshot"] = packet["snapshot"]
+        try:
+            def valid(text):
+                return bool(settlement_evidence.validate_review(text, packet))
 
-        return banner + warning + prose
+            raw = self.llm.complete(
+                system_prompt=settlement_evidence.REVIEW_PROMPT,
+                user_content=json.dumps(packet, ensure_ascii=False),
+                model=config.settlement_writer_model(), max_tokens=4000, effort="low",
+                step="exception_review", validate=valid,
+            )
+            state["outcome"] = self.llm.last_fusion.outcome
+            if state["outcome"] not in {"fused", "single_model"}:
+                raise ValueError("no publishable response")
+            review = settlement_evidence.validate_review(raw, packet)
+        except Exception:
+            council = getattr(self.llm, "last_fusion", None)
+            if council:
+                state["outcome"] = council.outcome
+                # Distinguish malformed/unbacked replies from an offline provider.
+                calls = [council.judge] if council.judge else council.answers
+                if (state["outcome"] in {"single_model", "fused"} or
+                        any(c.get("error_code") in {"invalid_response", "truncated"} for c in calls)):
+                    state["verification"] = "failed"
+            note = ("模型解读未通过来源核验" if state["verification"] == "failed"
+                    else "本次未完成模型解读")
+            self.memory.log("ceo", note + "，报告展示系统核算结果。", type="info")
+            return body + "\n\n" + note + "，报告展示系统核算结果。"
+
+        state.update(verification="passed", reviewed=len(review["reviews"]))
+        label = "多模型复核" if state["outcome"] == "fused" else "单模型复核"
+        return (body + "\n\n" + settlement_evidence.render_review(review, packet)
+                + f"\n\n{label} · 来源字段已核验。")
 
     def _writer_prompt(self, result):
         s = result.get("summary", {})
@@ -224,6 +264,8 @@ class SettlementOrchestrator:
                 platform=(result.get("summary") or {}).get("platform"),
                 period_label=self.period_label)
         except Exception as e:
+            if getattr(self.llm, "fusion_enabled", False):
+                raise
             self.memory.log("ceo", f"对账结果保存时出现问题（{e}）。", type="info")
 
     def _finish_run(self, status, result=None):

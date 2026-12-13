@@ -23,6 +23,7 @@ from . import config, crypto, industry_packs, metrics_store, trends, verificatio
 from .base_agent import Agent
 from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
+from .workflow_fusion import step_options, workflow_router
 
 # Verbatim header the pre-computed trends/anomalies are injected under, so the
 # Report Writer treats these numbers as ground truth it must not recompute.
@@ -67,12 +68,16 @@ class Orchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = ModelRouter(cost_listener=_tally)
+            self.llm = workflow_router("report", company_id, run_id, memory=memory,
+                                       cost_listener=_tally, legacy_factory=ModelRouter)
 
         # Surface the persistent-brain id + DB run id on the run so the snapshot/UI
         # can use them (the result page attaches per-section feedback to run_id).
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
+        self._metric_scope = {}
+        if getattr(self.llm, "fusion_enabled", False):
+            self._metric_scope = {"cutoff": metrics_store.metric_cutoff(company_id), "run_id": run_id}
 
         # Pull this company's long-term memory (best-effort) and inject it into
         # the CEO and Report Writer so they compare current data against the past.
@@ -222,7 +227,8 @@ class Orchestrator:
         if not self.company_id:
             return ""
         try:
-            return metrics_store.build_memory_block(self.company_id) or ""
+            return metrics_store.build_memory_block(
+                self.company_id, cutoff=self._metric_scope.get("cutoff")) or ""
         except Exception as e:
             self.memory.log("ceo", f"Company memory unavailable ({e}); continuing without it.",
                             type="info")
@@ -307,7 +313,7 @@ class Orchestrator:
         if not self.company_id:
             return
         try:
-            anomalies = trends.detect_anomalies(self.company_id)
+            anomalies = trends.detect_anomalies(self.company_id, **self._metric_scope)
         except Exception as e:
             self.memory.log("data_analyst",
                             f"Trend computation unavailable ({e}); continuing without it.",
@@ -447,6 +453,10 @@ class Orchestrator:
             '{"plan": [{"agent": "<one of the ids above>", "instruction": "<what they should do>"}]}'
         )
 
+        if getattr(self.llm, "fusion_enabled", False):
+            prompt += ("\nUse each agent at most once. Include report_writer for reports. "
+                       "Schedule data_analyst before report_writer when both are needed.")
+
         try:
             raw = self.llm.complete(
                 system_prompt=self.ceo_cfg["system_prompt"],
@@ -454,6 +464,7 @@ class Orchestrator:
                 model=config.effective_model("ceo"),  # honour the UI model picker
                 effort=self.ceo_cfg.get("effort", "high"),
                 max_tokens=2000,
+                **step_options(self.llm, "ceo.plan", self._valid_plan),
             )
             plan = self._parse_plan(raw)
             if plan:
@@ -461,7 +472,28 @@ class Orchestrator:
         except Exception as e:
             self.memory.log("ceo", f"Planning fell back to default ({e}).", type="info")
 
-        return self._default_plan()
+        return self._default_plan(analysis_only=getattr(self.llm, "fusion_enabled", False))
+
+    def _valid_plan(self, raw):
+        """A failed planner cannot introduce agents, free-form actions or an unbounded loop."""
+        try:
+            steps = json.loads(raw)["plan"]
+            if not isinstance(steps, list) or not 0 < len(steps) <= len(self.workers):
+                return False
+            if not all(isinstance(s, dict) and s.get("agent") in self.workers
+                       and isinstance(s.get("instruction"), str)
+                       and 0 < len(s["instruction"].strip()) <= 4000 for s in steps):
+                return False
+            agents = [s["agent"] for s in steps]
+            if (re.search(r"report|报告|周报|月报|季报|年报", self.memory.goal(), re.I)
+                    and "report_writer" in self.workers and "report_writer" not in agents):
+                return False
+            if "data_analyst" in agents and "report_writer" in agents:
+                if agents.index("data_analyst") > agents.index("report_writer"):
+                    return False
+            return len(set(agents)) == len(agents)
+        except (ValueError, TypeError, KeyError):
+            return False
 
     def _parse_plan(self, raw):
         data = _extract_json(raw)
@@ -476,8 +508,8 @@ class Orchestrator:
                 plan.append({"agent": agent_id, "instruction": instruction})
         return plan or None
 
-    def _default_plan(self):
-        """If planning fails, just run every worker in org-chart order."""
+    def _default_plan(self, *, analysis_only=False):
+        """A failed Fusion plan falls back to analysis and writing with bounded scope."""
         goal = self.memory.goal()
         defaults = {
             "research_agent": f"Search the live web for the most CURRENT, authoritative "
@@ -503,6 +535,8 @@ class Orchestrator:
         }
         plan = []
         for w in config.get_workers():
+            if analysis_only and w["id"] not in ("data_analyst", "report_writer"):
+                continue
             instruction = defaults.get(w["id"], f"Do your part to help achieve: {goal}")
             plan.append({"agent": w["id"], "instruction": instruction})
         return plan
@@ -540,6 +574,7 @@ class Orchestrator:
             # Must fit the whole assembled report PLUS the writer's SOURCES_JSON
             # line copied verbatim — 8000 clipped the array on real runs.
             max_tokens=16000,
+            **step_options(self.llm, "ceo.synthesize"),
         )
         if getattr(self.llm, "last_stop_reason", None) == "max_tokens":
             # The SOURCES_JSON line rides at the very END, so it is the first
@@ -586,9 +621,12 @@ class Orchestrator:
 
         warning = ""
         try:
-            unverified = verification.audit_report(
+            audit = verification.audit_report_result(
                 body, self._known_numbers(), self.llm)  # model: audit_model() (HAIKU, or domestic)
-            warning = verification.build_audit_warning(unverified)
+            unverified = audit["unverified"]
+            warning = verification.build_audit_result_warning(audit)
+            if getattr(self.llm, "fusion_enabled", False):
+                self.memory.record_workflow_check("numeric_audit", audit["status"])
             if unverified:
                 self.memory.log(
                     "ceo",
@@ -642,7 +680,7 @@ class Orchestrator:
         nums = set()
         if self.company_id:
             try:
-                nums.update(metrics_store.known_numbers_for_company(self.company_id))
+                nums.update(metrics_store.known_numbers_for_company(self.company_id, **self._metric_scope))
             except Exception:
                 pass
         for a in (self._anomalies or []):

@@ -14,6 +14,7 @@ is skipped, never fatal — one bad row can't stop the others from firing.
 """
 
 import threading
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -130,6 +131,14 @@ class ReportScheduler:
         if not job or not job.get("active"):
             return
         try:
+            # Resolve the same scheduled instant across workers, including a
+            # coalesced late fire within the one-hour misfire grace period.
+            now = datetime.now(timezone.utc)
+            cron = CronTrigger.from_crontab(job["cron_expr"], timezone=self._tz)
+            when = cron.get_next_fire_time(None, now - timedelta(hours=1))
+            while when is not None and when <= now:
+                job["occurrence"] = when.isoformat()
+                when = cron.get_next_fire_time(when, now)
             self._executor(job)
         except Exception:
             pass

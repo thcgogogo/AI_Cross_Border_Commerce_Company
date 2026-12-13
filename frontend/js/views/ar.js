@@ -345,6 +345,9 @@ async function renderDunning(el, runId) {
       } else if (act === "dismiss") {
         await api.dismissArDunning(id);
         await reloadDunning(el, runId);
+      } else if (act === "received" || act === "not-received") {
+        await api.reconcileArDunning(id, act === "received");
+        await reloadDunning(el, runId);
       } else if (act === "send") {
         const channel = card.querySelector(".dun-channel").value;
         const to = (card.querySelector(".dun-to").value || "").trim();
@@ -388,7 +391,12 @@ function dunCardHTML(m) {
     : dismissed ? `<span class="dun-state">已忽略</span>`
     : m.state === "approved" ? `<span class="dun-state ok">已批准</span>`
     : m.state === "edited" ? `<span class="dun-state">已编辑</span>` : "";
-  const actions = (sent || dismissed) ? "" : `
+  const actions = m.state === "unknown" ? `
+      <p>送达结果待确认。请核对邮件或群消息记录，再选择实际结果。</p>
+      <button class="ghost-btn" data-act="received">已核实送达</button>
+      <button class="ghost-btn" data-act="not-received">已核实未送达</button>`
+    : m.state === "sending" ? "<p>发送处理中，请稍后刷新。</p>"
+    : (sent || dismissed) ? "" : `
       <div class="dun-actions">
         <button type="button" class="ghost-btn" data-act="edit">编辑</button>
         <button type="button" class="ghost-btn" data-act="approve">批准</button>

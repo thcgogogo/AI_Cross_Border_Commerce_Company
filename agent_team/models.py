@@ -508,10 +508,12 @@ DUNNING_TIERS = (DUNNING_TIER_REMINDER, DUNNING_TIER_URGE, DUNNING_TIER_FINAL,
 DUNNING_STATE_DRAFT = "draft"
 DUNNING_STATE_EDITED = "edited"
 DUNNING_STATE_APPROVED = "approved"
+DUNNING_STATE_SENDING = "sending"
+DUNNING_STATE_UNKNOWN = "unknown"
 DUNNING_STATE_SENT = "sent"
 DUNNING_STATE_DISMISSED = "dismissed"
 DUNNING_STATES = (DUNNING_STATE_DRAFT, DUNNING_STATE_EDITED, DUNNING_STATE_APPROVED,
-                  DUNNING_STATE_SENT, DUNNING_STATE_DISMISSED)
+                  DUNNING_STATE_SENT, DUNNING_STATE_DISMISSED, DUNNING_STATE_SENDING, DUNNING_STATE_UNKNOWN)
 
 
 class ARReport(Base):
@@ -870,3 +872,59 @@ class CashPositionReport(Base):
     summary_json = Column(Text, nullable=True)
     bridge_ok = Column(Boolean, nullable=False, default=True, server_default="1")
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class WorkflowToolReceipt(Base):
+    """One durable execution slot per scoped workflow step and tool round."""
+    __tablename__ = "workflow_tool_receipts"
+    __table_args__ = (UniqueConstraint("scope_key", "action_hash", name="uq_tool_effect"),)
+    scope_key = Column(String(64), primary_key=True)
+    round_no = Column(Integer, primary_key=True)
+    action_hash = Column(String(64), nullable=False)
+    observation = Column(Text, nullable=True)  # NULL means the execution outcome is uncertain
+
+
+class ExperienceConsent(Base):
+    __tablename__ = "experience_consent"
+    company_id = Column(Integer, ForeignKey("companies.id"), primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+
+
+class ExperienceStep(Base):
+    """Successful Fusion decision for which an owner can supply a correction."""
+    __tablename__ = "experience_steps"
+    run_id = Column(Integer, ForeignKey("runs.id"), primary_key=True)
+    step = Column(String(100), primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    workflow = Column(String(32), nullable=False)
+    model = Column(String(100), nullable=False)
+
+
+class ExperiencePrinciple(Base):
+    __tablename__ = "experience_principles"
+    __table_args__ = (UniqueConstraint("company_id", "workflow", "step", "digest",
+                                       name="uq_experience_principle"),)
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    workflow = Column(String(32), nullable=False)
+    step = Column(String(100), nullable=False)
+    digest = Column(String(64), nullable=False)
+    content = Column(Text, nullable=False)  # encrypted JSON description and triples
+    enabled = Column(Boolean, nullable=False, default=True)
+
+
+class ExperienceCorrection(Base):
+    __tablename__ = "experience_corrections"
+    feedback_id = Column(Integer, ForeignKey("feedback.id"), primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    step = Column(String(100), nullable=False)
+    state = Column(String(16), nullable=False)
+    principle_id = Column(Integer, ForeignKey("experience_principles.id"), nullable=True)
+
+
+class ExperienceUse(Base):
+    __tablename__ = "experience_uses"
+    run_id = Column(Integer, ForeignKey("runs.id"), primary_key=True)
+    principle_id = Column(Integer, ForeignKey("experience_principles.id"), primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    helpful = Column(Boolean, nullable=True)  # set only by an explicit applied-principle rating

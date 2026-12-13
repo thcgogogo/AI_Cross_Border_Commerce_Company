@@ -23,22 +23,17 @@ report:
         keeps the complete rows the writer actually wrote and drops the
         half-written one — rows are recovered verbatim, never reconstructed.
 
-  2. audit_report(report, known_numbers, llm, ...)
-        One cheap-model (Haiku) pass: given the report body and the set of
-        numbers the system actually KNOWS (every metric in the company brain
-        plus the pre-computed trend/anomaly figures), it lists any number in the
-        report that is NOT backed by that set. build_audit_warning() turns a
-        non-empty list into a "请人工确认" section the orchestrator PREPENDS to
-        the report — we flag suspicious numbers, we never silently delete them.
-
-Everything here is best-effort: any exception degrades to "no sources" / "no
-warning" so a verification hiccup can never fail or block a run.
+  2. audit_report_result(report, known_numbers, llm, ...)
+        Check report numbers against the known set and return passed, failed or
+        not_checked. build_audit_result_warning() flags unsupported numbers or
+        an incomplete check. audit_report() retains the older list-only interface.
 """
 
 import json
 import re
 
 from . import config
+from .workflow_fusion import step_options
 
 # The exact prefix the Report Writer must emit before its machine-readable JSON.
 SOURCES_MARKER = "SOURCES_JSON:"
@@ -167,13 +162,33 @@ def recover_sources(text):
 # ---------------------------------------------------------------------------
 # 2. Cheap-model auditor — flag numbers the system can't back up
 # ---------------------------------------------------------------------------
-def audit_report(report_text, known_numbers, llm, model=None):
-    """Ask a cheap model which numbers in `report_text` are NOT in the verified
-    `known_numbers` set. Returns a list of unverified number strings (possibly
-    empty). Best-effort: ANY failure returns [] so
-    the auditor can never fail, block, or truncate a run."""
+QUOTE_FACTS = ("\n凡涉及数字，逐字复制完整的『指标名称 数值【N】』，可以附上原文括号内说明。"
+               "不要另写任何数字，包括章节编号。")
+
+
+def fact_validator(facts, *, require_all=False):
+    """Numbers must travel with their engine-provided label, value and anchor."""
+    lines = list(facts or [])
+    claims = [line.partition("】")[0] + "】" for line in lines]
+
+    def valid(text):
+        remaining = text
+        matched = 0
+        for line, claim in zip(lines, claims):
+            if claim in remaining:
+                matched += 1
+                remaining = remaining.replace(line, "").replace(claim, "")
+        return (matched > 0 and (not require_all or matched == len(lines))
+                and not re.search(r"\d|【|】", remaining))
+
+    return valid
+
+
+def audit_report_result(report_text, known_numbers, llm, model=None, *, step="number_audit"):
+    """Return the outcome of the number audit, including unavailable/invalid replies."""
+    unchecked = {"status": "not_checked", "unverified": []}
     if not (report_text and str(report_text).strip() and llm):
-        return []
+        return unchecked
     model = model or config.audit_model()
 
     known_lines = "\n".join(f"- {k}" for k in _known_list(known_numbers)) or "（无）"
@@ -188,20 +203,34 @@ def audit_report(report_text, known_numbers, llm, model=None):
             model=model,
             effort="low",
             max_tokens=600,
+            **step_options(llm, step, _valid_audit),
         )
+        arr = json.loads(raw)
     except Exception:
-        return []
+        return unchecked
+    if getattr(llm, "last_stop_reason", None) == "max_tokens" or not _number_list(arr):
+        return unchecked
+    values = list(dict.fromkeys(x.strip() for x in arr))
+    return {"status": "failed" if values else "passed", "unverified": values}
 
-    arr = _extract_json_array(raw)
-    if not isinstance(arr, list):
-        return []
-    seen, out = set(), []
-    for x in arr:
-        s = str(x).strip()
-        if s and s not in seen:
-            seen.add(s)
-            out.append(s)
-    return out
+
+def _number_list(value):
+    return isinstance(value, list) and all(isinstance(x, str) and x.strip() for x in value)
+
+
+def _valid_audit(text):
+    return _number_list(json.loads(text))
+
+
+def audit_report(report_text, known_numbers, llm, model=None):
+    """Legacy callers consume only the list of unverified numbers."""
+    return audit_report_result(report_text, known_numbers, llm, model)["unverified"]
+
+
+def build_audit_result_warning(result):
+    if result["status"] == "not_checked":
+        return "## 数据核验提示\n\n本次未完成数字核验，请对照原始资料确认。\n\n"
+    return build_audit_warning(result["unverified"])
 
 
 def build_audit_warning(unverified):

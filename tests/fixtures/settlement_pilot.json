@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "platform": "generic",
+      "period": "2026-05",
+      "records": {
+        "platform": [{"交易时间":"2026-05-01","商户订单号":"ORDER-A","状态":"SUCCESS","订单金额":"100","结算金额":"100","手续费":"0"}],
+        "ledger": [{"商户订单号":"ORDER-A","订单金额":"100"},{"商户订单号":"ORDER-B","订单金额":"10"}],
+        "bank": [{"交易日期":"2026-05-31","收入金额":"90"}]
+      },
+      "expected": {
+        "summary":{"应收":100,"实收":100,"到账":90,"未解释差异":10,"未解释笔数":2},
+        "exceptions":[
+          {"layer":"L1","bucket":"单边挂账(本方)","cause":"未解释","amount":10,"platform_ref":"","ledger_ref":"ORDER-B"},
+          {"layer":"L3","bucket":"单边挂账(本方)","cause":"未解释","amount":10,"platform_ref":"","ledger_ref":""}
+        ]
+      }
+    }
+  ]
+}

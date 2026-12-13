@@ -15,6 +15,7 @@ When an agent runs it:
 """
 
 from . import config, deliverables
+from .workflow_fusion import step_options
 
 
 class Agent:
@@ -55,6 +56,7 @@ class Agent:
                     # needs extra room for its mandatory SOURCES_JSON trail.
                     max_tokens=self.cfg.get("max_tokens", 8000),
                     web_search=web_search,
+                    **step_options(self.llm, self.id),
                 )
         except Exception as e:
             self.memory.log(self.id, f"Hit an error: {e}", type="error")
@@ -81,6 +83,10 @@ class Agent:
              run falls through untouched;
           3. the job out_dir — keeps cloud runs unchanged and sandboxes any filesystem
              tool to the job folder when nothing else is approved."""
+        if getattr(self.llm, "fusion_enabled", False):
+            # The server may host several users. Global desktop roots carry no
+            # account identity. A council can work only inside this run's folder.
+            return [out_dir]
         getter = getattr(self.memory, "approved_roots", None)
         if callable(getter):
             try:
@@ -143,6 +149,7 @@ class Agent:
             # default is 12000 — file-building turns run longer).
             max_tokens=self.cfg.get("max_tokens", 12000),
             web_search=web_search,
+            **step_options(self.llm, self.id),
         )
 
     # ----------------------------------------------------------------------

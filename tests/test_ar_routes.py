@@ -219,3 +219,29 @@ def test_send_email_requires_recipient_and_rejects_handoff(fresh_db, tmp_path):
     d2 = ms.record_dunning_draft(cid, "C9", "handoff", draft_body="", amount=99)
     assert ca.post(f"/api/ar/dunning/{d2['id']}/send",
                    json={"channel": "email", "to": "x@y.com"}).status_code == 400
+
+
+def test_uncertain_send_requires_owned_reconciliation_before_retry(fresh_db, tmp_path, monkeypatch):
+    store = _store(tmp_path, **{"owner@example.com": "pw", "other@example.com": "pw"})
+    cid = ms.get_or_create_company("owner@example.com")
+    owner = _login(store, "owner@example.com")
+    other = _login(store, "other@example.com")
+    msg = ms.record_dunning_draft(cid, "payer", "reminder", draft_body="reviewed")
+    route = "/api/ar/dunning/%s" % msg["id"]
+    calls = []
+
+    def lost_ack(*args):
+        calls.append(args)
+        return False, delivery.DeliveryUncertain("ack lost")
+
+    monkeypatch.setattr(delivery, "send_email", lost_ack)
+    payload = {"channel": "email", "to": "payer@example.com"}
+    assert owner.post(route + "/send", json=payload).get_json()["state"] == "unknown"
+    assert owner.post(route + "/send", json=payload).status_code == 409
+    assert owner.post(route + "/approve").status_code != 200
+    assert other.post(route + "/reconcile", json={"received": False}).status_code != 200
+    assert ms.record_dunning_draft(cid, "payer", "reminder", draft_body="another")["id"] == msg["id"]
+    confirmed = owner.post(route + "/reconcile", json={"received": True}).get_json()["message"]
+    assert confirmed["state"] == "sent" and confirmed["sent_at"]
+    assert owner.post(route + "/send", json=payload).status_code == 409
+    assert len(calls) == 1

@@ -11,7 +11,7 @@ or modify any hub code. The flow is:
                 inputs the hub cannot know), merging cash_templates PROVISIONAL defaults.
   2. PROJECT    the deterministic cash_position_engine rolls the forward runway (NO LLM) — it
                 owns every number (position / runway / crunch / data-completeness).
-  3. EXPLAIN    ONE writer LLM call words the engine's pre-computed facts into a one-page
+  3. EXPLAIN    The writer or council turns the engine's pre-computed facts into a one-page
                 《现金位置与资金跑道》 it must quote verbatim (decision-support, never advice).
   4. SELF-AUDIT verification.audit_report flags any number the writer introduced.
   5. FINISH     record the run + ¥ cost, persist the result, render the branded PDF.
@@ -26,6 +26,7 @@ from . import (cash_position_engine, cash_templates, config, crossborder_orchest
                metrics_store, verification, workflow_chassis)
 from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
+from .workflow_fusion import step_options, workflow_router
 
 # Verbatim header the engine's pre-computed facts are injected under — same contract as
 # settlement_orchestrator.RECON_HEADER: the writer must use these numbers as-is.
@@ -109,7 +110,8 @@ class CashPositionOrchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = ModelRouter(cost_listener=_tally)
+            self.llm = workflow_router("cash", company_id, run_id, memory=memory,
+                                       cost_listener=_tally, legacy_factory=ModelRouter)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -121,10 +123,10 @@ class CashPositionOrchestrator:
             self.memory.log("ceo", "现金位置团队已就位，开始汇总你的真实可动用资金与资金跑道。",
                             type="thinking")
             result = self._compute()                # deterministic engine
-            final = self._write_report(result)      # one LLM call + self-audit
+            final = self._write_report(result)
             self.memory.set_sources(result.get("source_rows") or [], "ok")
-            self.memory.set_final_report(final)
             self._persist(result)
+            self.memory.set_final_report(final)
             self.memory.log("ceo", "现金位置与资金跑道报告已生成。", type="success")
             self._finish_run(RUN_SUCCEEDED, result)
         except ValueError as e:
@@ -167,15 +169,18 @@ class CashPositionOrchestrator:
 
     # ----------------------------------------------------------------------
     def _write_report(self, result):
-        """One writer LLM call over the engine's pre-computed facts, then the deterministic
+        """Explain the engine's pre-computed facts, then apply the deterministic
         completeness banner + the verification number-audit. Falls back to a fully-deterministic
         report if the writer call fails."""
         cfg = config.cash_writer()
         user = self._writer_prompt(result)
+        if getattr(self.llm, "fusion_enabled", False):
+            user += verification.QUOTE_FACTS
         try:
             prose = self.llm.complete(
                 system_prompt=cfg["system_prompt"],
                 user_content=user,
+                **step_options(self.llm, "cash.report", verification.fact_validator(result.get("facts_block"))),
                 model=config.cash_writer_model(),
                 effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 4000),
@@ -188,16 +193,22 @@ class CashPositionOrchestrator:
 
         warning = ""
         try:
-            unverified = verification.audit_report(
+            audit = verification.audit_report_result(
                 prose, self._known_numbers(result), self.llm)
-            warning = verification.build_audit_warning(unverified)
+            unverified = audit["unverified"]
+            warning = verification.build_audit_result_warning(audit)
+            if getattr(self.llm, "fusion_enabled", False):
+                self.memory.record_workflow_check("numeric_audit", audit["status"])
+                if audit["status"] != "passed":
+                    prose = self._fallback_body(result)
             if unverified:
                 self.memory.log(
                     "ceo",
                     f"自动核验发现 {len(unverified)} 个未匹配数字，已加注人工确认提示。",
                     type="warning")
         except Exception:
-            warning = ""
+            warning = verification.build_audit_result_warning({"status": "not_checked"})
+            prose = self._fallback_body(result)
 
         return banner + warning + prose
 
@@ -288,6 +299,8 @@ class CashPositionOrchestrator:
                 period_label=self.period_label
                 or (result.get("summary") or {}).get("period_label"))
         except Exception as e:
+            if getattr(self.llm, "fusion_enabled", False):
+                raise
             self.memory.log("ceo", f"现金位置结果保存时出现问题（{e}）。", type="info")
 
     def _finish_run(self, status, result=None):

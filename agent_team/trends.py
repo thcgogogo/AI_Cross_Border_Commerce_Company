@@ -88,7 +88,7 @@ def metric_series(company_id, metric_name, dimension=None, last_n=None):
     return [{"label": p["label"], "value": p["value"]} for p in points]
 
 
-def detect_anomalies(company_id):
+def detect_anomalies(company_id, *, cutoff=None, run_id=None):
     """Flag the latest value of every (metric_name, dimension) series with >=4
     periods of history when it deviates from the trailing mean by more than 2
     standard deviations, OR |WoW| > 25%, OR it caps a consecutive streak.
@@ -101,10 +101,10 @@ def detect_anomalies(company_id):
         return []
 
     with db.session_scope() as s:
-        rows = (s.query(Metric)
-                .filter(Metric.company_id == company_id)
-                .order_by(Metric.id.asc())
-                .all())
+        query = s.query(Metric).filter(Metric.company_id == company_id)
+        if cutoff is not None:
+            query = query.filter((Metric.id <= cutoff) | (Metric.run_id == run_id))
+        rows = query.order_by(Metric.id.asc()).all()
         # Group by (metric_name, dimension); within each, keep one point per
         # period_label (the latest write — highest id — wins).
         groups = {}
