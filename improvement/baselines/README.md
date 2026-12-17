@@ -5,21 +5,26 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 2 (active)
+## Version 3 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v2` |
-| Commit | `67e46239ff5f168bd57f66f5c7613816fcf39b9d` |
+| Version | `v3` |
+| Commit | `8e95d552d462eee6a4027e7b8e3d83d3832a2685` |
 | Regression tests | 551 |
 | Approval | Bruce Tang, 2026-12-17 |
 
-Version 2 promotes the merged Stage 1 stabilization work: the AR
-evaluation-date fix, the future-dated market-intelligence gate, correct
-handling of blank spreadsheet cells, complete settlement order handoff beyond
-5,000 orders, and restart-safe historical-import recovery. It pins the 21 new
-regression tests in addition to the 530 tests from v1. The protected
-architecture and the benchmark's labels are unchanged.
+Version 3 promotes the merged Stage 2 independent-evaluation infrastructure:
+sealed datasets, replicated runs, mandatory confidence and performance/cost
+gates, workload and monitoring metrics, worker write isolation, and the
+budget-approved live-evaluation wrapper. Application code and the pinned
+551-test inventory are unchanged from v2.
+
+## Version 2 (archived)
+
+`archive/v2.json` records the Stage 1 promotion. It added the 21 regression
+tests and the stabilization fixes to the original 530-test reference. Its
+source commit is `67e46239ff5f168bd57f66f5c7613816fcf39b9d`.
 
 ## Version 1 (archived)
 

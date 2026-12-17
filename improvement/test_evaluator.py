@@ -107,7 +107,7 @@ class TestVerdicts(unittest.TestCase):
 class TestBaseline(unittest.TestCase):
     def test_active_manifest_matches_the_loaded_reference(self):
         self.assertEqual(runner.BASELINE["commit"], runner.BASE)
-        self.assertEqual(runner.BASELINE_VERSION, "v2")
+        self.assertEqual(runner.BASELINE_VERSION, "v3")
         self.assertEqual(runner.BASELINE_TEST_COUNT, 551)
 
     def test_manifest_validation_rejects_unapproved_or_incomplete_records(self):

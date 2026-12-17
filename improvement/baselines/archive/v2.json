@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "v2",
+  "commit": "67e46239ff5f168bd57f66f5c7613816fcf39b9d",
+  "test_inventory_sha256": "1d6b3396fbe51be2b6c6850991683e5a2530b210b9d42bbf8c70588d2fd1b3d9",
+  "regression_test_count": 551,
+  "approved": true,
+  "approved_by": "Bruce Tang",
+  "approved_at": "2026-12-17",
+  "approval_note": "Stage 1 stabilization merged into main and promoted after the full Company Lab (156/156) and evaluator checks passed. The pinned inventory now includes the 21 new regression tests. v1 is archived."
+}
