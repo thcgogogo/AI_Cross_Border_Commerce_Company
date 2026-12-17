@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,8 +19,42 @@ import benchmark
 
 HERE = Path(__file__).resolve().parent
 JUDGE = ("evaluate.py", "runner.py", "benchmark.py", "worker.py")
-BASE = "f3c71e3a72b3128529578b7400ef7c6cabebe5b3"
-SUITE_ID = "90232611bfee46c59cef2368cf8a1b5a04cb02eb60827817d8e91855c796f59a"
+BASELINE_FILE = HERE / "baselines" / "approved.json"
+
+
+def load_baseline(path=None):
+    """Load and validate the versioned approved baseline manifest."""
+    path = Path(path) if path is not None else BASELINE_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Missing or unreadable baseline manifest: {path}") from exc
+    if not isinstance(data, dict) or data.get("schema") != 1:
+        raise ValueError("Baseline manifest schema must be 1")
+    version = data.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", version):
+        raise ValueError("Baseline manifest version is invalid")
+    if not isinstance(data.get("commit"), str) or not re.fullmatch(
+            r"[0-9a-f]{40}", data["commit"]):
+        raise ValueError("Baseline commit must be a full lowercase hash")
+    if not isinstance(data.get("test_inventory_sha256"), str) or not re.fullmatch(
+            r"[0-9a-f]{64}", data["test_inventory_sha256"]):
+        raise ValueError("Baseline test inventory fingerprint is invalid")
+    count = data.get("regression_test_count")
+    if type(count) is not int or count < 1:
+        raise ValueError("Baseline regression test count must be a positive integer")
+    if data.get("approved") is not True or not data.get("approved_by"):
+        raise ValueError("Baseline manifest is not approved")
+    if not isinstance(data.get("approved_at"), str) or not data["approved_at"]:
+        raise ValueError("Baseline approval date is missing")
+    return data
+
+
+BASELINE = load_baseline()
+BASE = BASELINE["commit"]
+SUITE_ID = BASELINE["test_inventory_sha256"]
+BASELINE_TEST_COUNT = BASELINE["regression_test_count"]
+BASELINE_VERSION = BASELINE["version"]
 CORE = {
     "agent_team/" + name + ".py" for name in (
         "fusion_runtime", "fusion_tools", "fusion_attachments", "workflow_fusion",

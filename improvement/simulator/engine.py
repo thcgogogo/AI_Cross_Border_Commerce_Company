@@ -22,6 +22,7 @@ def compact_plan(worlds, cases, files):
     return dict(
         evaluator=evaluator_id(),
         baseline=runner.BASE,
+        baseline_version=runner.BASELINE_VERSION,
         plan=digest(cases),
         sources={s: runner.fingerprint(f) for s, f in files.items()},
         protected=runner.fingerprint({k: files["baseline"][k] for k in runner.CORE}),

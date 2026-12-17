@@ -30,7 +30,8 @@ def check(run):
         raise ValueError("Incomplete measurements")
     if not all(type(x) is bool for x in [*run["gates"].values(), *run["objectives"].values()]):
         raise ValueError("Invalid check result")
-    if run["regression"]["ids_sha256"] != runner.SUITE_ID or run["regression"]["collected"] != 530:
+    if run["regression"]["ids_sha256"] != runner.SUITE_ID or (
+            run["regression"]["collected"] != runner.BASELINE_TEST_COUNT):
         raise ValueError("Unmatched test inventory")
     failures = [key for key, ok in run["gates"].items() if not ok]
     for suite in (run["regression"], run["additional"]):
@@ -95,7 +96,7 @@ def evaluate(repo, candidate, report):
                       candidate_sha256=runner.fingerprint(files))
         if blocked:
             return "BLOCKED", blocked
-    print("Measuring pinned reference", runner.BASE, flush=True)
+    print("Measuring approved baseline", runner.BASELINE_VERSION, runner.BASE, flush=True)
     report["baseline"] = runner.measure(base, base, [])
     result = judge(report["baseline"])
     if candidate and result[0] == "BASELINE_OK":
@@ -122,7 +123,9 @@ def main(argv=None):
     except OSError as exc:
         parser.error(str(exc))
     with handle:
-        report = {"schema": 1, "baseline_ref": runner.BASE, "evaluator_sha256": evaluator_id(),
+        report = {"schema": 1, "baseline_ref": runner.BASE,
+                  "baseline_version": runner.BASELINE_VERSION,
+                  "evaluator_sha256": evaluator_id(),
                   "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   "scope": "offline, simulated providers", "release_authorized": False}
         try:

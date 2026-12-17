@@ -20,8 +20,11 @@ import runner
 def receipt():
     return {"core_sha256": "c"*64, "source_sha256": "a"*64,
             "probe_repetitions": 2, "system": "test", "python": "3.11",
-            "regression": {"ids_sha256": runner.SUITE_ID, "collected": 530, "passed": 530,
-                           "by_module": {"sample": 530}, "failed": [], "skipped": []},
+            "regression": {"ids_sha256": runner.SUITE_ID,
+                           "collected": runner.BASELINE_TEST_COUNT,
+                           "passed": runner.BASELINE_TEST_COUNT,
+                           "by_module": {"sample": runner.BASELINE_TEST_COUNT},
+                           "failed": [], "skipped": []},
             "additional": None,
             "gates": dict.fromkeys(benchmark.reference(), True),
             "objectives": dict.fromkeys(benchmark.OBJECTIVES, False)}
@@ -97,6 +100,32 @@ class TestVerdicts(unittest.TestCase):
                 evaluate.judge(self.base, dict(self.better, **changes))
         self.assertEqual(evaluate.judge(self.base, dict(self.better, python="other"))[0],
                          "INCONCLUSIVE")
+
+
+class TestBaseline(unittest.TestCase):
+    def test_active_manifest_matches_the_loaded_reference(self):
+        self.assertEqual(runner.BASELINE["commit"], runner.BASE)
+        self.assertEqual(runner.BASELINE_VERSION, "v1")
+        self.assertEqual(runner.BASELINE_TEST_COUNT, 530)
+
+    def test_manifest_validation_rejects_unapproved_or_incomplete_records(self):
+        good = json.loads(runner.BASELINE_FILE.read_text(encoding="utf-8"))
+        bad = [
+            {k: v for k, v in good.items() if k != "commit"},
+            dict(good, schema=2),
+            dict(good, commit="main"),
+            dict(good, test_inventory_sha256="0" * 63),
+            dict(good, regression_test_count=0),
+            dict(good, approved=False),
+            dict(good, approved_by=""),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "baseline.json"
+            for record in bad:
+                with self.subTest(record=record):
+                    path.write_text(json.dumps(record))
+                    with self.assertRaises(ValueError):
+                        runner.load_baseline(path)
 
 
 class TestEvidence(unittest.TestCase):
