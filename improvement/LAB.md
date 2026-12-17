@@ -31,6 +31,8 @@ Different seeds vary the amounts, identifiers and profile assignment.
 - **Metrics** (run summary): every completed run reports, per workflow and for
   both sides, the pass rate with a one-sided 95% Wilson lower bound, latency
   p50/p95, model calls, input/output token counts and recorded model cost.
+  It also reports the review items an operator would need to handle and the
+  accuracy of the service-readiness probes (market-intelligence on/off state).
   These are descriptive evidence for Stage 2 calibration; they do not yet
   change a verdict. Offline model costs are deterministic token proxies, not
   real provider spend.

@@ -76,7 +76,7 @@ def create_app(store, port):
     @app.get("/api/runs/<key>/company/<code>")
     def ledger(key, code):
         record = store.read(key)
-        worlds, _ = scenarios.generate(**record["config"])
+        worlds, _ = scenarios.build(record["config"])
         world = worlds[code]
         if not any(x["hash"] == digest(world) for x in record["manifest"]["companies"]):
             raise ValueError("Historical company generator changed")
@@ -94,13 +94,22 @@ def create_app(store, port):
             replay = previous["manifest"]
             if replay is None:
                 abort(400)
+        required = {"mode", "profile", "scope", "seed"}
+        optional = {"replicates", "min_confidence", "dataset"}
         if (
-            set(body) != {"mode", "profile", "scope", "seed"}
+            not required <= set(body) or not set(body) <= required | optional
             or body["profile"] not in ("all", *PROFILES)
             or body["scope"] not in ("full", "smoke", "pilot", *scenarios.CATALOGUE)
             or body["mode"] not in ("standard", "fusion")
             or type(body["seed"]) is not int
             or not 0 <= body["seed"] < 2**31
+            or type(body.get("replicates", 1)) is not int
+            or not 1 <= body.get("replicates", 1) <= 16
+            or not isinstance(body.get("min_confidence", 0.0), (int, float))
+            or isinstance(body.get("min_confidence", 0.0), bool)
+            or not 0.0 <= float(body.get("min_confidence", 0.0)) <= 1.0
+            or ("dataset" in body and (
+                not isinstance(body["dataset"], str) or not Path(body["dataset"]).is_file()))
         ):
             abort(400)
         with guard:

@@ -1,13 +1,15 @@
 """Self-tests for Company Lab. All production processes and files stay outside the fixtures."""
 from collections import Counter
 from copy import deepcopy
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from simulator import engine, execute, history, judge, scenarios, stats, web, world
+from simulator import engine, execute, history, judge, observe, scenarios, stats, web, world
 
 
 class WorldTests(unittest.TestCase):
@@ -55,6 +57,50 @@ class WorldTests(unittest.TestCase):
             case["document_sha256"] = world.digest(case["input"])
             with self.assertRaises(ValueError):
                 scenarios.validate(case)
+
+    def test_private_dataset_pack_round_trip_and_tamper(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "private-smoke.json"
+            worlds, cases = scenarios.generate(42, scope="smoke")
+            scenarios.write_pack(path, worlds, cases, name="private-smoke")
+            loaded_worlds, loaded_cases = scenarios.load_pack(path)
+            self.assertEqual(loaded_cases, cases)
+            self.assertEqual(set(loaded_worlds), set(worlds))
+            self.assertEqual(scenarios.build({"dataset": str(path)})[1], cases)
+            data = json.loads(path.read_text())
+            data["cases"][0]["document_sha256"] = "0" * 64
+            path.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                scenarios.load_pack(path)
+            with self.assertRaises(ValueError):
+                scenarios.load_pack(Path(temp) / "missing.json")
+
+    def test_replicated_generation_has_distinct_companies_and_case_ids(self):
+        worlds, cases = scenarios.generate_repeated(42, scope="smoke", replicates=2)
+        self.assertEqual(len(cases), 20)
+        self.assertEqual(len({case["id"] for case in cases}), 20)
+        self.assertEqual(len(worlds), 10)
+        self.assertTrue(any(case["id"].endswith("#r2") for case in cases))
+        for case in cases:
+            self.assertEqual(case["input"]["company"], case["company"])
+
+    def test_replicated_cross_case_keeps_its_flag_label(self):
+        _, cases = scenarios.generate(42, scope="invoice")
+        case = next(c for c in cases if c["name"] == "general")
+        self.assertEqual(judge.contracts(dict(case, id=case["id"] + "#r2"))["flags"],
+                         ["普票不可抵扣进项"])
+
+    def test_confidence_gate_requires_statistical_evidence(self):
+        before = {"ar.future": {"state": "fail", "objective": False, "errors": ["x"]}}
+        after = {"ar.future": {"state": "pass", "objective": True, "errors": []}}
+        self.assertEqual(judge.compare(before, after)[0], "IMPROVED")
+        self.assertEqual(judge.compare(before, after, min_confidence=0.9),
+                         ("NO_MEASURED_GAIN", ["Insufficient confidence"]))
+        before = {f"ar.c{i}": {"state": "pass", "objective": True, "errors": []}
+                  for i in range(100)}
+        before["ar.future"] = {"state": "fail", "objective": False, "errors": ["x"]}
+        after = {key: {"state": "pass", "objective": True, "errors": []} for key in before}
+        self.assertEqual(judge.compare(before, after, min_confidence=0.9)[0], "IMPROVED")
 
 
 class StoreTests(unittest.TestCase):
@@ -211,6 +257,10 @@ class Calibration(unittest.TestCase):
                 self.assertIn("p95", item["latency_ms"])
                 self.assertGreaterEqual(item["model_calls"], 0)
                 self.assertGreaterEqual(item["recorded_cost_yuan"], 0.0)
+                self.assertGreaterEqual(item["operator_review_items"], 0)
+        self.assertIn("monitoring_accuracy", metrics)
+        for side in ("baseline", "candidate"):
+            self.assertIn(side, metrics["monitoring_accuracy"])
 
     def test_order_and_review_boundaries(self):
         _, rows = scenarios.generate(42, scope="invoice")
@@ -228,6 +278,7 @@ class Calibration(unittest.TestCase):
                     result = run(req)
                     self.assertEqual(len(result["flags"]), size)
                     self.assertEqual(result["review_count"], min(100, size))
+                    self.assertEqual(result["operator_review_items"], size)
 
 
 class StatsTests(unittest.TestCase):
@@ -242,6 +293,25 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(stats.percentile([], 95), 0.0)
         self.assertEqual(stats.percentile([4, 1, 3, 2], 50), 2.0)
         self.assertEqual(stats.percentile([4, 1, 3, 2], 95), 4.0)
+
+
+class IsolationTests(unittest.TestCase):
+    def test_worker_write_guard_limits_writes_to_disposable_roots(self):
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as other:
+            previous = observe.ALLOWED_WRITE_ROOTS
+            observe.ALLOWED_WRITE_ROOTS = (os.path.realpath(temp),)
+            try:
+                inside = os.path.join(temp, "ok.txt")
+                outside = os.path.join(other, "no.txt")
+                self.assertTrue(observe._writes_allowed(inside))
+                self.assertFalse(observe._writes_allowed(outside))
+                observe.offline("open", (outside, "r", 0))
+                with self.assertRaises(PermissionError):
+                    observe.offline("open", (outside, "w", 0))
+                with self.assertRaises(PermissionError):
+                    observe.offline("socket.connect", ("127.0.0.1", 80))
+            finally:
+                observe.ALLOWED_WRITE_ROOTS = previous
 
 
 if __name__ == "__main__":

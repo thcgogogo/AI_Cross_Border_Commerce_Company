@@ -89,8 +89,15 @@ def simulate(store, key, config, control, replay=None):
 
     try:
         try:
-            worlds, cases = scenarios.generate(**config)
+            worlds, cases = scenarios.build(config)
         except (ValueError, KeyError, ArithmeticError) as exc:
+            finish("simulator_error", "INCONCLUSIVE", str(exc))
+            return
+        confidence = config.get("min_confidence", 0.0)
+        try:
+            if isinstance(confidence, bool) or not 0.0 <= float(confidence) <= 1.0:
+                raise ValueError("invalid confidence threshold")
+        except (TypeError, ValueError) as exc:
             finish("simulator_error", "INCONCLUSIVE", str(exc))
             return
         files = execute.snapshots()
@@ -123,7 +130,8 @@ def simulate(store, key, config, control, replay=None):
             manifest["evaluator"] == evaluator_id() and execute.snapshots() == files,
             "Source changed during evaluation",
         )
-        verdict, reasons = judge.validate_evidence(cases, store.read(key)["pairs"], manifest)
+        verdict, reasons = judge.validate_evidence(
+            cases, store.read(key)["pairs"], manifest, min_confidence=float(confidence))
         if control.cancel.is_set():
             finish("cancelled", "INCONCLUSIVE", "Cancelled by operator")
         else:
@@ -214,6 +222,8 @@ def _side_metrics(pairs, side, flow):
         "output_tokens": int(sum(_number(obs, "model_output_tokens") for obs in observations)),
         "recorded_cost_yuan": round(
             sum(_number(obs, "recorded_cost_yuan") for obs in observations), 4),
+        "operator_review_items": int(
+            sum(_number(obs, "operator_review_items") for obs in observations)),
     }
 
 
@@ -234,4 +244,35 @@ def _metrics(pairs, plan):
         "per_workflow": per_workflow,
         "measured_pairs": len(pairs),
         "planned_pairs": len(plan),
+        "monitoring_accuracy": _monitoring_accuracy(pairs, plan),
     }
+
+
+def _monitoring_accuracy(pairs, plan):
+    """Accuracy of the service-readiness probes (market-intelligence on/off state).
+
+    This is computed from the raw observation, independently of the grade, so a
+    false "healthy" or "off" status is visible as a monitoring defect.
+    """
+    names = {case["id"]: case for case in plan}
+    result = {}
+    for side in ("baseline", "candidate"):
+        checked = correct = 0
+        for pair in pairs:
+            case = names.get(pair["id"])
+            if not case or case.get("flow") != "market_intel" or case.get("name") not in (
+                    "disabled", "waiting"):
+                continue
+            observation = pair[side].get("observation") or {}
+            disabled = case["name"] == "disabled"
+            checked += 1
+            if (observation.get("enabled") is (not disabled)
+                    and observation.get("code") == ("mi_disabled" if disabled else None)
+                    and observation.get("hint") is disabled):
+                correct += 1
+        result[side] = {
+            "checked": checked,
+            "correct": correct,
+            "accuracy": round(correct / checked, 4) if checked else None,
+        }
+    return result
