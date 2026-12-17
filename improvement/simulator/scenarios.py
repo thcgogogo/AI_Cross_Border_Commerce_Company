@@ -2,6 +2,7 @@
 import copy
 from decimal import Decimal
 import json
+import os
 from pathlib import Path
 
 from .world import PROFILES, balance, company, digest, iso, price, require
@@ -203,6 +204,7 @@ def write_pack(path, worlds, cases, *, name=None, config=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False,
                               sort_keys=True), encoding="utf-8")
+    os.chmod(path, 0o600)
     return path
 
 

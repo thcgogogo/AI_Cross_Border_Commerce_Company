@@ -1,8 +1,9 @@
 """Small deterministic statistics helpers for Company Lab evidence.
 
 These are descriptive summaries, not a release gate by themselves. The Wilson
-lower bound is the one-sided 95% lower bound for a binomial pass rate; it is
-deliberately conservative so a small sample cannot look better than it is.
+lower bound is the lower end of the 95% Wilson score interval for a binomial
+pass rate; it is deliberately conservative so a small sample cannot look
+better than it is.
 """
 import math
 
@@ -26,4 +27,3 @@ def percentile(values, q):
         return 0.0
     rank = max(1, math.ceil((q / 100.0) * len(ordered)))
     return ordered[min(rank, len(ordered)) - 1]
-

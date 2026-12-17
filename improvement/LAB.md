@@ -29,7 +29,7 @@ Different seeds vary the amounts, identifiers and profile assignment.
   hash chain detects accidental changes and incomplete writes. It is local,
   unsigned evidence. It provides no protection against a malicious host.
 - **Metrics** (run summary): every completed run reports, per workflow and for
-  both sides, the pass rate with a one-sided 95% Wilson lower bound, latency
+  both sides, the pass rate with a 95% Wilson lower bound, latency
   p50/p95, model calls, input/output token counts and recorded model cost.
   It also reports the review items an operator would need to handle and the
   accuracy of the service-readiness probes (market-intelligence on/off state).
@@ -81,7 +81,7 @@ tampered pack fails closed.
 
 `--replicates` independently regenerates the suite with distinct seeds and
 company codes, giving each case a unique replica suffix. `--min-confidence`
-requires the one-sided 95% Wilson lower bound of a gained workflow's pass rate
+requires the 95% Wilson lower bound of a gained workflow's pass rate
 to meet the threshold; critical failures still override. Both options are
 additive to the existing full/smoke suite.
 
