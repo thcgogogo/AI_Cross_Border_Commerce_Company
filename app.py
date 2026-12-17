@@ -4233,7 +4233,7 @@ def _persist_import_job(job):
                 fh.write(payload)
             os.replace(temp, path)
             _prune_import_jobs(directory)
-    except OSError:
+    except (OSError, TypeError, ValueError):
         pass
 
 
