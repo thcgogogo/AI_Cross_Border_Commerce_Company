@@ -302,13 +302,15 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
     # A compact per-order list (success orders only), persisted in the result blob for
     # DOWNSTREAM 跨境财务 sub-tabs to read (三流合一 imports the 订单 leg from here so the
     # seller needn't re-upload). NOT exposed in the customer-safe recon payload
-    # (_settlement_report_to_dict selects keys), and capped so a huge run can't bloat it.
+    # (_settlement_report_to_dict selects keys). Every success order is handed off:
+    # a previous 5,000-row cap silently dropped orders and made a downstream 三流合一
+    # report under-count a growing seller's 交易数.
     orders_out = [{
         "ref": (p.get("merchant_order_no") or p.get("platform_txn_no") or ""),
         "amount": _f2(p.get("gross_amount") or _ZERO),
         "net": _f2(p.get("_net_settle") or _ZERO),
         "date": (p["event_time"].isoformat() if p.get("event_time") else ""),
-    } for p in success[:5000] if (p.get("merchant_order_no") or p.get("platform_txn_no"))]
+    } for p in success if (p.get("merchant_order_no") or p.get("platform_txn_no"))]
 
     return {
         "summary": summary,

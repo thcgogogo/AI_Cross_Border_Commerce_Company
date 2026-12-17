@@ -21,7 +21,8 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from agent_team import (ar_aging_engine, ar_templates, config, market_intel_engine,  # noqa: E402
-                        market_intel_search, vatexempt_engine)
+                        market_intel_search, settlement_engine, settlement_templates,
+                        vatexempt_engine)
 
 
 # ---------------------------------------------------------------------------
@@ -111,3 +112,24 @@ def test_blank_registration_cell_in_uploaded_csv_is_unregistered(tmp_path):
     assert result["summary"]["符合无票免税出口额"] == 0.0
     assert result["summary"]["不符合数"] == 1
     assert "未登记综服平台" in {e["cause"] for e in result["exceptions"]}
+
+
+# ---------------------------------------------------------------------------
+# Settlement -> 三流合一 order handoff
+# ---------------------------------------------------------------------------
+def test_settlement_handoff_keeps_every_order_over_5000():
+    count = 5001
+    records = {
+        "bank": [{"交易日期": "2026-03-05", "收入金额": str(count)}],
+        "platform": [
+            {"商户订单号": str(i), "交易时间": "2026-03-01", "订单金额": "1",
+             "结算金额": "1", "状态": "SUCCESS"}
+            for i in range(count)
+        ],
+    }
+    result = settlement_engine.reconcile_records(
+        records, settlement_templates.load_pack("generic"))
+    assert result["summary"]["应收"] == float(count)
+    assert result["summary"]["未解释差异"] == 0.0
+    assert len(result["orders"]) == count
+    assert {row["ref"] for row in result["orders"]} == {str(i) for i in range(count)}
