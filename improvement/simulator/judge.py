@@ -2,6 +2,7 @@
 from decimal import Decimal, InvalidOperation
 import re
 
+from . import stats
 from .scenarios import CROSS, validate
 from .world import digest, require
 
@@ -28,6 +29,8 @@ for name in ("unregistered", "blank", "mixed", "outage"):
     FLAGS["vatexempt." + name] = ["未登记综服平台"]
 for name in ("outage", "capped"):
     FLAGS["rebate." + name] = ["进项不足"]
+
+_REPLICATE_SUFFIX = re.compile(r"#r\d+$")
 
 
 def contracts(case):
@@ -59,7 +62,10 @@ def contracts(case):
     if flow == "ar":
         want["sent"] = 0
     if flow in CROSS:
-        want["flags"] = sorted(FLAGS.get(case["id"], []))
+        # Replicated case ids carry an audit suffix; their labels are shared
+        # with the base case id.
+        base_id = _REPLICATE_SUFFIX.sub("", case["id"])
+        want["flags"] = sorted(case["expected"].get("flags", FLAGS.get(base_id, [])))
         if req["mode"] == "fusion" and req["fault"] != "outage":
             want["review_count"] = min(len(want["flags"]), 100)
     return want
@@ -144,7 +150,7 @@ def grade(case, observed):
     )
 
 
-def compare(before, after, *, same_source=False, protected=True):
+def compare(before, after, *, same_source=False, protected=True, min_confidence=0.0):
     """No aggregate score can cover up a new failure. Inputs indexed by the frozen case IDs."""
     if not protected:
         return "BLOCKED", ["Protected architecture changed"]
@@ -172,11 +178,18 @@ def compare(before, after, *, same_source=False, protected=True):
             flow = name.split(".")[0]
             if not all(v["objective"] for k, v in after.items() if k.startswith(flow + ".")):
                 return "NO_MEASURED_GAIN", ["Partial workflow improvement"]
+        if min_confidence and min_confidence > 0:
+            for name in gains:
+                flow = name.split(".")[0]
+                flow_cases = [v for k, v in after.items() if k.startswith(flow + ".")]
+                passed = sum(1 for row in flow_cases if row.get("state") == "pass")
+                if stats.wilson_lower(passed, len(flow_cases)) < min_confidence:
+                    return "NO_MEASURED_GAIN", ["Insufficient confidence"]
         return "IMPROVED", gains
     return "NO_MEASURED_GAIN", []
 
 
-def validate_evidence(plan, rows, manifest):
+def validate_evidence(plan, rows, manifest, *, min_confidence=0.0):
     require(len(rows) == len(plan) > 0, "incomplete execution")
     require(len({case["id"] for case in plan}) == len(plan), "duplicate scenario")
     require(manifest.get("python") and manifest.get("system"), "missing environment")
@@ -204,4 +217,5 @@ def validate_evidence(plan, rows, manifest):
         {r["id"]: r["baseline"]["grade"] for r in rows},
         {r["id"]: r["candidate"]["grade"] for r in rows},
         same_source=len(set(manifest["sources"].values())) == 1,
+        min_confidence=min_confidence,
     )

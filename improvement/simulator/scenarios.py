@@ -1,7 +1,11 @@
 """Scenario catalogue and document generation. No application imports."""
+import copy
 from decimal import Decimal
+import json
+from pathlib import Path
 
 from .world import PROFILES, balance, company, digest, iso, price, require
+from .world import validate as validate_world
 
 # Standard, exception and recovery cases. A job in recovery may be expected to refuse input.
 CATALOGUE = {
@@ -58,6 +62,7 @@ CATALOGUE = {
 }
 FAMILIES = ("standard", "exception", "recovery")
 CROSS = {"rebate", "invoice", "threeflow", "vatexempt"}
+CHAIN_GAP_FEN = 4300
 TARGETS = {
     "settlement": "Correct residuals and evidence-backed review",
     "report": "Accurate value with a matching source",
@@ -143,6 +148,102 @@ def generate(seed, profile="all", scope="full", mode="fusion"):
     for case in items:
         validate(case)
     return worlds, items
+
+
+def generate_repeated(seed, profile="all", scope="full", mode="fusion", replicates=1):
+    """Independent scenario replicates with distinct seeds and companies.
+
+    Each replicate keeps the original case names but gets its own company codes
+    and case ids (for example ``ar.future#r2``), so paired evidence remains
+    uniquely addressable while the same workflow is exercised on new data.
+    """
+    require(type(replicates) is int and 1 <= replicates <= 16,
+            "invalid replicate count")
+    worlds, cases = generate(seed, profile, scope, mode)
+    if replicates == 1:
+        return worlds, cases
+    combined_worlds = dict(worlds)
+    combined_cases = list(cases)
+    for r in range(1, replicates):
+        next_seed = (seed + r) % (2**31)
+        extra_worlds, extra_cases = generate(next_seed, profile, scope, mode)
+        mapping = {code: code + str(r + 1) for code in extra_worlds}
+        for old, new in mapping.items():
+            world = copy.deepcopy(extra_worlds[old])
+            world["code"] = new
+            combined_worlds[new] = world
+        for case in extra_cases:
+            item = copy.deepcopy(case)
+            item["id"] = f"{item['id']}#r{r + 1}"
+            item["company"] = mapping[item["company"]]
+            item["input"]["company"] = item["company"]
+            item["document_sha256"] = digest(item["input"])
+            validate(item)
+            combined_cases.append(item)
+    require(len({c["id"] for c in combined_cases}) == len(combined_cases),
+            "duplicate or empty plan")
+    return combined_worlds, combined_cases
+
+
+PACK_SCHEMA = 1
+
+
+def write_pack(path, worlds, cases, *, name=None, config=None):
+    """Write a sealed dataset pack. Keep it outside the candidate checkout: it
+    contains the private expected answers, and only inputs are sent to workers."""
+    path = Path(path)
+    data = {
+        "schema": PACK_SCHEMA,
+        "name": name or path.stem,
+        "worlds": worlds,
+        "cases": cases,
+    }
+    if config is not None:
+        data["config"] = config
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False,
+                              sort_keys=True), encoding="utf-8")
+    return path
+
+
+def load_pack(path):
+    """Load and validate a sealed dataset pack. A missing, malformed or tampered
+    pack fails closed; it is never read by the application process."""
+    path = Path(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Unreadable dataset pack: {path}") from exc
+    require(isinstance(data, dict) and data.get("schema") == PACK_SCHEMA,
+            "invalid dataset pack schema")
+    worlds, cases = data.get("worlds"), data.get("cases")
+    require(isinstance(worlds, dict) and worlds, "missing dataset worlds")
+    require(isinstance(cases, list) and cases, "missing dataset cases")
+    require(len({c.get("id") for c in cases if isinstance(c, dict)}) == len(cases),
+            "duplicate dataset case")
+    for code, world in worlds.items():
+        require(isinstance(world, dict) and world.get("code") == code,
+                "dataset world identity")
+        validate_world(world)
+    for case in cases:
+        require(isinstance(case, dict), "invalid dataset case")
+        validate(case)
+    return worlds, cases
+
+
+def build(config):
+    """Resolve a lab configuration to worlds and cases.
+
+    ``dataset`` selects a sealed pack; otherwise the public generator is used.
+    Read every optional key with a default so historical configs keep replaying.
+    """
+    require(isinstance(config, dict), "invalid lab configuration")
+    if config.get("dataset"):
+        return load_pack(config["dataset"])
+    return generate_repeated(
+        config["seed"], config.get("profile", "all"), config.get("scope", "full"),
+        config.get("mode", "fusion"), config.get("replicates", 1),
+    )
 
 
 def validate(case):
@@ -266,7 +367,7 @@ def settlement(req, name, world, order, day, linked):
         "withheld": due // 5,
         "outage": 200,
         "missing_deposit": due,
-        "chain": 4300,
+        "chain": CHAIN_GAP_FEN,
     }.get(name, 0)
     credit = due - gap - pending
     parts = [credit] if name != "split" else [credit // 3, credit - credit // 3]
@@ -508,9 +609,25 @@ def rebate(req, name, world, o, day, linked):
     }
     if linked:
         result["borrowed"] = True
+        # Linked chains borrow 对账到账. The settlement chain's receipt is
+        # determined by the day-60 orders and its fixed residual; when it does
+        # not fully cover this export, the engine correctly raises the partial
+        # corroboration flag. Compute that expectation from the same journal,
+        # not from the application output.
+        received = _chain_settlement_received(world, day)
+        if received < Decimal(export["出口额"]) * 100:
+            result["flags"] = ["收汇部分佐证"]
     if name in ("unsettled", "partial", "no_receipts"):
         result["收汇状态"] = "未提供" if name == "no_receipts" else "已收汇0/总1"
     return result
+
+
+def _chain_settlement_received(world, day):
+    """Independent receipt for the settlement.chain fixture: gross less fees,
+    less the chain's fixed unexplained residual (all in fen)."""
+    orders = world["orders"][day - 6:day - 3]
+    return (sum(o["gross"] for o in orders) - sum(o["fee"] for o in orders)
+            - CHAIN_GAP_FEN)
 
 
 def vatexempt(req, name, world, o, day, linked):

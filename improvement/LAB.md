@@ -28,6 +28,12 @@ Different seeds vary the amounts, identifiers and profile assignment.
 - **Integrity** shows the source, evaluator and dataset fingerprints. The
   hash chain detects accidental changes and incomplete writes. It is local,
   unsigned evidence. It provides no protection against a malicious host.
+- **Metrics** (run summary): every completed run reports, per workflow and for
+  both sides, the pass rate with a one-sided 95% Wilson lower bound, latency
+  p50/p95, model calls, input/output token counts and recorded model cost.
+  It also reports the review items an operator would need to handle and the
+  accuracy of the service-readiness probes (market-intelligence on/off state).
+  Offline model costs are deterministic token proxies, not real provider spend.
 - **Evidence** downloads the paired observations and the input records
   as JSON. The original regenerated binary PDF and spreadsheet files stay
   inside the disposable workers. The observations record the specific
@@ -59,6 +65,34 @@ paired comparison, uses a temporary database and serves browser requests
 through Flask's local test client. The lab uses a POSIX file lock. One process
 owns a history database at a time. The default data directory is
 `improvement/.local/` and is excluded from Git. No workers run on a schedule.
+
+## Private datasets, replicates and confidence
+
+`lab.py pack` writes a sealed JSON dataset containing private expected answers.
+Keep it outside the candidate checkout (or under an ignored directory); workers
+only receive case inputs, never the expected labels. A missing, unreadable or
+tampered pack fails closed.
+
+```sh
+.venv/bin/python -I -B improvement/lab.py pack --out /tmp/private-full.json --scope full --seed <private>
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-private.sqlite run --dataset /tmp/private-full.json --min-confidence 0.9
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-replicated.sqlite run --scope full --seed 42 --replicates 2 --min-confidence 0.9
+```
+
+`--replicates` independently regenerates the suite with distinct seeds and
+company codes, giving each case a unique replica suffix. `--min-confidence`
+requires the one-sided 95% Wilson lower bound of a gained workflow's pass rate
+to meet the threshold; critical failures still override. Both options are
+additive to the existing full/smoke suite.
+
+The run's default quality gates are mandatory: a gained workflow needs the
+Wilson gate (default 0.90), and the candidate must not exceed the baseline's
+per-workflow p95 latency by more than 5x with a 1,000 ms absolute increase,
+or double its model calls or total tokens. These thresholds are conservative
+and can be tightened per run with the CLI flags; set a ratio to 0 to disable
+that individual check. Latency gates apply only once a workflow has at least
+three measured cases and are still noisy by nature; substantive performance
+claims need repeated runs.
 
 CLI exit codes follow [the reference evaluator](README.md). A completed
 simulation can return a nonzero result. Code 1 means no measured gain,

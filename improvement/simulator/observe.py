@@ -9,6 +9,30 @@ import sys
 import time
 import traceback
 
+ALLOWED_WRITE_ROOTS = ()
+
+
+def _is_write(mode, flags):
+    if isinstance(mode, str) and any(ch in mode for ch in "wax+"):
+        return True
+    write_flags = (getattr(os, "O_WRONLY", 1) | getattr(os, "O_RDWR", 2)
+                   | getattr(os, "O_CREAT", 64) | getattr(os, "O_TRUNC", 512)
+                   | getattr(os, "O_APPEND", 1024))
+    return isinstance(flags, int) and bool(flags & write_flags)
+
+
+def _writes_allowed(path):
+    if not ALLOWED_WRITE_ROOTS or isinstance(path, int) or not path:
+        return True
+    try:
+        resolved = os.path.realpath(os.fsdecode(path))
+    except (TypeError, ValueError):
+        return False
+    if resolved == os.path.realpath(os.devnull):
+        return True
+    return any(resolved == root or resolved.startswith(root + os.sep)
+               for root in ALLOWED_WRITE_ROOTS)
+
 
 def offline(event, args):
     if event in {
@@ -19,6 +43,9 @@ def offline(event, args):
         "os.system",
     }:
         raise PermissionError("Offline simulation")
+    if event == "open" and len(args) >= 2 and _is_write(args[1], args[2] if len(args) > 2 else 0):
+        if not _writes_allowed(args[0]):
+            raise PermissionError("Offline simulation write denied")
 
 
 def attachment(key, rows, fmt):
@@ -48,6 +75,8 @@ class FixtureProvider:
         self.req = req
         self.calls = 0
         self.review_count = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
 
     def chat(self, model, messages, **kwargs):
         self.calls += 1
@@ -59,6 +88,10 @@ class FixtureProvider:
         if fault == "outage" or (fault == "audit_down" and text.startswith("系统已核验数字清单")):
             raise providers.LLMError("offline test outage")
         result = self.answer(system, text)
+        # Count only completed model responses. These are deterministic offline
+        # cost proxies (calls + tokens), not real provider spend.
+        self.input_tokens += 32
+        self.output_tokens += 16
         return {
             "text": result if isinstance(result, str) else json.dumps(result, ensure_ascii=False),
             "input_tokens": 32,
@@ -248,6 +281,10 @@ def inspect(req):
         owned=run["company_id"] == cid,
         poll_denied=stranger.get(poll).status_code in (403, 404),
         calls=provider.calls,
+        model_calls=provider.calls,
+        model_input_tokens=provider.input_tokens,
+        model_output_tokens=provider.output_tokens,
+        recorded_cost_yuan=float((run or {}).get("total_cost_yuan") or 0.0),
         verification=status.get("verification", {}),
         steps=[
             {k: r.get(k) for k in ("step", "outcome")}
@@ -264,6 +301,8 @@ def inspect(req):
             )
         if req.get("repeat_read"):
             observed["stable"] = client.get(poll).get_json() == status
+        observed["operator_review_items"] = sum(
+            1 for item in observed["file_states"] if item != "done")
         return observed
     path = (
         {
@@ -327,18 +366,23 @@ def inspect(req):
             bridge=doc["bridge"]["ok"],
             review=doc.get("review"),
         )
+        observed["operator_review_items"] = len(rows)
     elif flow == "ar":
         rows = ms.get_ar_result(cid, rid)["invoices"]
+        result_blob = ms.get_ar_result(cid, rid) or {}
         observed["open"] = {r["invoice_no"]: f"{r['open_balance']:.2f}" for r in rows}
         observed["sent"] = sum(d["status"] == "sent" for d in ms.list_deliveries(run_id=rid))
+        observed["operator_review_items"] = len(result_blob.get("exceptions") or [])
     elif flow == "cash":
         observed.update(
             cash_date=doc["position"]["as_of"],
             crunch=bool(doc["crunch"]),
             out=f"{doc['runway']['weekly'][0]['out']:.2f}",
         )
+        observed["operator_review_items"] = 1 if observed["crunch"] else 0
     elif flow == "market_intel":
         observed["urls"] = sorted(r["url"] for r in doc["sources"])
+        observed["operator_review_items"] = 0
     elif flow == "report":
         parsed = status.get("documents", [])
         observed["parsed"] = [d.get("text", "").splitlines()[-1] for d in parsed if d.get("text")]
@@ -355,6 +399,7 @@ def inspect(req):
             review_count=provider.review_count,
             borrowed="发票审核" in summary.get("上游带入", "") and "收汇到账" in summary.get("上游带入", ""),
         )
+        observed["operator_review_items"] = len(observed["flags"])
     return observed
 
 
@@ -380,6 +425,12 @@ def volume(count):
 if __name__ == "__main__":
     wire, sys.stdout = sys.stdout, sys.stderr
     sys.modules["readline"] = None
+    ALLOWED_WRITE_ROOTS = tuple(
+        os.path.realpath(value) for value in (
+            os.environ.get(key) for key in
+            ("HOME", "TMPDIR", "UPLOAD_DIR", "OUTPUT_DIR", "MEMORY_DIR", "DATA_DIR")
+        ) if value
+    )
     sys.addaudithook(offline)
     sys.path.insert(0, os.getcwd())
     import app
