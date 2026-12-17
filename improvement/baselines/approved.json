@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "v1",
-  "commit": "f3c71e3a72b3128529578b7400ef7c6cabebe5b3",
-  "test_inventory_sha256": "90232611bfee46c59cef2368cf8a1b5a04cb02eb60827817d8e91855c796f59a",
-  "regression_test_count": 530,
+  "version": "v2",
+  "commit": "67e46239ff5f168bd57f66f5c7613816fcf39b9d",
+  "test_inventory_sha256": "1d6b3396fbe51be2b6c6850991683e5a2530b210b9d42bbf8c70588d2fd1b3d9",
+  "regression_test_count": 551,
   "approved": true,
-  "approved_by": "pre-existing pinned reference",
+  "approved_by": "Bruce Tang",
   "approved_at": "2026-12-17",
-  "approval_note": "Versions the evaluator's previously hard-coded pinned reference. Any promotion is an explicit, reviewed change; Bruce retains merge and release authority."
+  "approval_note": "Stage 1 stabilization merged into main and promoted after the full Company Lab (156/156) and evaluator checks passed. The pinned inventory now includes the 21 new regression tests. v1 is archived."
 }

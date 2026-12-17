@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "v1",
+  "commit": "f3c71e3a72b3128529578b7400ef7c6cabebe5b3",
+  "test_inventory_sha256": "90232611bfee46c59cef2368cf8a1b5a04cb02eb60827817d8e91855c796f59a",
+  "regression_test_count": 530,
+  "approved": true,
+  "approved_by": "pre-existing pinned reference",
+  "approved_at": "2026-12-17",
+  "approval_note": "Versions the evaluator's previously hard-coded pinned reference. Any promotion is an explicit, reviewed change; Bruce retains merge and release authority."
+}

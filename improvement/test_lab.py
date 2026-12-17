@@ -186,16 +186,12 @@ class Calibration(unittest.TestCase):
         _, rows = scenarios.generate(42, scope="invoice")
         req = next(c["input"] for c in rows if c["name"] == "general")
         template = req["files"]["invoices_file"][0]
-        for label, files in self.files.items():
+        for files in self.files.values():
             with execute.worker(files) as run:
                 for size in (4999, 5000, 5001, 50000):
-                    # The pinned reference predates the complete-handoff fix and
-                    # truncates at 5,000. The candidate must hand off every order;
-                    # update this once an approved baseline includes the fix.
-                    handoff = min(5000, size) if label == "baseline" else size
                     self.assertEqual(
                         run({"volume": size}),
-                        {"gross": size, "handoff": handoff, "residual": 0},
+                        {"gross": size, "handoff": size, "residual": 0},
                     )
                 for size in (99, 100, 101):
                     req["files"]["invoices_file"] = [dict(template, 发票号=f"INV{i}") for i in range(size)]

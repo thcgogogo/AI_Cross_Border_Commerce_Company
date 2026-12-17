@@ -5,17 +5,27 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 1 (active)
+## Version 2 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v1` |
-| Commit | `f3c71e3a72b3128529578b7400ef7c6cabebe5b3` |
-| Regression tests | 530 |
-| Approval basis | Copied from the evaluator's pre-existing pinned reference |
+| Version | `v2` |
+| Commit | `67e46239ff5f168bd57f66f5c7613816fcf39b9d` |
+| Regression tests | 551 |
+| Approval | Bruce Tang, 2026-12-17 |
 
-Version 1 changes no measurement behavior: commit, test inventory and count
-are exactly the values the evaluator used before the manifest existed.
+Version 2 promotes the merged Stage 1 stabilization work: the AR
+evaluation-date fix, the future-dated market-intelligence gate, correct
+handling of blank spreadsheet cells, complete settlement order handoff beyond
+5,000 orders, and restart-safe historical-import recovery. It pins the 21 new
+regression tests in addition to the 530 tests from v1. The protected
+architecture and the benchmark's labels are unchanged.
+
+## Version 1 (archived)
+
+`archive/v1.json` records the original pinned reference
+(`f3c71e3a72b3128529578b7400ef7c6cabebe5b3`, 530 tests). It is kept for the
+historical calibration record; it is no longer the active reference.
 
 ## Promoting a new baseline
 
