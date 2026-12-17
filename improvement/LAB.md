@@ -1,0 +1,117 @@
+# Company Lab
+
+Run the lab from the project root with the development dependencies installed.
+The commands below use the project virtual environment.
+
+```sh
+.venv/bin/python -I -B improvement/lab.py serve
+```
+
+Open [the local monitor](http://127.0.0.1:8765). Stop the foreground process
+with Ctrl+C. The server binds to loopback only. Choose **New run**, select
+the suite and existing application configuration, choose a seed and start.
+A full run uses five company profiles in rotation. Choosing a single profile
+sends all cases to that company. A seed reproduces the simulated inputs.
+Different seeds vary the amounts, identifiers and profile assignment.
+
+## Reading a run
+
+- **Overview** shows candidate outcomes. Each cell is a matched scenario.
+  Open one to inspect expected values, baseline and candidate observations,
+  original input records, execution outcome and workflow steps.
+- **Scenarios** filters by company, workflow, state or text.
+- **Comparison** compares the pinned revision with the measured working copy.
+  A service readiness improvement can coexist with unresolved failures.
+- **Companies** shows synthetic day 90 closing balances. Select a company for
+  its daily bank balance chart and posting journal. The chart is in CNY.
+- **Run history** shows the most recent 100 local runs.
+- **Integrity** shows the source, evaluator and dataset fingerprints. The
+  hash chain detects accidental changes and incomplete writes. It is local,
+  unsigned evidence. It provides no protection against a malicious host.
+- **Evidence** downloads the paired observations and the input records
+  as JSON. The original regenerated binary PDF and spreadsheet files stay
+  inside the disposable workers. The observations record the specific
+  deliverable checks, not a copy of every generated artifact.
+
+**Pause**, **Resume** and **Cancel** take effect at case boundaries.
+The monitor checks the execution log on each refresh. A lost connection
+hides the results until they can be reconciled. Restarting after a crash
+marks an unfinished run interrupted. **Replay** creates a new run and
+requires the original plan, source, environment and evaluator fingerprints.
+Changes require a fresh comparison. No live jobs are resumed implicitly.
+
+## Batch execution and tests
+
+Use another database for CLI runs while the server is active.
+
+```sh
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-trial.sqlite run --scope smoke
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-trial.sqlite run --scope full --seed 42 --mode fusion
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-trial.sqlite run --scope full --seed 42 --mode standard
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-trial.sqlite export RUN_ID
+.venv/bin/python -I -B improvement/test_evaluator.py -v
+.venv/bin/python -I -B improvement/test_lab.py -v
+.venv/bin/python -I -B improvement/test_dashboard.py -v
+```
+
+The browser test additionally requires Playwright and Chrome. It runs a fresh
+paired comparison, uses a temporary database and serves browser requests
+through Flask's local test client. The lab uses a POSIX file lock. One process
+owns a history database at a time. The default data directory is
+`improvement/.local/` and is excluded from Git. No workers run on a schedule.
+
+CLI exit codes follow [the reference evaluator](README.md). A completed
+simulation can return a nonzero result. Code 1 means no measured gain,
+2 means regression, 3 means blocked and 4 means inconclusive. Check the
+verdict, evidence and affected workflow before diagnosing a runner problem.
+
+## Coverage
+
+| Workflow | Cases | Ground truth and failure controls |
+| --- | ---: | --- |
+| Settlement | 24 | Bank receipts, pending funds, fees, refunds, tolerance, residuals and PDF fee |
+| Accounts receivable | 17 | Payment identity, balances, dates, unapplied funds and delivery status |
+| Cash | 17 | Opening cash, FX, shortfalls, outflow and linked rebate |
+| Market intelligence | 16 | Watchlist, dated articles, duplicate sources and readiness |
+| Data import | 16 | Uploaded rows, persisted values, owner, period and failure state |
+| Business report | 15 | Parsed metric, quoted value, source, PDF and model fallback |
+| Trade matching | 13 | Missing flows, totals, identity, quantity and upstream orders |
+| Invoice audit | 13 | Deduplication, validity, tax amounts, exceptions and rate figures |
+| Export rebate | 13 | Configured estimates, caps, settlement evidence and upstream invoices |
+| VAT exemption | 12 | Registration, cost documents, eligibility and configured estimates |
+
+The 156 cases include 46 standard, 71 exception and 39 recovery cases.
+Smoke runs cover one standard case per workflow. The pilot covers settlement.
+Individual workflow scopes use self-contained fixtures. In the full run a
+day 60 chain shares one company and reporting period across settlement,
+invoice, trade matching, rebate and cash. Other cases are controlled
+variations of company records. The journal remains independent of application
+outputs. The other hypothetical product integrations from the planning
+discussion are outside this benchmark.
+
+The fixture generator records dated transactions in integer fen. It validates
+double-entry postings, document totals, order references and chronology before
+execution. The malformed future-dated article is a deliberate input. Each
+application receives generated CSV/XLSX documents, a prepared watchlist
+and/or settings. The private expected answers stay in the parent judge.
+Workers use separate temporary SQLite databases, synthetic accounts, no
+provider secrets, disabled learning and a Python network guard. A simulated
+transport exercises the existing workflow configuration. The original pinned
+regression suite separately exercises private learning with synthetic consent.
+
+## Interpreting results
+
+A missing, unreadable or mismatched record cannot earn an improvement.
+A new failed check or lost objective produces a regression. A shared unresolved
+failure prevents a positive verdict. A candidate must meet every applicable
+check for the improved workflow. Scores apply only to the selected scope.
+A smoke pass cannot certify the full matrix.
+
+Run the [independent regression benchmark](README.md) alongside this suite.
+Neither result authorizes a release. These tests cover offline behavior with
+scripted model replies. They cannot establish live model reasoning quality,
+real provider cost, legal eligibility or production readiness. Cases and labels
+are available in this repository. The local workers share operating system
+permissions with the controller. Use reviewed source only. Before accepting
+untrusted candidate code, provision separate restricted runners and a
+privately held evaluation set outside the development environment.

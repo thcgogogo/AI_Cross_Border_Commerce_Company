@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "evaluator_sha256": "1f9deb6f069c47710628e60a3daddff6d638c592cee5c782296f12ab7d4ebfec",
+  "reference": "f3c71e3a72b3128529578b7400ef7c6cabebe5b3",
+  "baseline_report": "initial_comparison.json",
+  "positive_control": {
+    "verdict": "IMPROVED",
+    "outcomes": [
+      "market_intel.availability"
+    ],
+    "source_sha256": "ced1f52d711170035a10df30e61f5514413399cc6e0ef1218f2f7029581f801a"
+  },
+  "negative_control": {
+    "mutation": "truncate the displayed total fee to whole yuan in a disposable snapshot",
+    "file": "agent_team/settlement_engine.py",
+    "changed_expression": "_f2(fee_total) to int(fee_total) in summary field 总手续费",
+    "source_sha256": "49884d4e8c8ad1dc9d538e08cc5b073f59a67e9d65280bb7f54822debe10b28a",
+    "protected_sha256": "2185d45a075f33cea7f0c732d4c0bddd9f6c69ea47059fd6fd15547f3ce50558",
+    "regression_tests_passed": 530,
+    "regression_ids_sha256": "90232611bfee46c59cef2368cf8a1b5a04cb02eb60827817d8e91855c796f59a",
+    "additional_tests_passed": 12,
+    "additional_ids_sha256": "6202153e87522dc55411f17e9e5f98b90533177222da101d8215025ca2bd3757",
+    "gate_count": 32,
+    "probe_repetitions": 2,
+    "failed_checks": [
+      "settlement.batch",
+      "settlement.batch_2",
+      "settlement.batch_3",
+      "settlement.batch_4",
+      "settlement.batch_5",
+      "settlement.batch_6",
+      "settlement.batch_7",
+      "settlement.batch_8",
+      "settlement.batch_9",
+      "settlement.excess",
+      "settlement.pending",
+      "settlement.reverse",
+      "settlement.short"
+    ],
+    "objectives": {
+      "market_intel.disabled": true,
+      "market_intel.waiting": true
+    },
+    "verdict": "REGRESSION"
+  },
+  "preflight_control": {
+    "candidate_ref": "4d734f3d98af710fb67e15bc7431704859df01e3",
+    "verdict": "BLOCKED",
+    "blocked_paths": [
+      "agent_team/commerce_workflows.py",
+      "agent_team/experience.py",
+      "agent_team/fusion_runtime.py",
+      "agent_team/fusion_tools.py",
+      "agent_team/memory.py",
+      "agent_team/metrics_store.py",
+      "agent_team/models.py",
+      "agent_team/settlement_evidence.py",
+      "agent_team/verification.py",
+      "agent_team/workflow_fusion.py",
+      "app.py",
+      "frontend/js/views/experience.js",
+      "frontend/js/views/fusion.js",
+      "frontend/js/views/fusion_workflows.js",
+      "migrations/versions/0021_workflow_tool_receipts.py",
+      "migrations/versions/0022_private_experience.py",
+      "scripts/distill_experience.py",
+      "scripts/evaluate_settlement_fusion.py",
+      "tests/conftest.py",
+      "tests/fixtures/settlement_pilot.json",
+      "tests/test_ar_dunning.py",
+      "tests/test_ar_routes.py",
+      "tests/test_commerce_workflows.py",
+      "tests/test_fusion_authenticated.py",
+      "tests/test_fusion_runtime.py",
+      "tests/test_fusion_tool_recovery.py",
+      "tests/test_migration_0020.py",
+      "tests/test_private_experience.py",
+      "tests/test_scheduler_delivery.py",
+      "tests/test_settlement_fusion.py",
+      "tests/test_settlement_pilot.py",
+      "tests/test_workflow_fusion.py"
+    ]
+  },
+  "same_evidence_control": "NO_MEASURED_GAIN",
+  "release_authorized": false
+}

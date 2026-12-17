@@ -1,0 +1,204 @@
+"""Self-tests for Company Lab. All production processes and files stay outside the fixtures."""
+from collections import Counter
+from copy import deepcopy
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from simulator import engine, execute, history, judge, scenarios, web, world
+
+
+class WorldTests(unittest.TestCase):
+    def test_five_profiles_and_point_in_time(self):
+        for profile in world.PROFILES:
+            w = world.company(profile, 42)
+            self.assertEqual(w, world.company(profile, 42))
+            self.assertNotEqual(w, world.company(profile, 43))
+            self.assertNotIn("returns", world.balance(w, 39))
+            self.assertGreater(world.balance(w, 40)["returns"], 0)
+            self.assertNotIn(profile + "037-deposit", [e["id"] for e in w["entries"]])
+            self.assertEqual(sum(v for k, v in world.balance(w, 90).items() if k != "units"), 0)
+
+    def test_corrupt_events(self):
+        for mutation in ({"fen": -10}, {"available_at": "1990-01-01"}, {"debit": "fees"}):
+            w = world.company("B", 7)
+            w["entries"][0].update(mutation)
+            with self.assertRaises(ValueError):
+                world.validate(w)
+        w = world.company("C", 33)
+        w["entries"].append(dict(w["entries"][-1]))
+        with self.assertRaises(ValueError):
+            world.validate(w)
+
+    def test_coverage_and_reproducibility(self):
+        _, rows = scenarios.generate(42)
+        self.assertEqual(len(rows), len({r["id"] for r in rows}))
+        self.assertEqual(
+            Counter(r["family"] for r in rows), dict(standard=46, exception=71, recovery=39)
+        )
+        self.assertEqual(len(rows), 156)
+        self.assertEqual(set(scenarios.TARGETS), {r["flow"] for r in rows})
+        self.assertEqual(rows, scenarios.generate(42)[1])
+        self.assertEqual(
+            [r["flow"] for r in rows if r["linked"]],
+            ["settlement", "invoice", "threeflow", "rebate", "cash"],
+        )
+        self.assertEqual(len({r["company"] for r in rows}), 5)
+
+    def test_inconsistent_or_future_documents(self):
+        _, rows = scenarios.generate(42, scope="pilot")
+        for field, value in (("收入金额", "0"), ("交易日期", "2100-01-01")):
+            case = deepcopy(rows[0])
+            case["input"]["files"]["bank_file"][0][field] = value
+            case["document_sha256"] = world.digest(case["input"])
+            with self.assertRaises(ValueError):
+                scenarios.validate(case)
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = history.History(Path(self.temp.name) / "test.db")
+        self.key = self.store.create(dict(seed=33, profile="all", scope="smoke", mode="fusion"))
+
+    def test_restart_cannot_promote_or_overwrite(self):
+        self.store.recover()
+        record = self.store.read(self.key)
+        self.assertEqual((record["state"], record["verdict"]), ("interrupted", "INCONCLUSIVE"))
+        with self.assertRaises(ValueError):
+            self.store.append(self.key, "finish", dict(state="completed", verdict="IMPROVED"))
+
+    def test_event_tamper_blocks_api(self):
+        self.store.recover()
+        with self.store.conn() as db:
+            db.execute("UPDATE events SET payload='{}'")
+        with self.assertRaises(ValueError):
+            self.store.read(self.key)
+        client = web.create_app(self.store, 8765).test_client()
+        r = client.get("/api/runs/" + self.key, base_url="http://127.0.0.1:8765")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json["verdict"], "INCONCLUSIVE")
+
+    def test_controls_are_local(self):
+        c = web.create_app(self.store, 8765).test_client()
+        url = "http://127.0.0.1:8765"
+        self.assertEqual(c.get("/api/runs", base_url="http://invalid.test").status_code, 403)
+        self.assertEqual(c.post("/api/runs", base_url=url, json={}).status_code, 403)
+        headers = {"X-Lab": c.get("/api/runs", base_url=url).json["token"]}
+        self.assertEqual(
+            c.post("/api/runs", base_url=url, headers=headers, json={"seed": 1}).status_code, 400
+        )
+        headers["Origin"] = "https://invalid.test"
+        self.assertEqual(c.post("/api/runs", base_url=url, headers=headers, json={}).status_code, 403)
+
+    def test_missing_conflicting_and_duplicate_events(self):
+        self.store.append(self.key, "start", "A")
+        self.store.append(self.key, "pair", {"id": "A"})
+        self.store.append(self.key, "pair", {"id": "A"})
+        with self.assertRaises(ValueError):
+            self.store.read(self.key)
+        with self.store.conn() as db:
+            db.execute("DELETE FROM events WHERE seq=1")
+        with self.assertRaises(ValueError):
+            self.store.read(self.key)
+
+
+# One specific business error per workflow. The saved correct observation is the repair.
+FAULTS = {
+    "report": ("value", "999999"),
+    "settlement": ("总手续费", 12345),
+    "ar": ("open", {"wrong_invoice": "1.00"}),
+    "cash": ("可动用现金", -12345),
+    "market_intel": ("urls", ["https://irrelevant.example/"]),
+    "import": ("metrics", [["sales", "100.00", "2000-01"]]),
+    "threeflow": ("一致", 0),
+    "rebate": ("可退税额", 90000),
+    "invoice": ("有效进项税额", 0),
+    "vatexempt": ("符合无票免税出口额", 0),
+}
+
+
+class Calibration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.files = execute.snapshots()
+        cls.worlds, cls.plan = scenarios.generate(19, scope="smoke")
+        cls.manifest = engine.compact_plan(cls.worlds, cls.plan, cls.files)
+        cls.rows = []
+        with execute.worker(cls.files["candidate"]) as worker:
+            for case in cls.plan:
+                item = engine.measure(worker, case, cls.manifest["sources"]["candidate"])
+                cls.rows.append(
+                    dict(
+                        id=case["id"],
+                        documents=case["input"],
+                        document_sha256=case["document_sha256"],
+                        candidate=item,
+                    )
+                )
+
+    def test_50_controls(self):
+        tested = Counter()
+        for case, pair in zip(self.plan, self.rows):
+            with self.subTest(flow=case["flow"]):
+                name = case["id"]
+                correct = pair["candidate"]["grade"]
+                self.assertEqual(correct["state"], "pass", correct["errors"])
+                faulty = deepcopy(pair["candidate"]["observation"])
+                key, value = FAULTS[case["flow"]]
+                (faulty["summary"] if key in faulty.get("summary", {}) else faulty)[key] = value
+                wrong = judge.grade(case, faulty)
+                self.assertIn(key, wrong["errors"])
+                ok, bad = {name: correct}, {name: wrong}
+                for old, new, protection, want in (
+                    (bad, ok, True, "IMPROVED"),
+                    (ok, bad, True, "REGRESSION"),
+                    (ok, ok, True, "NO_MEASURED_GAIN"),
+                    (ok, {}, True, "INCONCLUSIVE"),
+                    (bad, ok, False, "BLOCKED"),
+                ):
+                    self.assertEqual(judge.compare(old, new, protected=protection)[0], want)
+                    tested[want] += 1
+        self.assertEqual(sum(tested.values()), 50)
+        self.assertEqual(set(tested.values()), {10})
+
+    def test_incomplete_or_changed_evidence(self):
+        for r in ([], self.rows[:-1], self.rows[::-1]):
+            with self.assertRaises(ValueError):
+                judge.validate_evidence(self.plan, r, self.manifest)
+        for field in ("plan", "evaluator", "protected", "system", "python"):
+            with self.assertRaises(ValueError):
+                judge.validate_evidence(self.plan, self.rows, dict(self.manifest, **{field: ""}))
+
+    def test_mixed_failures(self):
+        old = {p["id"]: p["candidate"]["grade"] for p in self.rows}
+        new = deepcopy(old)
+        for name in list(old)[:-1]:
+            old[name] = dict(old[name], objective=False)
+        last = list(new)[-1]
+        new[last] = dict(new[last], objective=False, state="fail", errors=["financial"])
+        self.assertEqual(judge.compare(old, new)[0], "REGRESSION")
+
+    def test_order_and_review_boundaries(self):
+        _, rows = scenarios.generate(42, scope="invoice")
+        req = next(c["input"] for c in rows if c["name"] == "general")
+        template = req["files"]["invoices_file"][0]
+        for files in self.files.values():
+            with execute.worker(files) as run:
+                for size in (4999, 5000, 5001, 50000):
+                    self.assertEqual(
+                        run({"volume": size}),
+                        {"gross": size, "handoff": min(5000, size), "residual": 0},
+                    )
+                for size in (99, 100, 101):
+                    req["files"]["invoices_file"] = [dict(template, 发票号=f"INV{i}") for i in range(size)]
+                    result = run(req)
+                    self.assertEqual(len(result["flags"]), size)
+                    self.assertEqual(result["review_count"], min(100, size))
+
+
+if __name__ == "__main__":
+    unittest.main()
