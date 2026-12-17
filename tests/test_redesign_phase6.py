@@ -8,23 +8,21 @@ What this suite pins down:
      (recognised by their exact goal_text) become kind='import'; legacy wizard
      rows with the broken Tuesday cron '0 8 * * 1' are normalized to
      '0 8 * * mon'.
-  2. B1 behavior — kind='import' runs no longer eat the plan quota
-     (count_runs_total / count_runs_this_month) and never appear in
-     /api/reports (they used to show as dead has_content=false rows).
+  2. B1 behavior — kind='import' runs never appear in /api/reports (they used
+     to show as dead has_content=false rows).
   3. B2 — the wizard schedule click dedupes by job NAME (a legacy-cron row
      used to slip the dedupe and create a second weekly job = double billing),
      and re-points the legacy cron to Monday.
   4. B3 — the import path: /api/run-grade upload guards (magic bytes), CJK
-     filenames survive, and the ¥ figures (estimated_cost / per-file cost /
-     progress cost) are FOUNDER-ONLY — customers get file count + a rough
-     duration; the progress poll is login + ownership gated.
+     filenames survive, the estimate carries file count + a rough duration + the
+     estimated model cost; the progress poll is login + ownership gated.
   5. B6 — GET /api/company-brain/summary: 401 logged out; clean zeros + [] on
      an empty brain; populated shape (counts, KPI ranking by period coverage,
      delta/streak/series-of-12, dimension fallback) from directly seeded rows.
   6. E1 — concurrent /api/uploads adds are serialized per company (both files
      survive), and the route is rate-limited.
-  7. E2 — budget_cny (internal cost cap) is redacted from scheduled-jobs
-     responses for non-admin sessions; founders keep it.
+  7. E2 — the retired budget_cny column never appears in scheduled-jobs
+     responses.
   8. E3 — branding refuses a wechat_webhook whose host isn't
      qyapi.weixin.qq.com (the delivery-test SSRF surface), "" still clears.
 
@@ -51,8 +49,7 @@ import app  # noqa: E402 — module-level boot is one-time & idempotent
 from agent_team import config, db, metrics_store, trends  # noqa: E402
 from agent_team.customers import CustomerStore  # noqa: E402
 from agent_team.models import (  # noqa: E402
-    RUN_KIND_IMPORT, RUN_KIND_REPORT, RUN_SUCCEEDED, SUB_ACTIVE,
-    Metric, Subscription)
+    RUN_KIND_IMPORT, RUN_KIND_REPORT, RUN_SUCCEEDED, Metric)
 
 OWNER = "owner@corp.com"
 OTHER = "other@corp.com"
@@ -66,11 +63,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "UPLOAD_DIR", str(tmp_path / "rawuploads"))
     monkeypatch.setattr(metrics_store, "UPLOADS_DIR", str(tmp_path / "uploads"))
     monkeypatch.setattr(metrics_store, "REPORTS_DIR", str(tmp_path / "reports"))
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="Owner", starting_balance=1000.0,
-                          email=OWNER, password="password1")
-    store.create_customer([], name="Other", starting_balance=1000.0,
-                          email=OTHER, password="password1")
+    store = CustomerStore()
+    store.create_account(name="Owner", email=OWNER, password="password1")
+    store.create_account(name="Other", email=OTHER, password="password1")
     monkeypatch.setattr(app, "CUSTOMERS", store)
     company_id = metrics_store.get_or_create_company(OWNER, company_name="OwnerCo")
     return {"store": store, "company_id": company_id}
@@ -81,23 +76,6 @@ def _client_for(store, email):
     with client.session_transaction() as sess:
         sess["customer_id"] = store.find_by_email(email)["id"]
     return client
-
-
-def _subscribe(account_id, plan_code):
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        sub = (s.query(Subscription)
-               .filter(Subscription.account_id == str(account_id)).one_or_none())
-        if sub is None:
-            s.add(Subscription(account_id=str(account_id), plan_code=plan_code,
-                               status=SUB_ACTIVE, current_period_start=now,
-                               current_period_end=now + timedelta(days=30),
-                               cancel_at_period_end=False,
-                               created_at=now, updated_at=now))
-        else:
-            sub.plan_code = plan_code
-            sub.status = SUB_ACTIVE
-            sub.current_period_end = now + timedelta(days=30)
 
 
 def _seed_metrics(cid, metric_name, values, labels=None, dimension=None,
@@ -184,17 +162,14 @@ def test_migration_0005_adds_kind_and_normalizes_legacy_rows(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 2. B1 — import runs don't eat quota and don't pollute 历史报告
+# 2. B1 — import runs don't pollute 历史报告
 # ---------------------------------------------------------------------------
-def test_import_runs_excluded_from_quota_and_reports(env):
+def test_import_runs_excluded_from_reports(env):
     cid = env["company_id"]
     r1 = metrics_store.create_run(cid, "生成上周经营周报")           # default kind
     metrics_store.create_run(cid, "历史数据导入 (historical import)",
                              kind=RUN_KIND_IMPORT)
     metrics_store.finish_run(r1, RUN_SUCCEEDED)
-
-    assert metrics_store.count_runs_total(cid) == 1
-    assert metrics_store.count_runs_this_month(cid) == 1
 
     runs = metrics_store.list_runs(cid)
     assert [r["kind"] for r in runs] == [RUN_KIND_REPORT]
@@ -215,7 +190,6 @@ def test_create_run_rejects_unknown_kind(env):
 # ---------------------------------------------------------------------------
 def test_wizard_schedule_dedupes_legacy_cron_row_by_name(env):
     cid = env["company_id"]
-    _subscribe(env["store"].find_by_email(OWNER)["id"], "pro")
     # The pre-fix wizard wrote this row — numeric cron that fired TUESDAY.
     metrics_store.create_scheduled_job(
         cid, app.ONBOARDING_WEEKLY_JOB_NAME, "0 8 * * 1",
@@ -232,13 +206,13 @@ def test_wizard_schedule_dedupes_legacy_cron_row_by_name(env):
 
 
 # ---------------------------------------------------------------------------
-# 4. B3 — import path hardening + founder-only ¥
+# 4. B3 — import path hardening
 # ---------------------------------------------------------------------------
 def _csv_file(name="六月销售明细.csv", body=b"date,sales\n2026-06-01,100\n"):
     return (io.BytesIO(body), name)
 
 
-def test_import_estimate_strips_cost_for_customers(env):
+def test_import_estimate_shape(env):
     client = _client_for(env["store"], OWNER)
     resp = client.post("/api/company-brain/import/estimate",
                        data={"files": [_csv_file()]},
@@ -247,22 +221,10 @@ def test_import_estimate_strips_cost_for_customers(env):
     body = resp.get_json()
     assert body["file_count"] == 1
     assert body["estimated_seconds"] > 0
-    assert "estimated_cost" not in body
-    assert all("cost" not in item for item in body["files"])
+    assert body["estimated_cost"] > 0          # the owner's own model spend
+    assert all(item["cost"] > 0 for item in body["files"])
     # The CJK name survives the sanitizer — it echoes in the customer UI.
     assert body["files"][0]["name"] == "六月销售明细.csv"
-
-
-def test_import_estimate_keeps_cost_for_founder(env, monkeypatch):
-    monkeypatch.setenv("ADMIN_EMAILS", OWNER)
-    client = _client_for(env["store"], OWNER)
-    resp = client.post("/api/company-brain/import/estimate",
-                       data={"files": [_csv_file()]},
-                       content_type="multipart/form-data")
-    body = resp.get_json()
-    assert resp.status_code == 200
-    assert body["estimated_cost"] > 0
-    assert all(item["cost"] > 0 for item in body["files"])
 
 
 def test_import_estimate_rejects_executable_magic_bytes(env):
@@ -274,7 +236,7 @@ def test_import_estimate_rejects_executable_magic_bytes(env):
     assert "可执行程序" in resp.get_json()["error"]
 
 
-def test_import_progress_poll_auth_ownership_and_cost_redaction(env, monkeypatch):
+def test_import_progress_poll_auth_and_ownership(env):
     cid = env["company_id"]
     app.IMPORT_JOBS["impjob1"] = {
         "job_id": "impjob1", "company_id": cid, "status": "running",
@@ -289,16 +251,12 @@ def test_import_progress_poll_auth_ownership_and_cost_redaction(env, monkeypatch
         # Another company's session → same 404 as a missing job (no oracle).
         other = _client_for(env["store"], OTHER)
         assert other.get("/api/company-brain/import/impjob1").status_code == 404
-        # The owner sees progress but never the ¥ tally.
+        # The owner sees progress and the running model cost.
         owner = _client_for(env["store"], OWNER)
         body = owner.get("/api/company-brain/import/impjob1").get_json()
         assert body["done"] == 1 and body["total"] == 2
-        assert "cost" not in body and "company_id" not in body
+        assert body["cost"] == 0.42 and "company_id" not in body
         assert body["files"][0]["metrics"] == 7
-        # The founder keeps the running ¥.
-        monkeypatch.setenv("ADMIN_EMAILS", OWNER)
-        body = owner.get("/api/company-brain/import/impjob1").get_json()
-        assert body["cost"] == 0.42
         # Unknown job id → plain 404 (in-memory registry, lost on restart).
         assert owner.get("/api/company-brain/import/zzz").status_code == 404
     finally:
@@ -433,23 +391,16 @@ def test_uploads_route_is_rate_limited():
 
 
 # ---------------------------------------------------------------------------
-# 7. E2 — budget_cny is founder-only in scheduled-jobs responses
+# 7. E2 — the retired budget_cny never appears in scheduled-jobs responses
 # ---------------------------------------------------------------------------
-def test_budget_cny_redacted_for_customers_kept_for_founder(env, monkeypatch):
+def test_budget_cny_never_in_scheduled_jobs_response(env):
     cid = env["company_id"]
-    _subscribe(env["store"].find_by_email(OWNER)["id"], "pro")
     metrics_store.create_scheduled_job(
-        cid, "每周经营周报", "0 8 * * mon", delivery_channels=["email"],
-        budget_cny=3.5)
-
+        cid, "每周经营周报", "0 8 * * mon", delivery_channels=["email"])
     client = _client_for(env["store"], OWNER)
     job = client.get("/api/scheduled-jobs").get_json()["jobs"][0]
     assert "budget_cny" not in job
     assert job["next_run_at"]            # the useful fields are intact
-
-    monkeypatch.setenv("ADMIN_EMAILS", OWNER)
-    job = client.get("/api/scheduled-jobs").get_json()["jobs"][0]
-    assert job["budget_cny"] == 3.5
 
 
 # ---------------------------------------------------------------------------

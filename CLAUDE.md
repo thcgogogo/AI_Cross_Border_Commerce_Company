@@ -1,0 +1,189 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Tangent AI is an **MIT-licensed, self-hosted framework for a one-person cross-border
+e-commerce company** (Amazon / TikTok sellers). One seller runs it on their own
+computer or server and brings their own model API keys. There are no plans, prices,
+balances or quotas anywhere: every feature is on for every account, and model costs
+are paid directly by the seller's keys (each run records its cost at catalog prices).
+
+Two surfaces, both sign-in required:
+
+- **Fusion** (`/fusion`) — a multi-turn, multi-model chat: one question fans out to
+  several models and one fused answer is reconciled from them. Conversations are
+  account-owned and persisted (`fusion_conversations`/`fusion_messages`), with file and
+  image attachments, pin/search/Markdown export, live web search, Agent mode (one model
+  runs a tool loop that generates files), per-conversation personas (角色), and a
+  hand-off that turns a conversation into a full report run (`Run(kind="fusion_seed")`).
+  Only models whose key is configured are used; none → 400 `no_models_configured`.
+- **工作流** (`/workflow`) — the source-verified workflows: the report team (Excel →
+  a one-page weekly report with every number traceable, delivered on a schedule) on one
+  page, **数据分析+报告生成**; the **跨境财务** hub (对账, 应收账款+催收, 三流合一, 发票审核,
+  退税, 无票免税, and its lead tab **现金位置/资金跑道**); and the daily **跨境市场情报** report
+  (`/markets`).
+
+`/` is the project's landing page. The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
+对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
+
+## Commands
+
+```bash
+# Setup (once)
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt     # runtime deps + pytest/aiosmtpd
+cp .env.example .env                    # paste at least one model key
+
+# Run (dev: SQLite, no email, SMS off — all zero-config)
+python app.py                           # http://localhost:8000  (PORT=8001 python app.py to move it)
+
+# Tests — hermetic: no network, no real model calls, never touches your .env or data/
+.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest tests/test_signup_policy.py              # one file
+.venv/bin/python -m pytest tests/test_signup_policy.py::test_name   # one test
+.venv/bin/python -m pytest -k fusion                                # by keyword
+
+# Frontend syntax check (no build step, no linter)
+for f in frontend/js/*.js frontend/js/views/*.js; do node --input-type=module --check < "$f" || echo "FAIL $f"; done
+
+# Accounts
+python scripts/reset_password.py you@example.com    # forgotten password (asks twice, logs out everywhere)
+
+# Server
+docker compose up -d                    # nginx → gunicorn app + scheduler worker + Postgres 16 + redis
+alembic upgrade head                    # Postgres schema; head = 0020_oss_drop_business
+```
+
+There is **no configured linter/formatter**; match the surrounding style. `pytest` and
+`aiosmtpd` live in `requirements-dev.txt`, not `requirements.txt`.
+
+## Architecture
+
+### The two big files
+- **`app.py`** (~4900 lines, ~127 routes) — the whole Flask web layer: SPA page routes,
+  the `/api/*` JSON API (auth, runs + `/api/status`, `/api/company-brain/*`,
+  `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
+  `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`), the help pages and
+  `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
+  hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
+  `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
+- **`agent_team/config.py`** — the control panel: the org chart (`AGENTS`: ceo →
+  document_analyst / records_manager / research_agent / data_analyst / report_writer /
+  media_producer), the model + provider catalog, report goal templates, product identity,
+  and **every env knob** as a function (`database_url()`, `signup_allowed_emails()`,
+  `fusion_model_cap()` …). `config.load_env()` loads `.env` (no-op when `SKIP_DOTENV=1`);
+  handlers call it per request so a newly added model key applies without a restart.
+
+### The report run
+`orchestrator.py` is the CEO: **PLAN → DELEGATE → SYNTHESIZE**. Each specialist reads
+shared `Memory` (`memory.py`) so it builds on teammates' output; everything streams to
+memory, which the live feed reads. Two rules are enforced outside the LLM:
+- **Trends are deterministic.** `trends.py` computes 环比/同比, streaks and 2σ anomalies
+  in Python and injects them under a verbatim "PRE-COMPUTED … MUST NOT recompute" header.
+- **Every figure is traceable.** `verification.py` requires a 【N】 anchor per number,
+  backed by a 数据来源与核验 source table, with an auto-audit.
+
+### Workflows that share one shape (deterministic engine + one LLM writer)
+Linear workflows (not `Orchestrator` subclasses) that keep their writer out of `AGENTS`,
+inject verbatim 【N】-anchored engine facts the LLM may explain but never recompute, and
+share `workflow_chassis.finish_workflow_run` (branded PDF + run record):
+- **对账** — `settlement_engine` + `settlement_orchestrator` + `settlement_templates`
+  (`templates_platforms/*/pack.yaml`); `/api/recon/*`; `recon.js`.
+- **应收账款 + 催收** — `ar_aging_engine` + `dunning` + `ar_orchestrator` + `ar_templates`
+  (`templates_ar/*`); `/api/ar/*`; `ar.js`. 催收 drafts are **never auto-sent**: only the
+  human `/api/ar/dunning/<id>/send` route reaches 'sent'.
+- **跨境财务 hub** — `crossborder_orchestrator` + `crossborder_adapters` + `threeflow_engine`
+  + `invoice_audit_engine` + `rebate_engine` + `vatexempt_engine`; `/api/crossborder*`;
+  `cross_border.js` + `cb_engine.js` (贸易方式 selector + sub-tabs; 对账/AR re-homed here).
+- **现金位置/资金跑道** — `cash_position_engine` (week-by-week cash roll, crunch alert,
+  max-safe-restock solver) + `cash_position_orchestrator` + `cash_templates`; reads the
+  hub's reconciled outputs via `metrics_store.latest_settlement_summary`. `/api/cash/run`
+  is a real run; `/solve` + `/scenario` are synchronous, no-LLM what-ifs. `cash_position.js`.
+- **跨境市场情报日报** — `market_intel_engine` + `market_intel_orchestrator` +
+  `market_intel_search` (博查 via httpx; Python owns the recency gate — undated or stale
+  results are dropped before the writer). A shared daily collection (`mi_collect`) feeds
+  each account's report (`market_intel`). Off until `MI_ENABLED=1`. `market_intel.js`.
+
+### Models & providers
+`providers.py` → `ModelRouter`: Claude natively (`llm.py`), every other provider through
+one OpenAI-compatible adapter (`openai` SDK), including a tool loop
+(`gateway_chat_with_tools`) used by Agent mode and the report team's file tools. One
+router per run; a `cost_listener` tallies ¥ per call into `runs.total_cost_yuan` (record
+only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown models.
+- Each provider reads its key from `PROVIDERS[...]["env_key"]` — **the name must match
+  exactly** (Qwen = `DASHSCOPE_API_KEY`, Kimi = `MOONSHOT_API_KEY`). Base URLs are
+  overridable with `<PREFIX>_BASE_URL`; mainland-console keys need it (the catalog ships
+  international endpoints).
+- `TEAM_MODEL_PRESET=domestic` moves the team and the utility calls (extraction, audit,
+  fuser, workflow writers) to DeepSeek; the Claude client is built lazily, so no
+  Anthropic key is needed. Per-agent overrides (`memory_store/model_overrides.json`,
+  `config.effective_model`) win over the preset.
+- `LOCAL_MODEL_MODE=1` routes every agent to a local Ollama model (degraded, offline).
+- The OpenAI-compatible adapter strips a leading `<think>…</think>` block.
+
+### Data (the company brain)
+`db.py` + `models.py` (SQLAlchemy) + `metrics_store.py`: every metric from every run is
+persisted per company so later runs compare against history. Fusion data is
+account-owned, not company-scoped. `crypto.py` encrypts uploads, PDFs and Fusion
+content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
+- **SQLite (default, zero-config):** `db.init_db` drops the retired SaaS-era tables and
+  columns (`RETIRED_TABLES` / `RETIRED_COLUMNS`, rebuilding tables with Alembic batch
+  ops), then `create_all`, then adds missing columns. Must run before the first insert.
+- **Postgres:** Alembic only (`migrations/versions/`, head `0020_oss_drop_business`).
+  Migrations use frozen literals, never imports of current constants. 0020's lists must
+  equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
+  SQLite boot path working.
+
+### Accounts
+`customers.py` + the auth routes. The **first** account on an install is the owner;
+after that only emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
+`signup_closed`). `/api/meta` exposes `signup.mode` (`first_owner` / `invite_only` /
+`closed`), never the list. SMS verification is off unless `PHONE_VERIFICATION=1`; with it
+off, `/api/send-code` and `/api/reset-password` return 404 `sms_disabled` and passwords
+are reset with `scripts/reset_password.py`.
+
+### Frontend
+`frontend/` is a vanilla-JS ES-module SPA with no build step: `index.html` + `style.css`
++ `js/` (router and nav in `js/main.js`, every server call in `js/api.js`, shared state in
+`js/state.js`, error catalogue in `js/errors.js`). `js/views/workflow.js` hosts the report
+product's sections as in-page tabs (workbench / report_new / reports / schedule / brain);
+the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-select a tab.
+`landing.js` renders its own nav/footer (`body.landing-mode`).
+
+### Other modules
+`industry_packs.py` + `templates_industry/*/pack.yaml` (per-industry KPI/section packs) ·
+`pdf_report.py` (branded CJK PDF) · `delivery.py` + `scheduler.py` (email / 企业微信 webhook,
+cron in Asia/Shanghai; root `scheduler.py` is the separate worker for docker) ·
+`deliverables.py` + `file_tools.py` (generate / parse files) · `workspace.py` (approved
+folders: a 定时任务's pinned files must be the account's uploads or inside `TANGENT_WORKSPACE_ROOTS`) · `onboarding.py` (the 6-step
+wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `sms.py`.
+
+## Shipped vs planned
+
+Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
+三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
+product scoring); domestic-model mode. Planned (no code yet): Amazon SP-API / TikTok Shop
+connectors (data comes in as uploads today), listing & margin-safe pricing, invoicing,
+选品 scoring, the "Experience Architecture", a setup wizard for keys, an action ledger.
+
+## Conventions & gotchas
+
+- **Tests are hermetic.** `tests/conftest.py` sets `SKIP_DOTENV=1`, scrubs model/
+  delivery/deployment env vars, points `DATA_DIR`/`UPLOAD_DIR`/`OUTPUT_DIR`/`MEMORY_DIR`
+  at a temp root, and fails the run if the checkout's `data/`, `memory_store/`,
+  `uploads/` or `outputs/` change. Never write a test that needs network or a real key.
+- **Never make real model calls while developing**: the local `.env` may hold paid keys.
+  Smoke runs use `SKIP_DOTENV=1` and no keys.
+- Keep `APP_ENV=production` out of a local `.env` — an empty `SECRET_KEY` refuses to boot.
+- Raw run errors reach the user: truncate and escape them, never echo keys.
+- `stopped_budget` is a legacy run status (older versions had a spend budget); keep
+  handling it for old rows, never set it.
+- A merge of this branch into `main` conflicts on CLAUDE.md (deleted there) — keep this file.
+
+## Where to read more
+
+`README.md` (overview, quick start, the 8-stage loop) · `docs/ops.md` (deploy, backup,
+restore, monitoring) · `docs/connector-architecture.md` (planned platform connectors) ·
+`docs/product-brief.md` (positioning) · `CHANGELOG.md` (rendered at `/changelog`).

@@ -1,0 +1,86 @@
+name: regression
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app-tests:
+    name: application tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      # Hermetic: no network, no real model calls, no repository data directory.
+      - name: Run the application test suite
+        run: python -m pytest -q
+      - name: Check frontend module syntax
+        run: |
+          for f in frontend/js/*.js frontend/js/views/*.js; do
+            node --input-type=module --check < "$f" || exit 1
+          done
+
+  evaluator:
+    name: independent evaluator
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The evaluator measures a pinned baseline commit, so it needs full history.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      # The bundled judge, its controls and the Company Lab's own invariants.
+      # The browser dashboard test is not run here (it needs Playwright + Chrome).
+      - name: Evaluator self-tests
+        run: |
+          python -I -B improvement/test_evaluator.py -v
+          python -I -B improvement/test_lab.py -v
+
+  paired-evaluation:
+    name: paired evaluation (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Measure the approved baseline against this checkout
+        run: python -I -B improvement/evaluate.py --candidate WORKTREE --out paired-evaluation.json
+      - name: Upload the evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-evaluation
+          path: paired-evaluation.json
+          if-no-files-found: ignore

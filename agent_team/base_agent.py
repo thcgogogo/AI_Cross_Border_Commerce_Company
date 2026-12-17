@@ -15,7 +15,7 @@ When an agent runs it:
 """
 
 from . import config, deliverables
-from .token_manager import BudgetExceededError
+from .workflow_fusion import step_options
 
 
 class Agent:
@@ -55,13 +55,9 @@ class Agent:
                     # Per-agent output cap (org chart knob): the Report Writer
                     # needs extra room for its mandatory SOURCES_JSON trail.
                     max_tokens=self.cfg.get("max_tokens", 8000),
-                    budget=self.cfg.get("budget", config.AGENT_TEAM_BUDGET),
                     web_search=web_search,
+                    **step_options(self.llm, self.id),
                 )
-        except BudgetExceededError as e:
-            self.memory.log(self.id, f"Token budget reached — stopping before spending more. {e}",
-                            type="warning")
-            raise
         except Exception as e:
             self.memory.log(self.id, f"Hit an error: {e}", type="error")
             raise
@@ -82,11 +78,15 @@ class Agent:
     def _approved_roots(self, out_dir):
         """Directories the LOCAL filesystem tools may touch, by priority:
           1. explicit roots on the run's memory (if a caller set them);
-          2. the workspace module's approved roots — the desktop daemon's set_roots
-             (the user's chosen folders). EMPTY on the cloud server, so a normal cloud
-             run falls through untouched;
-          3. the job out_dir — keeps cloud runs unchanged and sandboxes any filesystem
-             tool to the job folder when nothing else is approved."""
+          2. the workspace module's process-wide roots (workspace.set_roots).
+             Nothing sets them in the server today, so a normal run falls
+             through untouched;
+          3. the job out_dir — sandboxes any filesystem tool to the job folder
+             when nothing else is approved."""
+        if getattr(self.llm, "fusion_enabled", False):
+            # The server may host several users. Global desktop roots carry no
+            # account identity. A council can work only inside this run's folder.
+            return [out_dir]
         getter = getattr(self.memory, "approved_roots", None)
         if callable(getter):
             try:
@@ -148,8 +148,8 @@ class Agent:
             # Same org-chart knob as the plain path (complete_with_tools'
             # default is 12000 — file-building turns run longer).
             max_tokens=self.cfg.get("max_tokens", 12000),
-            budget=self.cfg.get("budget", config.AGENT_TEAM_BUDGET),
             web_search=web_search,
+            **step_options(self.llm, self.id),
         )
 
     # ----------------------------------------------------------------------
@@ -173,10 +173,15 @@ class Agent:
             parts.append(teammate_work)
 
         if "web_search" in (self.cfg.get("tools") or []):
+            today = config.current_date_str()
             parts.append(
-                "\nYou can search the live web to verify facts or pull in current "
-                "information (recent news, prices, today's events) when the task needs it. "
-                "Search when accuracy depends on up-to-date facts; cite what you find."
+                f"\nTODAY'S DATE IS {today} (Asia/Shanghai). You can search the live web to "
+                "verify facts or pull in current information (recent news, prices, today's "
+                "events). When accuracy depends on up-to-date facts, SEARCH — do not answer "
+                "from memory, which is older than today and may be wrong. Bias your queries "
+                f"toward the present (include {today[:7]} or {today[:4]}), cite each fact with "
+                "its source and publication date, and do NOT present clearly dated material "
+                f"(e.g. a {int(today[:4]) - 2} result) as current unless the task is historical."
             )
 
         parts.append(

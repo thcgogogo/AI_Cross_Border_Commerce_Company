@@ -26,9 +26,8 @@ if ROOT not in sys.path:
 
 import app  # noqa: E402 — module-level boot (db.init_db + migrate) is one-time & idempotent
 from agent_team import config, db, metrics_store  # noqa: E402
-from agent_team.customers import CustomerStore  # noqa: E402
 from agent_team.memory import SharedMemory  # noqa: E402
-from agent_team.models import GlossaryTerm, Metric  # noqa: E402
+from agent_team.models import RUN_KIND_IMPORT, GlossaryTerm, Metric, Run  # noqa: E402
 from agent_team.orchestrator import Orchestrator  # noqa: E402
 
 
@@ -58,20 +57,18 @@ class _FakeLLM:
 
 class _FakeRouter:
     """ModelRouter replacement for the import test. It accepts the SAME wiring
-    kwargs the real router gets (token_manager / cost_listener), BILLS every call
-    through the injected cost_listener (the real per-account biller — so the
-    account balance is actually decremented), and returns a canned metrics JSON
-    whose period_label advances each call, so N files yield N distinct periods."""
+    kwargs the real router gets (cost_listener), reports every call through the
+    injected cost_listener (the import job's ¥ tally), and returns a canned metrics
+    JSON whose period_label advances each call, so N files yield N distinct periods."""
 
     PERIODS = ["2026-W21", "2026-W22", "2026-W23", "2026-W24"]
 
-    def __init__(self, token_manager=None, cost_listener=None, **kwargs):
+    def __init__(self, cost_listener=None, **kwargs):
         self.cost_listener = cost_listener
         self.calls = 0
 
     def complete(self, **kwargs):
-        # A chunky-but-affordable call, billed through the real path (decrements
-        # the balance, tallies job cost, would raise BudgetExceededError if spent).
+        # A chunky call, reported through the real path (tallies the job's cost).
         if self.cost_listener:
             self.cost_listener(config.HAIKU, 100_000, 20_000)
         label = self.PERIODS[self.calls % len(self.PERIODS)]
@@ -139,24 +136,16 @@ def test_unknown_term_confirmed_is_remembered_next_run(fresh_db):
 
 
 # ---------------------------------------------------------------------------
-# Test 3 — historical import: 3 files → 3 periods, billed through the real path.
+# Test 3 — historical import: 3 files → 3 periods, cost recorded on the run.
 # ---------------------------------------------------------------------------
-def test_historical_import_creates_periods_and_bills_account(fresh_db, tmp_path, monkeypatch):
+def test_historical_import_creates_periods_and_records_cost(fresh_db, tmp_path, monkeypatch):
     """Importing 3 past spreadsheets creates metrics rows for 3 distinct
-    period_labels and charges/deducts the balance through the existing billing
-    path (CUSTOMERS.record_usage), with the job completing cleanly."""
+    period_labels, tallies the ¥ cost on the job and its run row, and completes
+    cleanly."""
     cid = metrics_store.get_or_create_company("import@corp.com", company_name="ImportCo")
 
-    # A throwaway account store with a comfortable balance (no cutoff expected).
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="Importer", starting_balance=10_000.0,
-                          email="import@corp.com", password="pw")
-    cust = store.find_by_email("import@corp.com")
-    cust_id, start_balance = cust["id"], cust["balance"]
-
-    # Bill against the temp store, and have _run_import_job build our fake router
-    # (with the REAL biller wired in) by leaving llm=None below.
-    monkeypatch.setattr(app, "CUSTOMERS", store)
+    # Have _run_import_job build our fake router (with the job's ¥ tally wired in)
+    # by leaving llm=None below.
     monkeypatch.setattr(app, "ModelRouter", _FakeRouter)
 
     files = [("q1.xlsx", "raw 1"), ("q2.xlsx", "raw 2"), ("q3.xlsx", "raw 3")]
@@ -166,7 +155,7 @@ def test_historical_import_creates_periods_and_bills_account(fresh_db, tmp_path,
         "files": [{"name": n, "status": "pending", "metrics": 0} for n, _ in files],
     }
 
-    app._run_import_job(job, cust_id, cid, files)  # llm=None → builds _FakeRouter
+    app._run_import_job(job, None, cid, files)  # llm=None → builds _FakeRouter
 
     # Three files → three distinct period_labels persisted to the brain.
     with db.session_scope() as s:
@@ -177,12 +166,11 @@ def test_historical_import_creates_periods_and_bills_account(fresh_db, tmp_path,
     assert job["status"] == "done"
     assert job["done"] == 3
 
-    # The account was charged through the real billing path: balance went down,
-    # but stayed positive (we gave it plenty of headroom — no budget cutoff).
+    # The ¥ cost was tallied on the job and recorded on its (hidden) import run.
     assert job["cost"] > 0
-    new_balance = store.get_by_id(cust_id)["balance"]
-    assert new_balance < start_balance
-    assert new_balance > 0
+    with db.session_scope() as s:
+        run = s.query(Run).filter_by(company_id=cid, kind=RUN_KIND_IMPORT).one()
+        assert run.total_cost_yuan > 0
 
 
 # ---------------------------------------------------------------------------

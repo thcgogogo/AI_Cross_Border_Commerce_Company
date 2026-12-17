@@ -16,7 +16,12 @@ Create Date: 2026-06-10
 import sqlalchemy as sa
 from alembic import op
 
-from agent_team.models import FAPIAO_STATUSES, ORDER_STATUSES, ORDER_TYPES, SUB_STATUSES
+# Enum values frozen as they were when this migration was last current (these
+# tables were retired by 0020_oss_drop_business).
+ORDER_TYPES = ("topup", "subscription", "single_report")
+ORDER_STATUSES = ("created", "paid", "failed", "refunded")
+SUB_STATUSES = ("active", "past_due", "canceled")
+FAPIAO_STATUSES = ("requested", "issued", "rejected")
 
 # revision identifiers, used by Alembic.
 revision = "0003_phase9_payments"

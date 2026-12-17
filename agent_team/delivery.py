@@ -25,7 +25,7 @@ import urllib.request
 from email.message import EmailMessage
 from urllib.parse import urlparse
 
-from . import config, crypto, metrics_store, pdf_report
+from . import config, crypto, fusion_tools, metrics_store, pdf_report
 from .models import DELIVERY_FAILED, DELIVERY_SENT
 
 
@@ -71,6 +71,10 @@ def email_settings_from_env():
     }
 
 
+class DeliveryUncertain(str):
+    """The transport may have accepted the message before its acknowledgement was lost."""
+
+
 def send_email(to_addr, subject, body_text, attachment_path=None,
                settings=None, timeout=20):
     """Send one email (optionally with a PDF attachment). Returns (ok, error).
@@ -95,6 +99,7 @@ def send_email(to_addr, subject, body_text, attachment_path=None,
         except OSError:
             pass  # a missing/unreadable PDF must not block the text email
 
+    attempted = False
     try:
         if settings.get("ssl"):
             server = smtplib.SMTP_SSL(settings["host"], settings["port"],
@@ -106,10 +111,14 @@ def send_email(to_addr, subject, body_text, attachment_path=None,
                 server.starttls(context=ssl.create_default_context())
             if settings.get("user"):
                 server.login(settings["user"], settings["password"])
+            attempted = True
             server.send_message(msg)
         return True, None
     except Exception as e:  # noqa: BLE001 — report type only, never the creds/host
-        return False, "SMTP 发送失败：%s" % type(e).__name__
+        reason = "SMTP 发送失败：%s" % type(e).__name__
+        rejected = isinstance(e, (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused,
+                                  smtplib.SMTPDataError))
+        return False, DeliveryUncertain(reason) if attempted and not rejected else reason
 
 
 def send_wechat_webhook(webhook_url, markdown_text, timeout=15):
@@ -132,12 +141,14 @@ def send_wechat_webhook(webhook_url, markdown_text, timeout=15):
         try:
             data = json.loads(raw)
         except ValueError:
-            data = {}
-        if int(data.get("errcode", 0) or 0) == 0:
+            return False, DeliveryUncertain("企业微信没有返回可核实的回执")
+        if not isinstance(data, dict) or "errcode" not in data:
+            return False, DeliveryUncertain("企业微信没有返回可核实的回执")
+        if int(data["errcode"]) == 0:
             return True, None
         return False, "企业微信返回 errcode=%s" % data.get("errcode")
     except Exception as e:  # noqa: BLE001 — type only, never the URL
-        return False, "企业微信发送失败：%s" % type(e).__name__
+        return False, DeliveryUncertain("企业微信发送失败：%s" % type(e).__name__)
 
 
 def send_service_account_template(company_id, template_payload):
@@ -207,7 +218,7 @@ def _deliver_wechat(company_id, company_name, blurb, download_url, view_url=None
 
 def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
                    company_name, recipient_email=None, job_id=None,
-                   download_url=None, log=None):
+                   download_url=None, log=None, occurrence=None):
     """Deliver a finished report over each requested channel, logging one
     deliveries row per channel. Returns a list of per-channel result dicts.
     Best-effort: a channel failure is recorded, never raised."""
@@ -219,9 +230,9 @@ def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
     view_url = report_view_url(run_id) if run_id else None
     blurb = _summary_blurb(report_markdown)
 
-    results = []
-    for raw_ch in (channels or []):
-        ch = (raw_ch or "").strip().lower()
+    def send(ch):
+        attempt = metrics_store.record_delivery(ch or "system", DELIVERY_FAILED,
+            job_id=job_id, run_id=run_id, error=metrics_store.DELIVERY_UNCONFIRMED)
         if ch == "email":
             ok, err = _deliver_email(company_name, blurb, pdf_path,
                                      recipient_email, download_url,
@@ -234,20 +245,33 @@ def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
         else:
             ok, err = False, "未知交付渠道：%s" % (ch or "(空)")
 
-        status = DELIVERY_SENT if ok else DELIVERY_FAILED
-        metrics_store.record_delivery(ch or "system", status, job_id=job_id,
-                                      run_id=run_id, error=(None if ok else err))
+        if isinstance(err, DeliveryUncertain):
+            status, err = "unknown", metrics_store.DELIVERY_UNCONFIRMED
+        else:
+            status = DELIVERY_SENT if ok else DELIVERY_FAILED
+            metrics_store.finish_delivery(attempt, status, err)
+        return json.dumps({"channel": ch, "ok": ok, "status": status, "error": err})
+
+    results = []
+    run = metrics_store.get_run(run_id)
+    if not run or run["company_id"] != company_id:
+        return [{"channel": ch, "ok": False, "status": DELIVERY_FAILED,
+                 "error": "未找到本账户的报告。"} for ch in (channels or [])]
+    key = ("schedule", job_id, occurrence) if occurrence else ("run", run_id)
+    for ch in dict.fromkeys((v or "").strip().lower() for v in (channels or [])):
+        scope = ("report_delivery", company_id, key, ch)
+        try:
+            saved = fusion_tools.execute_once(scope, 0, {"channel": ch}, lambda: send(ch))
+            result = json.loads(saved)
+        except Exception:
+            # A pending claim or a lost acknowledgement can never authorize another send.
+            result = {"channel": ch, "ok": False, "status": "unknown",
+                      "error": metrics_store.DELIVERY_UNCONFIRMED}
         if log:
             try:
                 log("交付[%s]：%s" % (ch or "system",
-                                     "成功" if ok else "失败 - %s" % (err or "")))
+                                     "成功" if result["ok"] else result["error"]))
             except Exception:
                 pass
-        results.append({"channel": ch, "ok": ok, "status": status, "error": err})
+        results.append(result)
     return results
-
-
-# Phase 10 A6 — notify_insufficient_balance (the "余额不足，本次周报未生成"
-# customer notice) was retired here: post-B8 customers have no visible ¥
-# balance, so the copy was machinery, and post-D3 the branch that called it
-# became unreachable. Skips are still recorded via mark_job_run in app.py.

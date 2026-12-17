@@ -18,7 +18,10 @@ Create Date: 2026-06-10
 import sqlalchemy as sa
 from alembic import op
 
-from agent_team.models import LIFECYCLE_KINDS, ONBOARDING_EVENT_KINDS
+# Enum values frozen as they were when this migration was last current
+# (lifecycle_events was retired by 0020_oss_drop_business).
+LIFECYCLE_KINDS = ("welcome", "nudge_day3", "receipt")
+ONBOARDING_EVENT_KINDS = ("started", "completed", "skipped")
 
 # revision identifiers, used by Alembic.
 revision = "0004_phase10_onboarding"

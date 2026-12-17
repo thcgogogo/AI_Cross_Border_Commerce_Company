@@ -1,35 +1,36 @@
-# pyproject.toml — makes the local desktop daemon ("Tangent Agent") installable as
-# a wheel and registers the `tangent-agent` console script. The SERVER deploy still
-# installs via requirements.txt; this is the power-user / packaging path.
+# pyproject.toml — project metadata and tool settings.
 #
-#   pip install -e .          # dev: editable install, then `tangent-agent`
-#   tangent-agent             # boots app.py on 127.0.0.1, tray icon, opens the SPA
+# Tangent AI runs from a source checkout (python app.py, or gunicorn app:app in
+# Docker); it is not published as a package. Install its dependencies with
+#   pip install -r requirements.txt        # runtime
+#   pip install -r requirements-dev.txt    # + tests
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tangent-agent"
+name = "tangent-ai"
 version = "0.1.0"
-description = "Tangent AI — local desktop agent runner (runs the agent team on your own files)"
-requires-python = ">=3.10"
-dependencies = [
-    "flask",
-    "waitress",     # production WSGI server; fork-free (Windows-friendly), unlike gunicorn
-    "pystray",      # the system-tray icon
-    "pillow",       # pystray needs a PIL.Image for the tray glyph
+description = "Open-source, self-hosted framework for a one-person cross-border e-commerce company (Amazon / TikTok sellers)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dynamic = ["dependencies"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Framework :: Flask",
 ]
 
-# The pairing (keyring) and watched-folders (watchdog) workstreams own these; the
-# extra is declared now so `pip install .[desktop]` exists, but this workstream's
-# code never imports them at module top level.
-[project.optional-dependencies]
-desktop = ["keyring", "watchdog"]
+[project.urls]
+Repository = "https://github.com/thcgogogo/AI_Cross_Border_Commerce_Company"
+Issues = "https://github.com/thcgogogo/AI_Cross_Border_Commerce_Company/issues"
 
-[project.scripts]
-tangent-agent = "agent_team.runner:main"
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
 
-[tool.setuptools]
-# v1 runs from a source checkout (app.py + frontend/ live at the repo root). Ship the
-# agent_team packages; the server still uses requirements.txt for the full app deps.
-packages = ["agent_team", "agent_team.runner"]
+[tool.setuptools.packages.find]
+include = ["agent_team*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

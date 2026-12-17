@@ -2,12 +2,11 @@
 // run_feed.js — the shared live "AI 团队工作直播" (plan §3.3), reused by the
 // 生成报告 view and the onboarding wizard's step 4.
 //
-// Customers get the theater, never the machinery (plan §2 rules 1 + 8): the
-// token_manager's lines, the context-block confirmations and the length-ceiling
-// warnings are filtered out. Founder accounts (is_admin) see the raw feed.
+// The feed shows the team's work, not its bookkeeping: context-block
+// confirmations, metric-extraction notes and length-ceiling warnings are
+// filtered out (the server's /api/status does the same; this is belt-and-braces).
 // ===========================================================================
 import * as api from "./api.js";
-import { isAdmin } from "./state.js";
 import { feedRowHTML } from "./components.js";
 
 const MACHINERY_INFO_PREFIXES = [
@@ -19,31 +18,25 @@ const MACHINERY_INFO_PREFIXES = [
   "metric extraction ",
 ];
 
-// The raw budget warning is machinery; customers see a friendly line instead.
-// (The server already filters /api/status for non-admins — Phase 5 A1; this
-// client filter stays as belt-and-braces.)
-const BUDGET_REACHED_PREFIX = "Token budget reached";
-const FRIENDLY_BUDGET_LINE = "已达本次生成上限，本次报告到此为止。";
+// Runs saved by older versions (which had a spend budget) may still carry
+// token_manager lines and this budget notice.
+const LEGACY_BUDGET_PREFIX = "Token budget reached";
 
-export function filterActivity(activity, { admin = isAdmin() } = {}) {
-  if (admin) return activity || [];
+export function filterActivity(activity) {
   const out = [];
   for (const a of activity || []) {
     if (a.agent === "token_manager") continue;
     const msg = String(a.message || "");
     if (a.type === "info" && MACHINERY_INFO_PREFIXES.some((p) => msg.startsWith(p))) continue;
     if (msg.startsWith("Output hit its length ceiling")) continue;
-    if (msg.startsWith(BUDGET_REACHED_PREFIX)) {
-      out.push({ ...a, agent: "system", message: FRIENDLY_BUDGET_LINE });
-      continue;
-    }
+    if (msg.startsWith(LEGACY_BUDGET_PREFIX)) continue;
     out.push(a);
   }
   return out;
 }
 
-export function feedHTML(activity, opts) {
-  return filterActivity(activity, opts).map(feedRowHTML).join("");
+export function feedHTML(activity) {
+  return filterActivity(activity).map(feedRowHTML).join("");
 }
 
 // Poll one job's snapshot every 900ms, repaint `listEl` (filtered, following

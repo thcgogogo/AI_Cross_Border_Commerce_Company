@@ -12,11 +12,10 @@ through the real per-account path (the model call is faked but still meters ¥):
     6. a shared platform template + a per-account 费率 override.
     7. a learned classification reclassifies the same line on the next run.
 
-  Store + web (customer-safe, ownership-enforced, quota-folded):
+  Store + web (customer-safe, ownership-enforced):
     8. one-tap classify writes a learned rule; the next run drops the residual.
     9. a faked-but-billed orchestrator run persists the result + bills the account.
    10. /api/recon/* auth, validation, ownership, classify, ledger, platforms.
-   11. 对账 folds into the report quota (RUN_KIND_RECON counts).
 """
 import csv
 import io
@@ -40,7 +39,7 @@ from agent_team.memory import SharedMemory  # noqa: E402
 from agent_team.models import (  # noqa: E402
     RUN_KIND_RECON, SETTLE_EXC_OPEN, SettlementReport)
 
-PACK = templates.load_pack("微信支付")
+PACK = templates.load_pack("generic")
 
 
 # ---------------------------------------------------------------------------
@@ -64,10 +63,9 @@ def tmp_storage(tmp_path, monkeypatch):
 
 
 def _store(tmp_path, **accounts):
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
+    store = CustomerStore()
     for email, password in accounts.items():
-        store.create_customer([], name=email.split("@")[0], starting_balance=100.0,
-                              email=email, password=password)
+        store.create_account(name=email.split("@")[0], email=email, password=password)
     app.CUSTOMERS = store
     return store
 
@@ -101,9 +99,8 @@ _CN = ("# 对账报告\n\n## 核心结论\n- 应收 ¥300.00【1】，到账 ¥2
 class _FakeRouter:
     """Network-free ModelRouter stand-in; bills through the real per-account path."""
 
-    def __init__(self, token_manager=None, cost_listener=None, **kwargs):
+    def __init__(self, cost_listener=None, **kwargs):
         self.cost_listener = cost_listener
-        self.token_manager = token_manager
 
     def complete(self, **kwargs):
         if self.cost_listener:
@@ -114,12 +111,12 @@ class _FakeRouter:
         return self.complete(**kwargs)
 
 
-# Two clean wechat orders (gross=net, fee 0.6%) settling to one bank credit.
+# Two clean generic orders (gross=net, fee 0.6%) settling to one bank credit.
 _PLAT_CLEAN = [
-    {"交易时间": "2026-06-01", "微信订单号": "WX1", "商户订单号": "M1", "交易状态": "SUCCESS",
-     "订单金额": "100.00", "应结订单金额": "100.00", "手续费": "0.60"},
-    {"交易时间": "2026-06-01", "微信订单号": "WX2", "商户订单号": "M2", "交易状态": "SUCCESS",
-     "订单金额": "200.00", "应结订单金额": "200.00", "手续费": "1.20"},
+    {"交易时间": "2026-06-01", "交易号": "WX1", "商户订单号": "M1", "状态": "SUCCESS",
+     "订单金额": "100.00", "结算金额": "100.00", "手续费": "0.60"},
+    {"交易时间": "2026-06-01", "交易号": "WX2", "商户订单号": "M2", "状态": "SUCCESS",
+     "订单金额": "200.00", "结算金额": "200.00", "手续费": "1.20"},
 ]
 _BANK_CLEAN = [{"交易日期": "2026-06-03", "收入金额": "298.20"}]
 _LEDGER_CLEAN = [{"商户订单号": "M1", "下单时间": "2026-06-01", "订单金额": "100.00"},
@@ -143,10 +140,10 @@ def test_payment_fee_attribution():
 # ---------------------------------------------------------------------------
 def test_cross_period_partial_refund():
     plat = [
-        {"交易时间": "2026-05-20", "商户订单号": "R1", "交易状态": "SUCCESS",
-         "订单金额": "500", "应结订单金额": "500", "手续费": "3"},
-        {"交易时间": "2026-06-10", "商户订单号": "R1", "交易状态": "REFUND",
-         "退款金额": "200", "应结订单金额": "0", "手续费": "0"},
+        {"交易时间": "2026-05-20", "商户订单号": "R1", "状态": "SUCCESS",
+         "订单金额": "500", "结算金额": "500", "手续费": "3"},
+        {"交易时间": "2026-06-10", "商户订单号": "R1", "状态": "REFUND",
+         "退款金额": "200", "结算金额": "0", "手续费": "0"},
     ]
     bank = [{"交易日期": "2026-06-10", "收入金额": "497"},
             {"交易日期": "2026-06-10", "收入金额": "-200"}]
@@ -170,8 +167,8 @@ def test_many_to_one_batch_settlement():
 # (4) Residual 未解释差异
 # ---------------------------------------------------------------------------
 def test_residual_unexplained_surfaces():
-    plat = [{"交易时间": "2026-06-01", "商户订单号": "U1", "交易状态": "SUCCESS",
-             "订单金额": "1000", "应结订单金额": "1000", "手续费": "0"}]
+    plat = [{"交易时间": "2026-06-01", "商户订单号": "U1", "状态": "SUCCESS",
+             "订单金额": "1000", "结算金额": "1000", "手续费": "0"}]
     bank = [{"交易日期": "2026-06-03", "收入金额": "900"}]
     r = _run(plat, bank, [{"商户订单号": "U1", "下单时间": "2026-06-01", "订单金额": "1000"}])
     assert r["summary"]["未解释差异"] == 100.0 and r["summary"]["未解释笔数"] == 1
@@ -185,8 +182,8 @@ def test_residual_unexplained_surfaces():
 # ---------------------------------------------------------------------------
 def test_bridge_balance_self_audit_flags_inconsistent_statement():
     # net != gross − coupon (a 技术服务费 the schema doesn't model) → bridge must FLAG.
-    plat = [{"交易时间": "2026-06-01", "商户订单号": "B1", "交易状态": "SUCCESS",
-             "订单金额": "1000", "应结订单金额": "950", "手续费": "0", "代金券金额": "0"}]
+    plat = [{"交易时间": "2026-06-01", "商户订单号": "B1", "状态": "SUCCESS",
+             "订单金额": "1000", "结算金额": "950", "手续费": "0", "代金券金额": "0"}]
     r = _run(plat, [{"交易日期": "2026-06-03", "收入金额": "950"}], [])
     assert r["bridge"]["ok"] is False and r["bridge"]["imbalance"] == 50.0
 
@@ -196,12 +193,12 @@ def test_bridge_balance_self_audit_flags_inconsistent_statement():
 # ---------------------------------------------------------------------------
 def test_shared_template_and_per_account_override():
     # No 手续费 column → fee is estimated from the (overridable) 费率.
-    plat = [{"交易时间": "2026-06-01", "商户订单号": "O1", "交易状态": "SUCCESS",
-             "订单金额": "1000", "应结订单金额": "1000"}]
+    plat = [{"交易时间": "2026-06-01", "商户订单号": "O1", "状态": "SUCCESS",
+             "订单金额": "1000", "结算金额": "1000"}]
     base = eng.reconcile_records({"platform": plat, "bank": [], "ledger": []}, PACK)
     over = eng.reconcile_records({"platform": plat, "bank": [], "ledger": []},
                                  templates.apply_overrides(PACK, {"fee_rate": 0.01}))
-    assert base["summary"]["总手续费"] == 6.0          # default 0.6%
+    assert base["summary"]["总手续费"] == 0.0          # generic pack: no default 费率
     assert over["summary"]["总手续费"] == 10.0          # account override 1.0%
 
 
@@ -209,8 +206,8 @@ def test_shared_template_and_per_account_override():
 # (7) Learned-classification reuse (engine level)
 # ---------------------------------------------------------------------------
 def test_learned_classification_reclassifies_next_run():
-    plat = [{"交易时间": "2026-06-01", "商户订单号": "K1", "交易状态": "SUCCESS",
-             "订单金额": "300", "应结订单金额": "300", "手续费": "0"}]
+    plat = [{"交易时间": "2026-06-01", "商户订单号": "K1", "状态": "SUCCESS",
+             "订单金额": "300", "结算金额": "300", "手续费": "0"}]
     bank = [{"交易日期": "2026-06-03", "收入金额": "300"}]
     ledger = [{"商户订单号": "K1", "下单时间": "2026-06-01", "订单金额": "300"},
               {"商户订单号": "K9", "下单时间": "2026-06-01", "订单金额": "50"}]
@@ -230,13 +227,13 @@ def test_learned_classification_reclassifies_next_run():
 def test_classify_writes_learned_rule_and_persists(fresh_db, tmp_path):
     cid = metrics_store.get_or_create_company("boss@corp.com", company_name="Acme")
     run_id = metrics_store.create_run(cid, "对账 2026-06", kind=RUN_KIND_RECON)
-    plat = [{"交易时间": "2026-06-01", "商户订单号": "K1", "交易状态": "SUCCESS",
-             "订单金额": "300", "应结订单金额": "300", "手续费": "0"}]
+    plat = [{"交易时间": "2026-06-01", "商户订单号": "K1", "状态": "SUCCESS",
+             "订单金额": "300", "结算金额": "300", "手续费": "0"}]
     bank = [{"交易日期": "2026-06-03", "收入金额": "300"}]
     ledger = [{"商户订单号": "K1", "下单时间": "2026-06-01", "订单金额": "300"},
               {"商户订单号": "K9", "下单时间": "2026-06-01", "订单金额": "50"}]
     result = _run(plat, bank, ledger)
-    metrics_store.save_settlement_report(cid, run_id, result, platform="wechat_pay")
+    metrics_store.save_settlement_report(cid, run_id, result, platform="generic")
 
     excs = metrics_store.list_settlement_exceptions(cid, run_id, status=SETTLE_EXC_OPEN)
     k9 = [e for e in excs if e["ledger_ref"] == "K9"][0]
@@ -255,10 +252,10 @@ def test_classify_writes_learned_rule_and_persists(fresh_db, tmp_path):
 # ---------------------------------------------------------------------------
 def test_duplicate_order_number_matches_on_amount():
     plat = [  # same 商户订单号, different amounts — the first is NOT the ledger's match
-        {"交易时间": "2026-06-01", "商户订单号": "D1", "交易状态": "SUCCESS",
-         "订单金额": "200", "应结订单金额": "200", "手续费": "0"},
-        {"交易时间": "2026-06-01", "商户订单号": "D1", "交易状态": "SUCCESS",
-         "订单金额": "100", "应结订单金额": "100", "手续费": "0"},
+        {"交易时间": "2026-06-01", "商户订单号": "D1", "状态": "SUCCESS",
+         "订单金额": "200", "结算金额": "200", "手续费": "0"},
+        {"交易时间": "2026-06-01", "商户订单号": "D1", "状态": "SUCCESS",
+         "订单金额": "100", "结算金额": "100", "手续费": "0"},
     ]
     r = _run(plat, [{"交易日期": "2026-06-03", "收入金额": "300"}],
              [{"商户订单号": "D1", "下单时间": "2026-06-01", "订单金额": "100"}])
@@ -273,20 +270,20 @@ def test_save_settlement_report_preserves_created_at(fresh_db):
     cid = metrics_store.get_or_create_company("boss@corp.com")
     run_id = metrics_store.create_run(cid, "对账", kind=RUN_KIND_RECON)
     result = _run(_PLAT_CLEAN, _BANK_CLEAN, _LEDGER_CLEAN)
-    metrics_store.save_settlement_report(cid, run_id, result, platform="wechat_pay")
+    metrics_store.save_settlement_report(cid, run_id, result, platform="generic")
     # Backdate the row, then re-save — created_at must NOT jump to "now".
     with db.session_scope() as s:
         s.query(SettlementReport).filter_by(company_id=cid, run_id=run_id).one() \
             .created_at = datetime(2020, 1, 1)
     old = metrics_store.get_settlement_report(cid, run_id)["created_at"]
-    metrics_store.save_settlement_report(cid, run_id, result, platform="wechat_pay")
+    metrics_store.save_settlement_report(cid, run_id, result, platform="generic")
     assert metrics_store.get_settlement_report(cid, run_id)["created_at"] == old
 
 
 # ---------------------------------------------------------------------------
-# (9) A faked-but-billed orchestrator run persists + bills
+# (9) A faked orchestrator run persists and records its ¥ cost
 # ---------------------------------------------------------------------------
-def test_orchestrator_run_persists_and_bills(fresh_db, tmp_storage, tmp_path, monkeypatch):
+def test_orchestrator_run_persists_and_records_cost(fresh_db, tmp_storage, tmp_path, monkeypatch):
     store = _store(tmp_path, **{"boss@corp.com": "pw1"})
     acct_id = store.find_by_email("boss@corp.com")["id"]
     cid = metrics_store.get_or_create_company("boss@corp.com", company_name="Acme")
@@ -294,7 +291,7 @@ def test_orchestrator_run_persists_and_bills(fresh_db, tmp_storage, tmp_path, mo
 
     files = {
         "platform": (str(_write(tmp_path, "wx.csv",
-                     ["交易时间", "微信订单号", "商户订单号", "交易状态", "订单金额", "应结订单金额", "手续费"],
+                     ["交易时间", "交易号", "商户订单号", "状态", "订单金额", "结算金额", "手续费"],
                      [["2026-06-01", "WX1", "M1", "SUCCESS", "100.00", "100.00", "0.60"],
                       ["2026-06-01", "WX2", "M2", "SUCCESS", "200.00", "200.00", "1.20"]])), "wx.csv"),
         "bank": (str(_write(tmp_path, "bank.csv", ["交易日期", "收入金额"],
@@ -304,9 +301,7 @@ def test_orchestrator_run_persists_and_bills(fresh_db, tmp_storage, tmp_path, mo
     }
     mem = SharedMemory("jobrecon", store_dir=str(tmp_path / "mem"), goal="对账 2026-06")
     settlement_orchestrator.SettlementOrchestrator(
-        mem, files, platform_key="微信支付", period_label="2026-06",
-        token_manager=app.TOKENS,
-        cost_listener=app._make_biller(acct_id, run_kind=RUN_KIND_RECON),
+        mem, files, platform_key="generic", period_label="2026-06",
         llm=_FakeRouter(), company_id=cid, run_id=run_id, account_id=acct_id).run()
 
     snap = mem.snapshot()
@@ -314,9 +309,7 @@ def test_orchestrator_run_persists_and_bills(fresh_db, tmp_storage, tmp_path, mo
     rep = metrics_store.get_settlement_report(cid, run_id)
     assert rep["summary"]["应收"] == 300.0 and rep["bridge_ok"] is True
     assert metrics_store.get_run(run_id)["status"] == "succeeded"
-    assert metrics_store.get_run(run_id)["total_cost_yuan"] > 0      # billed
-    # FREE account (balance-gated): the fake call decremented the demo balance.
-    assert app.CUSTOMERS.find_by_email("boss@corp.com")["balance"] < 100.0
+    assert metrics_store.get_run(run_id)["total_cost_yuan"] > 0      # cost recorded
 
 
 def _write(tmp_path, name, header, rows):
@@ -331,36 +324,36 @@ def _write(tmp_path, name, header, rows):
 def test_recon_run_requires_login(fresh_db, tmp_path):
     _store(tmp_path)
     client = app.app.test_client()
-    r = client.post("/api/recon/run", data={"platform_key": "微信支付"})
+    r = client.post("/api/recon/run", data={"platform_key": "generic"})
     assert r.status_code == 401
 
 
 def test_recon_run_rejects_missing_files(fresh_db, tmp_storage, tmp_path):
     store = _store(tmp_path, **{"a@corp.com": "pw"})
     client = _login(store, "a@corp.com")
-    r = client.post("/api/recon/run", data={"platform_key": "微信支付"},
+    r = client.post("/api/recon/run", data={"platform_key": "generic"},
                     content_type="multipart/form-data")
     assert r.status_code == 400
 
 
-def test_recon_platforms_lists_wechat(fresh_db, tmp_path):
+def test_recon_platforms_lists_generic(fresh_db, tmp_path):
     store = _store(tmp_path, **{"a@corp.com": "pw"})
     client = _login(store, "a@corp.com")
     keys = [p["key"] for p in client.get("/api/recon/platforms").get_json()["platforms"]]
-    assert "wechat_pay" in keys
+    assert "generic" in keys
     assert app.app.test_client().get("/api/recon/platforms").status_code == 401
 
 
 def _seed_report(cid, account_id=None):
     run_id = metrics_store.create_run(cid, "对账", kind=RUN_KIND_RECON)
     result = _run(
-        [{"交易时间": "2026-06-01", "商户订单号": "U1", "交易状态": "SUCCESS",
-          "订单金额": "1000", "应结订单金额": "1000", "手续费": "0"}],
+        [{"交易时间": "2026-06-01", "商户订单号": "U1", "状态": "SUCCESS",
+          "订单金额": "1000", "结算金额": "1000", "手续费": "0"}],
         [{"交易日期": "2026-06-03", "收入金额": "900"}],
         [{"商户订单号": "U1", "下单时间": "2026-06-01", "订单金额": "1000"},
          {"商户订单号": "U9", "下单时间": "2026-06-01", "订单金额": "40"}])
     metrics_store.save_settlement_report(cid, run_id, result, account_id=account_id,
-                                         platform="wechat_pay")
+                                         platform="generic")
     return run_id
 
 
@@ -404,19 +397,6 @@ def test_recon_worklist_classify_and_ledger(fresh_db, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# (11) 对账 folds into the report quota
-# ---------------------------------------------------------------------------
-def test_recon_folds_into_report_quota(fresh_db, monkeypatch):
-    monkeypatch.setenv("REPORT_QUOTA_ENABLED", "1")
-    cid = metrics_store.get_or_create_company("boss@corp.com")
-    metrics_store.create_run(cid, "经营周报")                       # a report run
-    metrics_store.create_run(cid, "对账", kind=RUN_KIND_RECON)      # a recon run
-    # Both count against the shared monthly quota (the QUOTA_RUN_KINDS fold).
-    assert metrics_store.count_runs_this_month(cid) == 2
-    assert metrics_store.count_runs_total(cid) == 2
-
-
-# ---------------------------------------------------------------------------
 # (12) Full threaded run via the HTTP endpoint (faked router), then result
 # ---------------------------------------------------------------------------
 def test_full_recon_run_via_client(fresh_db, tmp_storage, tmp_path, monkeypatch):
@@ -425,9 +405,9 @@ def test_full_recon_run_via_client(fresh_db, tmp_storage, tmp_path, monkeypatch)
     client = _login(store, "boss@corp.com")
 
     data = {
-        "platform_key": "微信支付", "period": "2026-06",
+        "platform_key": "generic", "period": "2026-06",
         "platform_file": (io.BytesIO(_csv_bytes(
-            ["交易时间", "微信订单号", "商户订单号", "交易状态", "订单金额", "应结订单金额", "手续费"],
+            ["交易时间", "交易号", "商户订单号", "状态", "订单金额", "结算金额", "手续费"],
             [["2026-06-01", "WX1", "M1", "SUCCESS", "100.00", "100.00", "0.60"],
              ["2026-06-01", "WX2", "M2", "SUCCESS", "200.00", "200.00", "1.20"]])), "wx.csv"),
         "bank_file": (io.BytesIO(_csv_bytes(["交易日期", "收入金额"],

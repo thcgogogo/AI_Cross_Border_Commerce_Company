@@ -214,6 +214,7 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
     coupon = sum((p.get("coupon_amount") or _ZERO for p in success), _ZERO)      # 优惠
     fee_total = sum((p["_fee"] for p in success), _ZERO)                          # 手续费
     commission = sum((p.get("commission") or _ZERO for p in success), _ZERO)     # 佣金
+    n_commission = sum(1 for p in success if (p.get("commission") or _ZERO))      # 计佣笔数
     refund_total = sum((p.get("refund_amount") or _ZERO for p in refunds), _ZERO)  # 退款
     net_stated = sum((p.get("net_amount") or _ZERO for p in success), _ZERO)     # Σ应结金额
     settled = net_stated - fee_total - refund_total - commission                 # 实收(应结净额)
@@ -262,7 +263,7 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
     attributions = _build_attributions(
         rules, fee_total, len(success), refund_total, len(refunds),
         in_transit_lag, len(in_transit_orders), withdraw_diff,
-        commission=commission, n_commission=len(success),
+        commission=commission, n_commission=n_commission,
         reserve=reserve_amount, n_reserve=reserve_count, fx_spread=fx_spread)
 
     # --- Bridge-balance self-audit (pure Python; independent of the residual) ---
@@ -301,13 +302,15 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
     # A compact per-order list (success orders only), persisted in the result blob for
     # DOWNSTREAM 跨境财务 sub-tabs to read (三流合一 imports the 订单 leg from here so the
     # seller needn't re-upload). NOT exposed in the customer-safe recon payload
-    # (_settlement_report_to_dict selects keys), and capped so a huge run can't bloat it.
+    # (_settlement_report_to_dict selects keys). Every success order is handed off:
+    # a previous 5,000-row cap silently dropped orders and made a downstream 三流合一
+    # report under-count a growing seller's 交易数.
     orders_out = [{
         "ref": (p.get("merchant_order_no") or p.get("platform_txn_no") or ""),
         "amount": _f2(p.get("gross_amount") or _ZERO),
         "net": _f2(p.get("_net_settle") or _ZERO),
         "date": (p["event_time"].isoformat() if p.get("event_time") else ""),
-    } for p in success[:5000] if (p.get("merchant_order_no") or p.get("platform_txn_no"))]
+    } for p in success if (p.get("merchant_order_no") or p.get("platform_txn_no"))]
 
     return {
         "summary": summary,
@@ -334,6 +337,8 @@ def _match_orders(ledger, platform_orders, tol):
             by_key.setdefault(k, []).append(p)
     matched, partial, unmatched_ours, unmatched_theirs = [], [], [], []
     ledger_keys = set()  # built in this single pass; used by the theirs-only check below
+    consumed = set()     # ids of platform orders already claimed — L1 is 1:1, so a repeated
+                         # 订单号 (split shipment / re-export) can't double-count one order
     for lg in ledger:
         k = lg.get("merchant_order_no") or lg.get("platform_txn_no")
         if k:
@@ -342,12 +347,19 @@ def _match_orders(ledger, platform_orders, tol):
         if not cands:
             unmatched_ours.append(lg)
             continue
-        # Prefer the candidate whose amount matches (a 订单号 can repeat — a refund row
+        # Each platform order matches at most ONE ledger row. Among the not-yet-claimed
+        # candidates, prefer one whose amount matches (a 订单号 can repeat — a refund row
         # alongside the success row, or a corrected amount) before falling back to the
-        # first, so a duplicate key doesn't mislabel a real match as 部分匹配.
+        # first, so a duplicate key neither mislabels a real match as 部分匹配 nor inflates
+        # 已匹配 by claiming the same platform order twice.
         gl = lg.get("gross_amount") or _ZERO
-        p = next((c for c in cands if _amt_match(gl, c.get("gross_amount") or _ZERO, tol)),
-                 cands[0])
+        avail = [c for c in cands if id(c) not in consumed]
+        if not avail:
+            unmatched_ours.append(lg)  # all platform orders for this key already claimed
+            continue
+        p = next((c for c in avail if _amt_match(gl, c.get("gross_amount") or _ZERO, tol)),
+                 avail[0])
+        consumed.add(id(p))
         if _amt_match(gl, p.get("gross_amount") or _ZERO, tol):
             matched.append((lg, p))
         else:
@@ -419,12 +431,21 @@ def _build_exceptions(l1, l3, in_transit_orders, unexplained_amount, tol):
     summarized) so the worklist isn't noisy and the headline ties to one line."""
     exc = []
 
+    def evidence(txn, field):
+        # row_id is the one-based normalized record index. In particular, the Amazon
+        # adapter groups multiple export lines into one normalized order.
+        return {"role": txn["source"], "record": txn.get("row_id"),
+                "file": txn.get("source_file") or "", "field": field,
+                "value": f"{txn.get(field) or _ZERO:.2f}",
+                "date": txn["event_time"].isoformat() if txn.get("event_time") else None,
+                "currency": txn.get("currency") or None}
+
     def _ex(layer, bucket, amount, cause, *, platform_ref="", bank_ref="",
-            ledger_ref="", detail=""):
+            ledger_ref="", detail="", sources=()):
         exc.append({
             "layer": layer, "bucket": bucket, "amount": _f2(amount), "cause": cause,
             "platform_ref": platform_ref, "bank_ref": bank_ref, "ledger_ref": ledger_ref,
-            "detail": detail,
+            "detail": detail, "sources": list(sources),
         })
 
     transit_ids = {id(p) for p in in_transit_orders}
@@ -432,18 +453,19 @@ def _build_exceptions(l1, l3, in_transit_orders, unexplained_amount, tol):
     for lg in l1["unmatched_ours"]:
         _ex("L1", "单边挂账(本方)", lg.get("gross_amount") or _ZERO, CAUSE_UNEXPLAINED,
             ledger_ref=lg.get("merchant_order_no") or "",
-            detail="账本有此订单，平台结算单中未找到")
+            detail="账本有此订单，平台结算单中未找到", sources=[evidence(lg, "gross_amount")])
     for p in l1["unmatched_theirs"]:
         cause = CAUSE_IN_TRANSIT if id(p) in transit_ids else CAUSE_UNEXPLAINED
         _ex("L1", "单边挂账(对方)", p.get("net_amount") or _ZERO, cause,
             platform_ref=p.get("merchant_order_no") or p.get("platform_txn_no") or "",
-            detail="平台结算单有此订单，账本中未找到")
+            detail="平台结算单有此订单，账本中未找到", sources=[evidence(p, "net_amount")])
     for lg, p in l1["partial"]:
         diff = (lg.get("gross_amount") or _ZERO) - (p.get("gross_amount") or _ZERO)
         _ex("L1", "部分匹配", diff, CAUSE_UNEXPLAINED,
             ledger_ref=lg.get("merchant_order_no") or "",
             platform_ref=p.get("merchant_order_no") or "",
-            detail="订单号匹配但金额不一致")
+            detail="订单号匹配但金额不一致",
+            sources=[evidence(lg, "gross_amount"), evidence(p, "gross_amount")])
 
     # L3: one residual line equal to the headline 未解释差异 (= Σ未匹配批次 − Σ未匹配到账).
     if abs(unexplained_amount) > tol:
@@ -613,7 +635,11 @@ def _read_table(path):
                 df = pd.read_csv(plain, dtype=str)
         except Exception as e:  # noqa: BLE001 — surface a clean Chinese error
             raise ValueError(f"无法识别上传文件「{path}」：{type(e).__name__}") from e
-    df = df.where(df.notna(), None)
+    # pandas 3 keeps missing string cells as NaN even after where(..., None); a
+    # blank 综服平台登记 cell then became the literal string "nan". Read blanks
+    # as empty strings (the documented str-value contract) so every engine's
+    # _clean/_money/_parse_date helper sees a blank, not a fake token.
+    df = df.fillna("")
     return df.to_dict("records")
 
 

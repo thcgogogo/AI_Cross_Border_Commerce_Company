@@ -7,10 +7,9 @@ pin down the backend/server-side part of its acceptance criteria:
      (js/main.js), and none of the old "AI model platform" hero copy (Get API
      Key / One API key for every model) — the shell must not resurrect the
      machinery pitch for customers.
-  2. The SPA path router (§5): /new /reports /reports/<id> /schedule /brain
-     /account and the founder pages serve the same shell to a logged-in
-     session, and 302 logged-out visitors to /login — the /company-brain
-     pattern, extended to the new IA.
+  2. The SPA path router (§5): /workflow /new /reports /reports/<id> /schedule
+     /brain serve the same shell to a logged-in session, and 302 logged-out
+     visitors to /login — the /company-brain pattern, extended to the new IA.
   3. Unknown /founder/* pages 404 instead of silently serving the shell.
 
 Same isolation pattern as the other redesign suites: a fresh CustomerStore
@@ -35,9 +34,8 @@ def logged_in_client(tmp_path):
     """A test client with a fresh account's session cookie established, on a
     throwaway SQLite DB (same isolation pattern as the Phase 1 suite)."""
     db.init_db(str(tmp_path / "phase2.db"))
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="boss", starting_balance=100.0,
-                          email="boss@corp.com", password="password1")
+    store = CustomerStore()
+    store.create_account(name="boss", email="boss@corp.com", password="password1")
     app.CUSTOMERS = store
     client = app.app.test_client()
     with client.session_transaction() as sess:
@@ -64,9 +62,7 @@ def test_root_serves_chinese_module_shell():
 # ---------------------------------------------------------------------------
 # 2. SPA paths: logged-out → /login, logged-in → the shell
 # ---------------------------------------------------------------------------
-SPA_PATHS = ["/new", "/reports", "/reports/7", "/schedule", "/brain", "/account",
-             "/founder/team", "/founder/costs", "/founder/models",
-             "/founder/fusion", "/founder/api"]
+SPA_PATHS = ["/workflow", "/new", "/reports", "/reports/7", "/schedule", "/brain"]
 
 
 @pytest.mark.parametrize("path", SPA_PATHS)
@@ -87,5 +83,3 @@ def test_spa_paths_serve_shell_to_logged_in_session(logged_in_client):
 # ---------------------------------------------------------------------------
 # 3. Unknown founder pages 404 (no silent shell for arbitrary paths)
 # ---------------------------------------------------------------------------
-def test_unknown_founder_page_404s(logged_in_client):
-    assert logged_in_client.get("/founder/nonsense").status_code == 404

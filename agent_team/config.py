@@ -30,6 +30,13 @@ HAIKU = "claude-haiku-4-5"
 # Elevate the planner/writer to "deepseek-v4-pro" per-agent if you want more.
 DOMESTIC_MODEL = "deepseek-v4-flash"
 
+# DeepSeek can't reach the live web, so an agent whose JOB is internet research must
+# not be clamped to DOMESTIC_MODEL under the domestic preset — it would silently stop
+# searching. Qwen Plus is the value pick that CAN search (DashScope enable_search, a
+# funded mainland endpoint). effective_model() routes requires_web_search agents here
+# when the domestic model can't search. Override with DOMESTIC_WEB_SEARCH_MODEL.
+DOMESTIC_WEB_SEARCH_MODEL = "qwen-plus"
+
 # Which models support "adaptive thinking" + the "effort" dial.
 # The LLM wrapper uses this so switching a worker to HAIKU never crashes. These are
 # Anthropic-only features, so the set lists only Claude model ids — other providers
@@ -107,15 +114,10 @@ def provider_base_url(provider_id):
 # app shows money to customers in Chinese Yuan (¥). We convert at one rate.
 # ---------------------------------------------------------------------------
 # US$ -> ¥ conversion. One knob: change it and every ¥ figure in the app follows
-# (budgets, balances, per-call charges, the Token Manager, the Models page).
+# (the cost recorded on each run and each Fusion reply, the Models page).
 USD_TO_CNY = 7.2
 CURRENCY = "CNY"
 CURRENCY_SYMBOL = "¥"
-
-# A new account's starting demo credit, in ¥. Generous on purpose so a customer
-# can run the team / Fusion a few times and watch their balance draw down.
-START_BALANCE_CNY = 200.0
-
 
 def usd_to_cny(usd):
     """Convert a US$ amount to ¥ at the app's single configured rate."""
@@ -132,7 +134,7 @@ def cost_usd(model_id, input_tokens, output_tokens):
 
 
 def cost_cny(model_id, input_tokens, output_tokens):
-    """¥ cost of a text call — what the app actually bills to budgets/balances."""
+    """¥ cost of a text call at catalog prices (0 for a model not in the catalog)."""
     return usd_to_cny(cost_usd(model_id, input_tokens, output_tokens))
 
 
@@ -154,6 +156,37 @@ _TRUE = ("1", "true", "yes", "on")
 def _env(name):
     """A stripped env var, or "" if unset/blank."""
     return (os.environ.get(name) or "").strip()
+
+
+# The repository root (the parent of this package): where .env, data/, uploads/,
+# outputs/ and memory_store/ live unless the env moves them.
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_env():
+    """Load <project root>/.env into the process environment.
+
+    override=True makes the file win over a stale value in your shell (a common
+    cause of "401 invalid key"). Called once at boot and again by the handlers that
+    want a freshly added provider key to apply without a restart.
+
+    A no-op when SKIP_DOTENV=1: the test suite and smoke runs set it, so the real
+    keys in a developer's .env can never reach them. Returns True if a file was
+    loaded."""
+    if _env("SKIP_DOTENV").lower() in _TRUE:
+        return False
+    from dotenv import load_dotenv  # lazy: keeps config importable on its own
+    return load_dotenv(os.path.join(PROJECT_ROOT, ".env"), override=True)
+
+
+def data_path(env_name, default_rel):
+    """An absolute directory: $<env_name> when set, else <project root>/<default_rel>.
+
+    The app's on-disk state lives in four of these — DATA_DIR (data/: the SQLite DB,
+    uploaded batches, PDFs, attachments), UPLOAD_DIR (uploads/), OUTPUT_DIR
+    (outputs/) and MEMORY_DIR (memory_store/) — so tests, smoke runs and containers
+    can move all of it out of the source tree."""
+    return os.path.abspath(_env(env_name) or os.path.join(PROJECT_ROOT, default_rel))
 
 
 def database_url():
@@ -181,14 +214,6 @@ def secret_key():
     FLASK_SECRET_KEY), or None. In production app.py REQUIRES one; in dev it
     falls back to a persisted random key so logins survive a restart."""
     return _env("SECRET_KEY") or _env("FLASK_SECRET_KEY") or None
-
-
-def analytics_ip_salt():
-    """Salt for hashing client IPs in the founder-only analytics `events` table — IPs
-    are NEVER stored raw. ANALYTICS_IP_SALT env wins (so it can be rotated without
-    touching the session secret); else derived from SECRET_KEY; else a fixed dev
-    default (local dev IPs aren't sensitive)."""
-    return _env("ANALYTICS_IP_SALT") or secret_key() or "tangent-dev-analytics-salt"
 
 
 def sentry_dsn():
@@ -223,86 +248,9 @@ HEARTBEAT_STALE_SECS = 120
 # ===========================================================================
 # SECURITY & ABUSE HARDENING (Phase 8)
 # ===========================================================================
-# China launch makes phone verification the norm and abuse of OUR upstream API
-# keys the top financial risk. Everything below is read from the environment; the
-# helpers return safe, dev-friendly defaults so local `python app.py` keeps
-# working with zero extra config (SMS prints to the console, encryption is off,
-# rate limits use in-process memory).
-
-def _env_float(name, default):
-    """A float env var, falling back to `default` when unset or unparseable."""
-    raw = _env(name)
-    if not raw:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
-def _env_int(name, default):
-    """An int env var, falling back to `default` when unset or unparseable."""
-    raw = _env(name)
-    if not raw:
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        return default
-
-
-# ---- Platform spend circuit breaker --------------------------------------
-# Rolling ¥ we spend on UPSTREAM provider keys. 0 (the default) disables a cap so
-# dev/tests never trip it; set a real ceiling in production to bound a runaway bill.
-def platform_hourly_cap_yuan():
-    """¥ ceiling on platform-wide upstream spend per hour (0 = no cap)."""
-    return _env_float("PLATFORM_HOURLY_CAP_YUAN", 0.0)
-
-
-def platform_daily_cap_yuan():
-    """¥ ceiling on platform-wide upstream spend per day (0 = no cap)."""
-    return _env_float("PLATFORM_DAILY_CAP_YUAN", 0.0)
-
-
-# A single account can spend at most this much ¥/day on upstream calls before its
-# new runs are refused (its own balance still applies independently). Overridable
-# per account via accounts.daily_cap_yuan. 0 disables the per-account day cap.
-ACCOUNT_DAILY_CAP_YUAN_DEFAULT = 200.0
-
-
-def account_daily_cap_yuan():
-    """Default per-account daily ¥ cap (accounts.daily_cap_yuan overrides per row)."""
-    return _env_float("ACCOUNT_DAILY_CAP_YUAN", ACCOUNT_DAILY_CAP_YUAN_DEFAULT)
-
-
-# Phase 11 — a paired desktop device gets its OWN daily ¥ sub-cap, the tighter of a
-# fraction of the account's daily cap and a flat ceiling (locked 2026-06-15). Cheap
-# insurance: a stolen device token can't drain the whole account wallet. Tunable.
-DEVICE_DAILY_CAP_FRACTION = _env_float("DEVICE_DAILY_CAP_FRACTION", 0.3)
-DEVICE_DAILY_CAP_MAX_YUAN = _env_float("DEVICE_DAILY_CAP_MAX_YUAN", 20.0)
-
-
-def admin_alert_webhook():
-    """A webhook URL the circuit breaker POSTs to when it trips (e.g. a 企业微信
-    群机器人), or None. The admin email list reuses ADMIN_EMAILS."""
-    return _env("ADMIN_ALERT_WEBHOOK") or None
-
-
-def admin_emails():
-    """The founder allow-list from ADMIN_EMAILS (comma/semicolon/whitespace
-    separated), lower-cased, or [] when unset. Used both to gate the admin pages
-    and to address circuit-breaker alert emails. Read fresh so .env edits apply."""
-    raw = _env("ADMIN_EMAILS")
-    if not raw:
-        return []
-    parts = raw.replace(";", ",").replace("\n", ",").split(",")
-    seen, out = set(), []
-    for p in parts:
-        e = p.strip().lower()
-        if e and e not in seen:
-            seen.add(e)
-            out.append(e)
-    return out
+# Everything below is read from the environment; the helpers return safe,
+# dev-friendly defaults so local `python app.py` keeps working with zero extra
+# config (SMS is off, encryption is off, rate limits use in-process memory).
 
 
 # ---- Phone (SMS) verification ---------------------------------------------
@@ -400,53 +348,12 @@ def _env_int(name, default):
         return default
 
 
-# ---- Public (anonymous) Fusion — cost/abuse ceilings -----------------------
-# The landing-page Fusion chat is anonymous (no login), so the SERVER pays for every
-# model call on its own keys. These caps + the per-IP rate limit + the platform spend
-# breaker are the only things between "free demo" and a runaway bill. Keep them tight.
-def fusion_rate_limit():
-    """Per-IP limit on the public Fusion chat. Tight by default — it spends real
-    money on our keys with no login. (Behind a proxy, set TRUST_PROXY so this keys
-    on the real client, not the proxy.)"""
-    return _env("FUSION_RATE_LIMIT") or "10 per hour"
-
-
-def fusion_anon_max_models():
-    """Max models fused per anonymous run (bounds the fan-out cost)."""
-    return _env_int("FUSION_ANON_MAX_MODELS", 3) or 3
-
-
-def fusion_anon_max_tokens():
-    """Max output tokens per candidate answer for an anonymous run."""
-    return _env_int("FUSION_ANON_MAX_TOKENS", 800) or 800
-
-
-def fusion_anon_max_history_msgs():
-    """Most recent conversation turns forwarded to the models (older are dropped)."""
-    return _env_int("FUSION_ANON_MAX_HISTORY_MSGS", 12) or 12
-
-
-def fusion_anon_max_chars():
-    """Total conversation characters forwarded (bounds input cost on long chats)."""
-    return _env_int("FUSION_ANON_MAX_CHARS", 12000) or 12000
-
-
-# ---- Signed-in Fusion — free, multi-turn, per-conversation memory ----------
-# The logged-in chatbot bills COGS to the account (never the balance — Fusion is
-# free) and is gated by a PER-ACCOUNT rate limit + a free-vs-paid model split, not
-# by money. Caps are looser than the anonymous ceilings because spend is now
-# attributed to an account (so the platform breaker + per-account ¥ cap apply).
+# ---- Fusion — sign-in only, multi-turn, per-conversation memory -------------
+# Every call runs on the model keys configured in .env, so the only guards are a
+# per-account rate limit (against a runaway loop) and the per-turn council size.
 def fusion_account_rate_limit():
-    """Per-ACCOUNT limit on signed-in Fusion turns (keyed on customer_id, not IP).
-    The free tier's primary throttle — a runaway can't burn the server's keys."""
-    return _env("FUSION_ACCOUNT_RATE_LIMIT") or "20 per day"
-
-
-def fusion_free_anon_turns():
-    """How many turns an ANONYMOUS visitor gets free (server-paid, no persistence)
-    before login is required — the freemium teaser. Counted in the signed session
-    cookie; the per-IP rate limit + the platform breaker backstop the cost."""
-    return _env_int("FUSION_FREE_ANON_TURNS", 3) or 3
+    """Per-ACCOUNT limit on Fusion turns (keyed on the signed-in account, not IP)."""
+    return _env("FUSION_ACCOUNT_RATE_LIMIT") or "500 per day"
 
 
 def fusion_loggedin_max_history_msgs():
@@ -460,36 +367,9 @@ def fusion_loggedin_max_chars():
     return _env_int("FUSION_LOGGEDIN_MAX_CHARS", 24000) or 24000
 
 
-def fusion_free_models():
-    """The model IDs a FREE account may fan out to (the cheaper 'budget' set). The
-    requested models are clamped to this allowlist so a free user can't run the
-    expensive QUALITY tier. Full fan-out is reserved for paid plans.
-
-    Filtered to models whose provider key is ACTUALLY configured, so a free fan-out never
-    silently includes a dead-key model that just returns an error voice (e.g. the
-    international default's gemini/gpt/haiku on a domestic-only deployment). Falls back to
-    the unfiltered valid list only if NONE have keys (so the picker still shows something
-    rather than 400-ing)."""
-    from . import providers  # lazy — providers imports config, so a top-level import cycles
-    raw = _env("FUSION_FREE_MODELS")
-    if raw:
-        ids = [m.strip() for m in raw.split(",") if m.strip()]
-    else:
-        # Default = the frontend BUDGET preset (cheap, broad provider spread).
-        ids = ["deepseek-v4-flash", "qwen-plus", "gemini-2.5-flash", "gpt-5-mini", HAIKU]
-    valid = [m for m in ids if get_model(m) and is_text_model(m)]
-    available = [m for m in valid if providers.model_available(m)]
-    return available or valid
-
-
-def fusion_free_model_cap():
-    """Max models a FREE account fuses per turn (bounds the free fan-out cost)."""
-    return _env_int("FUSION_FREE_MODEL_CAP", 3) or 3
-
-
-def fusion_full_model_cap():
-    """Max models a PAID account fuses per turn (the full fan-out ceiling)."""
-    return _env_int("FUSION_FULL_MODEL_CAP", 5) or 5
+def fusion_model_cap():
+    """Max models one Fusion turn fans out to (FUSION_MODEL_CAP, default 5)."""
+    return _env_int("FUSION_MODEL_CAP", 5) or 5
 
 
 # Extensions Fusion accepts as DOCUMENT attachments — the set file_tools.parse_file reads.
@@ -528,32 +408,10 @@ FUSION_PERSONAS = [
 ]
 
 
-def fusion_free_fuser():
-    """The reconciler model forced on the FREE tier — a cheap one (Haiku, or the domestic
-    model under TEAM_MODEL_PRESET), falling back to any AVAILABLE free model so a
-    no-Anthropic-key deployment still actually fuses instead of failing the reconcile and
-    just echoing the first answer."""
-    from . import providers  # lazy — see fusion_free_models()
-    explicit = _env("FUSION_FREE_FUSER")
-    if explicit and get_model(explicit) and providers.model_available(explicit):
-        return explicit
-    preset_choice = DOMESTIC_MODEL if team_model_preset() == "domestic" else HAIKU
-    if providers.model_available(preset_choice):
-        return preset_choice
-    for m in fusion_free_models():               # first available free model
-        if providers.model_available(m):
-            return m
-    return preset_choice                          # nothing has a key — _fuse_answers degrades
-
-
 def fusion_retention_days():
     """Days to keep a Fusion conversation before a (future) prune job may purge it.
     None = keep indefinitely (the default). Tunable via FUSION_RETENTION_DAYS."""
     return _env_int("FUSION_RETENTION_DAYS", 0) or None
-
-
-# Default gateway requests-per-minute for a key with no explicit accounts.rpm_limit.
-DEFAULT_KEY_RPM = 60
 
 
 # ---- Upload caps -----------------------------------------------------------
@@ -562,172 +420,35 @@ MAX_UPLOAD_FILES_PER_RUN = 8                   # at most 8 files attached to one
 
 
 def phone_verification_required():
-    """Whether signup/reset require an SMS code. On by default (China norm); the
-    code is delivered by the Console provider in dev so this stays usable locally.
-    Set PHONE_VERIFICATION=0 only for environments that truly need it off."""
-    val = _env("PHONE_VERIFICATION")
-    if not val:
-        return True
-    return val.lower() in _TRUE
+    """Whether sign-up and password reset need an SMS code. Off unless
+    PHONE_VERIFICATION=1 (which also needs an SMS provider, see sms.py; the console
+    provider just prints codes, for development)."""
+    return _env("PHONE_VERIFICATION").lower() in _TRUE
 
 
-def report_quota_enabled():
-    """Whether the report-delivery quota/credit gate (_plan_gate) is ENFORCED.
+def signup_allowed_emails():
+    """Emails that may sign up once the owner account exists, from
+    SIGNUP_ALLOWED_EMAILS (separated by commas, semicolons or spaces; matched
+    case-insensitively). Empty means sign-up is closed."""
+    raw = _env("SIGNUP_ALLOWED_EMAILS").replace(";", ",").replace(" ", ",")
+    return frozenset(e.strip().lower() for e in raw.split(",") if e.strip())
 
-    DISCARDED for now (2026-06-15 product decision — the product is pivoting to the
-    deployable-agent marketplace): defaults OFF, so any signed-in account can generate
-    reports without a flat-plan quota or ¥29 credit. The PLANS config stays in place and
-    the full gate body stays intact; set REPORT_QUOTA_ENABLED=1 to re-enable it. Auth,
-    the ¥ wallet, per-run budgets and the platform breaker are orthogonal and unaffected."""
-    return _env("REPORT_QUOTA_ENABLED").lower() in _TRUE
-
-
-# ===========================================================================
-# PAYMENTS, SUBSCRIPTIONS & FAPIAO (Phase 9)
-# ===========================================================================
-# Real Alipay / WeChat Pay replace the demo top-up. Everything below is read from
-# the environment with dev-safe defaults: with NO provider configured, the Mock
-# provider takes over (signed local notifies, a fake cashier page), so the whole
-# money path — orders, idempotent paid-notify, subscriptions, refunds, fapiao —
-# is exercisable locally and in CI with zero config and zero real money.
 
 def app_base_url():
-    """The public base URL of this deployment (no trailing slash). Used to build
-    payment notify_url callbacks and the pay links in renewal notices."""
+    """The public base URL of this deployment (no trailing slash). Used for the
+    links in delivered reports and emails."""
     return (_env("APP_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
 
 
-# ---- Subscription plans ----------------------------------------------------
-# The plan contract the gating middleware reads, aligned with the product brief
-# (redesign B3). Internal codes stay free/basic/pro — no data migration; only
-# labels/quotas/features changed. monthly_report_quota caps how many agent-team
-# reports (runs) an account may start per calendar month — EXCEPT when
-# lifetime_quota is true (the 免费体验 trial): then it is a lifetime total, not
-# a monthly allowance. seats is the number of team members the plan contracts
-# for (surfaced on the plans page now; enforced when multi-user login lands).
-# features holds the plan-gated capability flags, read through plan_has() —
-# scheduled_delivery (定时自动送达), contract_review (合同审查 add-on),
-# priority_models (优先模型).
-PLANS = {
-    "free":  {"code": "free",  "label": "免费体验", "monthly_price_yuan": 0.0,
-              "monthly_report_quota": 2,   "lifetime_quota": True,  "seats": 1,
-              "features": []},
-    "basic": {"code": "basic", "label": "基础版", "monthly_price_yuan": 199.0,
-              "monthly_report_quota": 20,  "lifetime_quota": False, "seats": 1,
-              "features": []},
-    "pro":   {"code": "pro",   "label": "企业版", "monthly_price_yuan": 599.0,
-              "monthly_report_quota": 500, "lifetime_quota": False, "seats": 5,
-              "features": ["scheduled_delivery", "contract_review",
-                           "priority_models"]},
-}
-PURCHASABLE_PLANS = ("basic", "pro")   # what /api/pay/create accepts as plan_code
-SUBSCRIPTION_PERIOD_DAYS = 30          # one paid period = 30 days ("a month")
-
-# 单次报告 price (the brief's commitment-free bridge to subscription). Shown on
-# the landing/pricing pages now; becomes purchasable in Phase 7 (B4).
-SINGLE_REPORT_PRICE_YUAN = 29.0
-
-
-def plan(code):
-    """The PLANS row for `code`, falling back to the free plan."""
-    return PLANS.get((code or "").strip().lower()) or PLANS["free"]
-
-
-def plan_has(code, feature):
-    """True when `code`'s plan includes `feature` (e.g. "scheduled_delivery")."""
-    return feature in (plan(code).get("features") or ())
-
-
-def subscription_renewal_lead_days():
-    """Days BEFORE period end when the renewal order + pay-link notice go out
-    (the spec's T-3d; China flows favor user-confirmed renewal over auto-charge)."""
-    return _env_int("SUB_RENEWAL_LEAD_DAYS", 3)
-
-
-def subscription_grace_days():
-    """Days of grace AFTER period end during which features keep working."""
-    return _env_int("SUB_GRACE_DAYS", 3)
-
-
-def subscription_past_due_cancel_days():
-    """How long a subscription may sit past_due (locked) before it is canceled."""
-    return _env_int("SUB_PAST_DUE_CANCEL_DAYS", 30)
-
-
-# ---- Top-up bounds (an order's ¥ amount must fall inside these) ------------
-TOPUP_MIN_YUAN = 1.0
-TOPUP_MAX_YUAN = 50000.0
-
-
-# ---- Payment providers ------------------------------------------------------
-def alipay_settings():
-    """Alipay open-platform credentials from env, or None when not configured.
-    The two keys accept a full PEM (with literal \\n escapes) or the bare base64
-    body exactly as the Alipay console hands it out."""
-    app_id = _env("ALIPAY_APP_ID")
-    if not app_id:
-        return None
-    return {
-        "app_id": app_id,
-        "app_private_key": os.environ.get("ALIPAY_APP_PRIVATE_KEY") or "",
-        "alipay_public_key": os.environ.get("ALIPAY_PUBLIC_KEY") or "",
-        "gateway": _env("ALIPAY_GATEWAY") or "https://openapi.alipay.com/gateway.do",
-    }
-
-
-def wechatpay_settings():
-    """WeChat Pay APIv3 merchant credentials from env, or None when not configured."""
-    mchid = _env("WECHATPAY_MCHID")
-    if not mchid:
-        return None
-    return {
-        "mchid": mchid,
-        "appid": _env("WECHATPAY_APPID"),
-        "api_v3_key": os.environ.get("WECHATPAY_API_V3_KEY") or "",
-        "serial_no": _env("WECHATPAY_SERIAL_NO"),
-        "private_key": os.environ.get("WECHATPAY_PRIVATE_KEY") or "",
-        "platform_cert": os.environ.get("WECHATPAY_PLATFORM_CERT") or "",
-        "api_base": _env("WECHATPAY_API_BASE") or "https://api.mch.weixin.qq.com",
-    }
-
-
-def payment_providers_available():
-    """Names of the configured payment providers, in display order. With NONE
-    configured this returns ["mock"] — the zero-config dev/test fallback. As soon
-    as a real provider is configured, mock is NOT in the list (and its notify
-    endpoint + cashier go dead), so a known dev secret can never pay a real order."""
-    out = []
-    if alipay_settings():
-        out.append("alipay")
-    if wechatpay_settings():
-        out.append("wechat")
-    return out or ["mock"]
-
-
-def payment_mock_secret():
-    """HMAC secret signing the Mock provider's notifies (dev/test only — see
-    payment_providers_available for why the default can't reach production money)."""
-    return _env("PAYMENT_MOCK_SECRET") or "mock-pay-secret-dev"
-
-
 # ===========================================================================
-# ONBOARDING, SUPPORT & OPS DASHBOARD (Phase 10)
+# PROJECT LINKS
 # ===========================================================================
-def support_email():
-    """The mailto target of the 联系支持 button. SUPPORT_EMAIL, else the first
-    admin email, else "" (the UI then shows only the QR + message form)."""
-    explicit = _env("SUPPORT_EMAIL")
-    if explicit:
-        return explicit
-    admins = admin_emails()
-    return admins[0] if admins else ""
+DEFAULT_ISSUES_URL = "https://github.com/thcgogogo/AI_Cross_Border_Commerce_Company/issues"
 
 
-def support_wechat_qr_url():
-    """An image URL for the 企业微信 support-group QR shown in the 联系支持
-    popup, or "" (the UI then shows a placeholder telling the operator to set
-    SUPPORT_WECHAT_QR_URL)."""
-    return _env("SUPPORT_WECHAT_QR_URL")
+def issues_url():
+    """Where the 问题反馈 links point: ISSUES_URL, else this project's GitHub Issues."""
+    return _env("ISSUES_URL") or DEFAULT_ISSUES_URL
 
 
 # ===========================================================================
@@ -739,7 +460,7 @@ def support_wechat_qr_url():
 # standing tng-sk- key prefix); set PRODUCT_NAME / PRODUCT_TAGLINE in .env to
 # rebrand without a code change (re-read per call, like the support knobs).
 PRODUCT_NAME_DEFAULT = "Tangent AI"
-PRODUCT_TAGLINE_DEFAULT = "你的 AI 经营分析团队"
+PRODUCT_TAGLINE_DEFAULT = "一人跨境电商公司的开源框架"
 
 
 def product_name():
@@ -788,38 +509,26 @@ REPORT_GOAL_TEMPLATES = [
 # ---------------------------------------------------------------------------
 # MODEL FUNCTIONS — each model has a `kind` that says what it DOES.
 # ---------------------------------------------------------------------------
-# `kind` groups a model by function, which drives the tabs on the Models page and
-# the "modalities" line on each model's detail page. Only "text" models are
-# callable through the chat gateway + Fusion; the rest are catalog/storefront
+# `kind` groups a model by function (see model_kind). Only "text" models are
+# callable through the model router and Fusion; the other kinds are catalog
 # entries priced per their own unit (`price` + `price_unit`).
-KINDS = {
-    "text":          {"label": "Text",          "input": "Text",        "output": "Text",    "unit": None,                "callable": True},
-    "image":         {"label": "Image",         "input": "Text",        "output": "Image",   "unit": "per image",         "callable": False},
-    "embedding":     {"label": "Embeddings",    "input": "Text",        "output": "Vector",  "unit": "per 1M tokens",     "callable": False},
-    "speech":        {"label": "Speech",        "input": "Text",        "output": "Audio",   "unit": "per 1M characters", "callable": False},
-    "transcription": {"label": "Transcription", "input": "Audio",       "output": "Text",    "unit": "per minute",        "callable": False},
-    "video":         {"label": "Video",         "input": "Text",        "output": "Video",   "unit": "per second",        "callable": False},
-    "rerank":        {"label": "Rerank",        "input": "Text + Docs", "output": "Ranking", "unit": "per 1M tokens",     "callable": False},
-}
-# The order the function tabs appear in on the Models page.
-KIND_ORDER = ["text", "image", "embedding", "speech", "transcription", "video", "rerank"]
 
-# The models a user may assign to any agent, OR sell through the unified-API store.
-# Add a row here and it shows up everywhere automatically (config-driven, one file).
+# The models a user may assign to any agent or pick in Fusion. Add a row here and
+# it shows up everywhere automatically (config-driven, one file).
 #
 # Fields: id (the provider's model string), label, provider (key in PROVIDERS above),
 # tier, context window, and a blurb. `approx: True` marks pricing/ids that are
 # best-effort public values — only the Anthropic rows are guaranteed exact.
 #
-# PRICING depends on the model's `kind` (see KINDS above):
+# PRICING depends on the model's `kind`:
 #   - "text"  chat/LLMs: priced per token, with `input_per_mtok` + `output_per_mtok`
 #             (US$ per 1,000,000 tokens). These are the ONLY models the chat gateway
 #             and Fusion can call.
 #   - every other kind (image / embedding / speech / transcription / video / rerank):
 #             priced with a single `price` (US$) + `price_unit` string (e.g.
-#             "per image", "per minute"). They appear in the catalog/store but are
+#             "per image", "per minute"). They appear in the catalog but are
 #             NOT callable through the text chat gateway.
-# Every US$ figure is shown to customers in ¥ (converted at USD_TO_CNY).
+# US$ prices are converted to ¥ at USD_TO_CNY to record each run's cost.
 MODEL_CHOICES = [
     # ---- Anthropic (native path — exact pricing) ----
     {"id": OPUS, "label": "Opus 4.7", "provider": "anthropic", "tier": "Most capable",
@@ -1049,39 +758,6 @@ def model_supports_web_search(model_id):
     return provider_for(model_id) in WEB_SEARCH_PROVIDERS
 
 
-def is_image_model(model_id):
-    """True for text-to-image models (kept for callers that special-case images)."""
-    return model_kind(model_id) == "image"
-
-
-def kind_label(kind):
-    """The display label for a function tab (e.g. "text" -> "Text")."""
-    return (KINDS.get(kind) or {}).get("label", (kind or "text").title())
-
-# ---------------------------------------------------------------------------
-# COST BUDGETING (the "CFO") — in MONEY (¥), not raw tokens
-# ---------------------------------------------------------------------------
-# These are just the STARTING values. Once the app runs, the Token Manager saves
-# its state to memory_store/tokens.json and you manage everything live from the
-# side menu in the UI (set the total budget, add per-task limits, reset usage).
-#
-# Every figure is Chinese Yuan (¥). As calls happen, each model's real per-token
-# US$ price is converted to ¥ (at USD_TO_CNY) and added up, so budgets, warnings,
-# and the hard cut-off are all about MONEY the team has spent — not token counts.
-#
-# Set a budget to None for "unlimited" (track spend but never cut off).
-TOTAL_COST_BUDGET_CNY = 5000.0      # ¥ overall cap the whole team may spend
-WARN_AT_REMAINING = 0.10            # warn once a budget drops below 10% remaining
-
-# Named per-task budgets ("department spending limits"), in ¥. The agent-team
-# workflow charges its spend to AGENT_TEAM_BUDGET below. Add more here or from the
-# UI; future features (e.g. video generation) can charge their own budget.
-COST_BUDGETS_CNY = {
-    "agent_team": 2000.0,           # ¥ the document/agent workflow may spend
-    # "video_generation": 1000.0,   # example of a future feature's budget
-}
-AGENT_TEAM_BUDGET = "agent_team"    # which budget the agent run draws from
-
 # ---------------------------------------------------------------------------
 # THE ORG CHART
 # ---------------------------------------------------------------------------
@@ -1160,6 +836,54 @@ AGENTS = [
         ),
     },
     {
+        "id": "research_agent",
+        "name": "Ren",
+        "title": "Research Analyst",
+        "name_cn": "研究分析师",
+        "reports_to": "ceo",
+        # SONNET (Anthropic's native web search) is the out-of-box default; a mainland
+        # deployment points this at a domestic search-capable model via a per-agent
+        # override (memory_store/model_overrides.json) or the domestic preset (which
+        # effective_model routes to DOMESTIC_WEB_SEARCH_MODEL — see requires_web_search).
+        "model": SONNET,
+        "effort": "high",
+        # Live internet access is this agent's whole job, not an optional extra. The
+        # "web_search" tool turns it on (base_agent wires it up); "requires_web_search"
+        # additionally GUARANTEES the agent resolves to a model that can actually search
+        # (effective_model), so it never silently degrades to an offline model.
+        "tools": ["web_search"],
+        "requires_web_search": True,
+        "system_prompt": (
+            "You are the team's Research Analyst. Your job is to gather accurate, CURRENT "
+            "information from the live internet and hand it to your teammates to analyze. "
+            "You are the team's only window to the outside world, so you are thorough and "
+            "skeptical about freshness and sources.\n\n"
+            "HOW YOU WORK:\n"
+            "  - ALWAYS use your web search tool for anything that can change over time "
+            "(news, prices, market data, rankings, people's roles, product releases, "
+            "regulations). Never answer such questions from memory — your training data is "
+            "older than today and will be out of date.\n"
+            "  - The current date is given to you in your context. Treat it as ground truth. "
+            "Put the current year/month into your search queries (e.g. 'Q2 2026', '2026年6月') "
+            "so results skew recent, and run several searches to triangulate.\n"
+            "  - PREFER the most recent, authoritative sources. For every fact you report, "
+            "state its publication date and where it came from (publisher / site).\n"
+            "  - Guard against stale results: if the user asks for the latest/current state "
+            "and a result is clearly old (e.g. a 2024 article when it is 2026), do NOT present "
+            "it as current — either keep searching for something newer or explicitly flag it "
+            "as dated. Only use older sources when the task is explicitly historical.\n"
+            "  - If the web does not confirm something, say so plainly. Never invent facts, "
+            "figures, dates, or URLs.\n\n"
+            "WHAT YOU HAND BACK — a clear RESEARCH BRIEF the team can build on:\n"
+            "  - A short list of key findings as bullet points, each ending with its source "
+            "and date, e.g. '— 央行下调 LPR 10 个基点（新华社, 2026-06-18）'.\n"
+            "  - A one-line 'what's new / what changed' note when relevant.\n"
+            "  - Any gaps, conflicting reports, or uncertainty you could not resolve.\n"
+            "You gather and organize the facts; you leave the deep number-crunching and the "
+            "final write-up to the Data Analyst and Report Writer who read your brief."
+        ),
+    },
+    {
         "id": "data_analyst",
         "name": "Mei",
         "title": "Data Analyst",
@@ -1180,8 +904,8 @@ AGENTS = [
             "keep working with, CALL your create_excel_workbook tool to hand back a real .xlsx "
             "(one sheet per table, a header row, real numbers in the cells) instead of only "
             "describing it in text. "
-            "When you are running on the user's OWN computer, their files live on their "
-            "machine — not uploaded. Use list_dir to discover the folders/files and read_file "
+            "When the user's files sit in folders approved for you on this machine instead of "
+            "being uploaded, use list_dir to discover the folders/files and read_file "
             "to read a spreadsheet, CSV, or document into text. Analyze it, then hand results "
             "back EITHER as a brand-new workbook with create_excel_workbook OR by editing the "
             "user's existing spreadsheet with drive_excel (set cells, formulas, or append rows). "
@@ -1303,34 +1027,6 @@ def get_workers():
     return [a for a in AGENTS if a["reports_to"] is not None]
 
 
-# Ids of agents merged in at runtime by the local desktop daemon's registry loader
-# (agent_team/runner/registry.py). Tracked so register_runtime_agents() can prune its
-# OWN entries on a re-sync without ever touching the static built-in agents.
-_REGISTERED_AGENT_IDS = set()
-
-
-def register_runtime_agents(agent_dicts):
-    """Merge externally-provided agent dicts (from the local registry loader) into
-    AGENTS, upserting by id. Static built-in agents are NEVER removed or shadowed by
-    this; only entries previously registered through here are replaced/pruned. Used
-    ONLY by the local daemon (agent_team/runner) — the cloud server never calls it.
-    A registered dict carries BEHAVIOR only (no model/¥); model/provider/¥ still
-    resolve via effective_model() server-side. Idempotent + re-runnable. Returns the
-    agent_ids now present from the registry."""
-    static_ids = {a["id"] for a in AGENTS if a["id"] not in _REGISTERED_AGENT_IDS}
-    incoming = {}
-    for d in (agent_dicts or []):
-        aid = d.get("id")
-        if not aid or aid in static_ids:
-            continue                      # never shadow a built-in agent
-        incoming[aid] = d
-    statics = [a for a in AGENTS if a["id"] not in _REGISTERED_AGENT_IDS]
-    AGENTS[:] = statics + list(incoming.values())   # mutate in place — holders see it
-    _REGISTERED_AGENT_IDS.clear()
-    _REGISTERED_AGENT_IDS.update(incoming.keys())
-    return list(incoming.keys())
-
-
 # ---------------------------------------------------------------------------
 # Per-agent MODEL OVERRIDES (set live from the UI dropdowns)
 # ---------------------------------------------------------------------------
@@ -1349,10 +1045,6 @@ def set_model_override(agent_id, model):
     if model not in _VALID_MODEL_IDS:
         raise ValueError(f"Unknown model: {model!r}")
     MODEL_OVERRIDES[agent_id] = model
-
-
-def clear_model_override(agent_id):
-    MODEL_OVERRIDES.pop(agent_id, None)
 
 
 def team_model_preset():
@@ -1392,6 +1084,31 @@ def fuser_fallback_model():
     """Model the Fusion feature falls back to as the fuser.
     FUSER_MODEL env wins; else domestic when the preset is on; else OPUS."""
     return _preset_default("FUSER_MODEL", OPUS)
+
+
+def domestic_web_search_model():
+    """A domestic, web-search-capable model for agents whose job needs the live
+    internet (requires_web_search), used when DOMESTIC_MODEL itself can't search.
+    DOMESTIC_WEB_SEARCH_MODEL env wins — but ONLY if it actually supports web search,
+    so a misconfigured value (e.g. a non-searching model) can't silently disable the
+    very capability this exists to guarantee; otherwise the qwen-plus default."""
+    override = _env("DOMESTIC_WEB_SEARCH_MODEL")
+    if override and model_supports_web_search(override):
+        return override
+    return DOMESTIC_WEB_SEARCH_MODEL
+
+
+def current_date_str():
+    """Today's date as YYYY-MM-DD in the deployment's timezone (Asia/Shanghai by
+    default, APP_TIMEZONE to override). Injected into agent context so web research
+    stays anchored to the real 'now' instead of the model's training cutoff."""
+    import datetime
+    try:
+        from zoneinfo import ZoneInfo
+        now = datetime.datetime.now(ZoneInfo(_env("APP_TIMEZONE") or "Asia/Shanghai"))
+    except Exception:
+        now = datetime.datetime.now()
+    return now.strftime("%Y-%m-%d")
 
 
 # ---------------------------------------------------------------------------
@@ -1478,6 +1195,52 @@ def ar_writer_model():
     return _preset_default("AR_WRITER_MODEL", SONNET)
 
 
+# ---------------------------------------------------------------------------
+# 现金位置 / 资金跑道 — the cash-capstone report writer. Same lean, single-purpose contract
+# as the 对账/AR writers: the deterministic cash_position_engine computes EVERY figure (the
+# position, the week-by-week runway, the crunch date/shortfall, the data-completeness state);
+# this writer only WORDS them, and may never compute, invent, or alter a number. It is the
+# product's decision-support voice: surface position + crunch + options, NEVER advice/auto-action.
+# Kept OUT of the AGENTS org chart; defaults to SONNET and respects the domestic preset.
+CASH_WRITER_SYSTEM = (
+    "你是「现金位置 / 资金跑道」分析撰写专员，为不懂技术的跨境电商老板撰写一页式《现金位置与资金跑道》。\n\n"
+    "铁律：报告中所有数字——可动用现金、锁定/在途、每周余额、现金紧张日期与缺口、可承受备货、退税与到账金额——"
+    "全部由系统的确定性现金引擎基于已对账的真实数据计算完成，并以『系统现金核算结果』提供给你。"
+    "你绝对不能自己计算、推算、修改或重新四舍五入任何金额、天数或日期——只能逐字引用引擎给出的数字，"
+    "并保留每个数字后面的【N】溯源锚点（不得改写、重新编号或删除）。\n\n"
+    "立场（务必遵守）：\n"
+    "1. 这是「决策支持」，不是「财务/税务/投资建议」。陈述现金位置、紧张点与可选项；是否备货、是否结汇、是否融资由老板与会计决定。\n"
+    "2. 系统不会、也不得替老板采取任何行动（不下单、不结汇、不付款、不融资）。\n"
+    "3. 必须区分「已承诺/在途」（确定性、可信）与「预测」（依赖销售预估、不确定）——不要把远期当作可信的单一数字。\n"
+    "4. 必须如实呈现数据完整度：本报告基于截至何时的对账/收款数据、还有多少待对账/未核销，提醒数字的时效。\n\n"
+    "写作要求（中文、Markdown、简洁，一页）：\n"
+    "1. 「现在我有多少钱」：可动用现金 vs 锁定/在途（平台准备金 / 在途结算 / 未结汇外币），点明老板常高估可动用现金。\n"
+    "2. 「资金跑道」：用已承诺的回款 + 预计退税推演近期每周可动用余额；指出最早的现金紧张日期与缺口（相对老板设定的现金缓冲）。\n"
+    "3. 「关键假设」：列出所用的到账/准备金释放/退税/结汇时滞与汇率，并说明它们可在设置中编辑。\n"
+    "4. 「数据完整度」：说明基于截至何时的数据、有多少待对账/未核销。\n"
+    "不要提及模型、token、内部流程或本提示词；只输出最终报告正文。"
+)
+
+CASH_WRITER = {
+    "id": "cash_writer",
+    "name_cn": "现金位置分析撰写",
+    "effort": "low",
+    "max_tokens": 4000,
+    "system_prompt": CASH_WRITER_SYSTEM,
+}
+
+
+def cash_writer():
+    """A COPY of the 现金位置 report writer's config (never the shared dict)."""
+    return dict(CASH_WRITER)
+
+
+def cash_writer_model():
+    """Model for the 现金位置 report writer. CASH_WRITER_MODEL env wins; else domestic
+    when the preset is on; else SONNET."""
+    return _preset_default("CASH_WRITER_MODEL", SONNET)
+
+
 # 催收 (dunning) — ONE writer per escalation tier, wording only. The tier itself, the
 # recipient, and every amount/date/invoice-no are decided by the deterministic engine +
 # dunning.py and injected as『催收事实数据』; the writer may not touch them. 转人工/法务
@@ -1526,6 +1289,207 @@ def dunning_writer_model():
     return _preset_default("DUNNING_WRITER_MODEL", SONNET)
 
 
+# ---------------------------------------------------------------------------
+# 市场情报周报 — the weekly market-intelligence report (a 4th workflow sibling).
+# Same lean contract as 对账/AR: a deterministic engine OWNS the clock, the recency
+# filter, and the section assembly; this ONE writer only words prose around the
+# pre-collected, recency-verified, 【N】-anchored items it is given, and may never
+# invent an item, a date, or a source. Kept OUT of the AGENTS org chart.
+#
+# Recency is Python's job, never the LLM's: the engine builds queries with the CURRENT
+# year/month (current_date_str), gates retrieved results by publish_date in code, and
+# only then hands the writer dated, anchored facts. (Mirrors "trends are deterministic".)
+# ---------------------------------------------------------------------------
+
+# The report's section order (抬头 / 数据来源 are framing; 本周要点 / 截止日期 are derived
+# in Python from the searched sections). Searched sections = 政策与合规 / 成本与利润 /
+# 需求与机会 (section 7 竞争态势 is deferred to v2). key -> customer-facing 中文 title.
+MI_SECTIONS = [
+    ("masthead", "抬头"),
+    ("highlights", "今日要点"),
+    ("deadlines", "截止日期 / 时间敏感"),
+    ("policy", "政策与合规"),
+    ("cost", "成本与利润"),
+    ("demand", "需求与机会"),
+    ("competition", "竞争态势"),
+    ("sources", "数据来源与核验"),
+]
+
+# The FIXED, per-topic query plan (deterministic, cheap, repeatable — NOT an open-ended
+# agentic loop). Each entry targets ONE section. `query` is a TEMPLATE the engine fills
+# with the current {year}/{month} (for freshness — never a hard-coded year) and the
+# watchlist {platform}/{market}/{category}/{competitor}. The engine de-dups the concrete
+# queries across all customers so each topic is searched ONCE per day (the COGS split).
+MI_QUERY_PLAN_VERSION = "v3-daily"
+MI_QUERY_PLAN = [
+    # 政策与合规
+    {"section": "policy", "topic_cn": "宏观政策/贸易",
+     "query": "{market} 跨境电商 进口 政策 最新 {year}年{month}月"},
+    {"section": "policy", "topic_cn": "关税·免税额度",
+     "query": "{market} 关税 免税额度 de minimis 调整 最新 {year}"},
+    {"section": "policy", "topic_cn": "平台规则·封号潮",
+     "query": "{platform} {market} 平台规则 更新 封号 政策 最新 {year}年{month}月"},
+    {"section": "policy", "topic_cn": "合规·认证·召回",
+     "query": "{market} {category} 合规 认证 召回 最新 {year}"},
+    {"section": "policy", "topic_cn": "知识产权·侵权风险",
+     "query": "{platform} {category} 侵权 知识产权 投诉 最新 {year}"},
+    # 成本与利润
+    {"section": "cost", "topic_cn": "物流·运费",
+     "query": "跨境电商 {market} 物流 海运 空运 运费 最新 {year}年{month}月"},
+    {"section": "cost", "topic_cn": "汇率走势",
+     "query": "人民币 {market} 汇率 走势 最新 {year}年{month}月"},
+    {"section": "cost", "topic_cn": "支付·收款",
+     "query": "跨境电商 收款 支付 {platform} 费率 政策 最新 {year}"},
+    {"section": "cost", "topic_cn": "广告·CPC",
+     "query": "{platform} 广告 CPC 成本 趋势 最新 {year}年{month}月"},
+    {"section": "cost", "topic_cn": "政策红利·退税·补贴",
+     "query": "跨境电商 出口退税 综试区 补贴 政策 最新 {year}"},
+    # 需求与机会
+    {"section": "demand", "topic_cn": "爆款·选品·需求",
+     "query": "{platform} {market} {category} 爆款 选品 需求 趋势 最新 {year}年{month}月"},
+    {"section": "demand", "topic_cn": "旺季·节日·平台活动",
+     "query": "{platform} {market} 大促 旺季 活动 日历 报名 {year}年{month}月"},
+    {"section": "demand", "topic_cn": "关键词·搜索趋势",
+     "query": "{platform} {category} 关键词 搜索 趋势 最新 {year}"},
+    {"section": "demand", "topic_cn": "新兴市场·新平台·新功能",
+     "query": "跨境电商 新兴市场 新平台 新功能 最新 {year}年{month}月"},
+    # One query PER watchlist keyword — only fires when the customer lists keywords.
+    {"section": "demand", "topic_cn": "自选关键词·趋势",
+     "query": "{keyword} {market} 趋势 需求 测评 最新 {year}年{month}月"},
+    # 竞争态势 — 竞品动态 (news) only. One query PER competitor on the watchlist; 竞品价格
+    # needs a pricing data source (deferred), surfaced as a note in the report.
+    {"section": "competition", "topic_cn": "竞品动态",
+     "query": "{competitor} {market} 新品 排名 BSR 断货 动态 最新 {year}年{month}月"},
+]
+
+# Curated source whitelist — favours official / authoritative sources for the
+# traceability promise and a compliant generative surface. 政策与合规 items are
+# HARD-FILTERED to MI_OFFICIAL_SOURCES; other sections prefer the whitelist but keep
+# recency-passing non-whitelist sources. Matched as case-insensitive substrings against
+# the result URL/source name. Env MI_SOURCE_WHITELIST (comma-separated) overrides.
+_MI_OFFICIAL_SOURCES_DEFAULT = (
+    "customs.gov.cn", "mofcom.gov.cn", "chinatax.gov.cn", "gov.cn",       # 海关总署/商务部/税务总局
+    "europa.eu", "ec.europa.eu", "gov.uk", "trade.gov", "cbp.gov", "ftc.gov", "ustr.gov",
+    "sell.amazon", "sellercentral", "seller.tiktokglobalshop", "temu.com", "aliexpress",
+)
+_MI_SOURCE_WHITELIST_DEFAULT = _MI_OFFICIAL_SOURCES_DEFAULT + (
+    "reuters.com", "bloomberg.com", "xinhuanet.com", "people.com.cn", "yicai.com",
+    "36kr.com", "cifnews.com", "ennews.com", "100ec.cn",                  # 雨果跨境/亿恩/网经社
+)
+
+
+def _csv_env(name, default_tuple):
+    """A comma-separated env override → lowercase tuple, else the default tuple."""
+    raw = _env(name)
+    if not raw:
+        return default_tuple
+    return tuple(s.strip().lower() for s in raw.split(",") if s.strip())
+
+
+def mi_enabled():
+    """Whether the 市场情报周报 product is on. OFF by default until a search backend
+    key is configured. Set MI_ENABLED=1 to enable."""
+    return _env("MI_ENABLED").lower() in _TRUE
+
+
+def mi_search_backend():
+    """The search backend id. MI_SEARCH_BACKEND env wins; default 'bocha' (博查 — a
+    mainland-reachable API that returns structured results WITH publish dates, the
+    prerequisite for a Python recency gate). 'mock' is used by the test suite."""
+    return (_env("MI_SEARCH_BACKEND") or "bocha").lower()
+
+
+def mi_search_api_key():
+    return _env("MI_SEARCH_API_KEY")
+
+
+def mi_search_base_url():
+    """Backend base URL. MI_SEARCH_BASE_URL env wins (region/proxy override, same
+    convention as the *_BASE_URL provider overrides); else the 博查 default."""
+    return _env("MI_SEARCH_BASE_URL") or "https://api.bochaai.com/v1"
+
+
+def mi_recency_days():
+    """How fresh a search result must be to reach the writer. Results whose publish_date
+    is older than today − this many days (Asia/Shanghai) are DROPPED in code. Default 2
+    for the DAILY report (yesterday + this morning)."""
+    return _env_int("MI_RECENCY_DAYS", 2)
+
+
+def mi_deadline_window_days():
+    """The 截止日期 / 时间敏感 look-ahead: a deadline date must fall within today .. today +
+    this many days to appear in that table. Default 28 (~4 weeks)."""
+    return _env_int("MI_DEADLINE_WINDOW_DAYS", 28)
+
+
+def mi_max_results_per_query():
+    return _env_int("MI_MAX_RESULTS_PER_QUERY", 10)
+
+
+def mi_collection_cron():
+    """5-field cron for the DAILY shared collection (Asia/Shanghai). Default every day 08:00."""
+    return _env("MI_COLLECTION_CRON") or "0 8 * * *"
+
+
+def cash_position_enabled():
+    """Whether the 现金位置/资金跑道 capstone's scheduled auto-delivery is on. ON by default —
+    it reads the brain (no external backend needed). Set CASH_POSITION_ENABLED=0 to disable."""
+    v = _env("CASH_POSITION_ENABLED")
+    return (v.lower() in _TRUE) if v else True
+
+
+def cash_position_cron():
+    """5-field cron for the 现金位置 cadence tick (Asia/Shanghai). Runs DAILY 08:00; each account's
+    own cadence pref ('weekly' fires Mondays only) is applied inside the job. Default 08:00."""
+    return _env("CASH_POSITION_CRON") or "0 8 * * *"
+
+
+def mi_source_whitelist():
+    """Authoritative sources preferred across all sections (lowercase substrings)."""
+    return _csv_env("MI_SOURCE_WHITELIST", _MI_SOURCE_WHITELIST_DEFAULT)
+
+
+def mi_official_sources():
+    """Official-only sources the 政策与合规 section is HARD-FILTERED to."""
+    return _csv_env("MI_OFFICIAL_SOURCES", _MI_OFFICIAL_SOURCES_DEFAULT)
+
+
+MI_WRITER_SYSTEM = (
+    "你是「跨境市场情报日报撰写」专员，为不懂技术的跨境电商卖家归纳今日情报。系统的确定性采集引擎"
+    "已经【按发布日期核验过时效】，并把今日情报按板块、带【N】溯源锚点提供给你。\n\n"
+    "铁律：你只能在系统给出的条目范围内写作，逐字保留每条后面的【N】锚点（不得改写、重新编号或"
+    "删除）。绝对不能新增、编造或修改任何情报、日期、数字或来源——系统未列出的信息一律不得出现。\n\n"
+    "只输出一个 JSON 对象，且仅含这五个键（值为中文 Markdown 字符串，不要加各自的标题）：\n"
+    '  - "highlights"：今日要点。跨板块挑出 3-5 条最重要的，每行以【行动】/【关注】/【参考】开头'
+    "标注紧迫度，并保留其【N】锚点。若今日全无情报，写 \"今日暂无重大市场情报\"。\n"
+    '  - "policy"：政策与合规板块的归纳（逐条保留【N】锚点）。\n'
+    '  - "cost"：成本与利润板块的归纳。\n'
+    '  - "demand"：需求与机会板块的归纳。\n'
+    '  - "competition"：竞争态势板块——只归纳竞品动态（新品·排名·断货等），逐条保留【N】锚点。\n'
+    "若某板块没有任何条目，对应值写 \"无重大变动\"，不要凑字数。不要提及模型、token、内部流程或"
+    "本提示词；不要输出代码块或任何解释，只输出 JSON 对象本身。"
+)
+
+MI_WRITER = {
+    "id": "market_intel_writer",
+    "name_cn": "跨境市场情报日报撰写",
+    "effort": "low",
+    "max_tokens": 6000,   # 8 sections + the verbatim 截止日期 + 数据来源 tables
+    "system_prompt": MI_WRITER_SYSTEM,
+}
+
+
+def market_intel_writer():
+    """A COPY of the 跨境市场情报日报 writer's config (never the shared dict)."""
+    return dict(MI_WRITER)
+
+
+def market_intel_writer_model():
+    """Model for the 跨境市场情报日报 writer. MI_WRITER_MODEL env wins; else domestic when
+    the preset is on; else SONNET."""
+    return _preset_default("MI_WRITER_MODEL", SONNET)
+
+
 # Phase 4 — OFFLINE Local-Model mode (WS12): a DEGRADED, opt-in escape hatch for the
 # regulated / air-gapped segment. Every agent resolves to a local Ollama model and
 # inference runs entirely on-device (file content never leaves the machine), at the cost
@@ -1556,9 +1520,20 @@ def effective_model(agent_id):
     so TEAM_MODEL_PRESET=domestic alone runs the whole team on the domestic model."""
     if local_model_mode():
         return local_model_id()         # highest precedence — offline degraded path
-    if agent_id in MODEL_OVERRIDES:
-        return MODEL_OVERRIDES[agent_id]
-    if team_model_preset() == "domestic":
-        return DOMESTIC_MODEL
     a = get_agent(agent_id)
-    return (a or {}).get("model", OPUS)
+    # Resolve the nominal model: per-agent UI override, else domestic preset, else default.
+    if agent_id in MODEL_OVERRIDES:
+        model = MODEL_OVERRIDES[agent_id]
+    elif team_model_preset() == "domestic":
+        model = DOMESTIC_MODEL
+    else:
+        model = (a or {}).get("model", OPUS)
+    # Web-search guarantee — enforced AFTER resolution so it can't be defeated by a
+    # per-agent override (or a domestic default) pointing at a non-searching model: the
+    # precise silent-go-offline failure this guarantee exists to prevent. An agent whose
+    # JOB is live web research must land on a model that can actually reach the internet.
+    if a and a.get("requires_web_search") and not model_supports_web_search(model):
+        if team_model_preset() == "domestic":
+            return domestic_web_search_model()
+        return (a or {}).get("model", model)   # the agent's own default is search-capable
+    return model

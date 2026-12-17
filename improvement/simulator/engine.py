@@ -1,0 +1,183 @@
+"""Paired measurement coordinator. The CLI and local monitor use the same code path."""
+import platform
+import threading
+import time
+from pathlib import Path
+
+import evaluate
+import runner
+from . import execute, judge, scenarios
+from .world import digest, require, balance
+
+
+def evaluator_id():
+    paths = [p for p in Path(__file__).parent.glob("*.py") if not p.name.startswith("test")]
+    parts = {p.name: p.read_bytes() for p in paths}
+    parts["lab.py"] = (runner.HERE / "lab.py").read_bytes()
+    parts["reference"] = evaluate.evaluator_id().encode()
+    return runner.fingerprint(parts)
+
+
+def compact_plan(worlds, cases, files):
+    return dict(
+        evaluator=evaluator_id(),
+        baseline=runner.BASE,
+        baseline_version=runner.BASELINE_VERSION,
+        plan=digest(cases),
+        sources={s: runner.fingerprint(f) for s, f in files.items()},
+        protected=runner.fingerprint({k: files["baseline"][k] for k in runner.CORE}),
+        protected_count=len(runner.CORE),
+        python=platform.python_version(),
+        system=platform.system(),
+        companies=[
+            dict(
+                code=k,
+                name=w["name"],
+                city=w["city"],
+                channel=w["channel"],
+                hash=digest(w),
+                total_orders=len(w["orders"]),
+                postings=len(w["entries"]),
+                closing=balance(w, 90),
+            )
+            for k, w in worlds.items()
+        ],
+        cases=[
+            {
+                k: c[k]
+                for k in ("id", "day", "family", "flow", "company", "name", "linked", "document_sha256")
+            }
+            for c in cases
+        ],
+        release_authorized=False,
+    )
+
+
+def measure(invoke, case, source):
+    start = time.monotonic()
+    raw = invoke(case["input"])
+    return dict(
+        input=case["document_sha256"],
+        source=source,
+        ms=round(1000 * (time.monotonic() - start), 1),
+        observation=raw,
+        grade=judge.grade(case, raw),
+    )
+
+
+class Control:
+    def __init__(self):
+        self.cancel = threading.Event()
+        self.pause = threading.Event()
+
+    def change(self, command):
+        if command == "cancel":
+            self.cancel.set()
+        elif command == "pause":
+            self.pause.set()
+        elif command == "resume":
+            self.pause.clear()
+        else:
+            raise ValueError("unknown command")
+
+
+def simulate(store, key, config, control, replay=None):
+    started = time.monotonic()
+
+    def finish(state, verdict, *reasons):
+        store.append(key, "finish", dict(state=state, verdict=verdict, reasons=list(reasons)))
+
+    try:
+        try:
+            worlds, cases = scenarios.generate(**config)
+        except (ValueError, KeyError, ArithmeticError) as exc:
+            finish("simulator_error", "INCONCLUSIVE", str(exc))
+            return
+        files = execute.snapshots()
+        manifest = compact_plan(worlds, cases, files)
+        if replay is not None:
+            require(
+                manifest == replay,
+                "The source, environment or simulation has changed. Start a new run.",
+            )
+        store.append(key, "plan", manifest)
+        with execute.worker(files["baseline"]) as before, execute.worker(files["candidate"]) as after:
+            for case in cases:
+                if control.pause.is_set():
+                    store.append(key, "control", {"state": "paused"})
+                    while control.pause.is_set() and not control.cancel.wait(0.25):
+                        pass
+                if control.cancel.is_set():
+                    finish("cancelled", "INCONCLUSIVE", "Cancelled by operator")
+                    return
+                if time.monotonic() - started > 1800:
+                    raise TimeoutError("simulation time limit")
+                store.append(key, "start", case["id"])
+                pair = dict(
+                    id=case["id"], document_sha256=case["document_sha256"], documents=case["input"]
+                )
+                for side, call in (("baseline", before), ("candidate", after)):
+                    pair[side] = measure(call, case, manifest["sources"][side])
+                store.append(key, "pair", pair)
+        require(
+            manifest["evaluator"] == evaluator_id() and execute.snapshots() == files,
+            "Source changed during evaluation",
+        )
+        verdict, reasons = judge.validate_evidence(cases, store.read(key)["pairs"], manifest)
+        if control.cancel.is_set():
+            finish("cancelled", "INCONCLUSIVE", "Cancelled by operator")
+        else:
+            finish("completed", verdict, *reasons)
+    except execute.Blocked as exc:
+        finish("blocked", "BLOCKED", str(exc))
+    except Exception as exc:
+        finish("interrupted", "INCONCLUSIVE", type(exc).__name__ + ": " + str(exc)[:180])
+
+
+def summary(record):
+    """One authoritative projection for charts, counts and drill-down links."""
+    result = {k: v for k, v in record.items() if k != "pairs"}
+    manifest = record.get("manifest") or {}
+    plan = manifest.get("cases", [])
+    result["manifest"] = {k: v for k, v in manifest.items() if k != "cases"}
+    pairs = record["pairs"]
+    require(len(pairs) <= len(plan), "extra evidence")
+    require(len({c["id"] for c in plan}) == len(plan), "duplicate case")
+    if record["state"] == "completed":
+        require(len(pairs) == len(plan) > 0, "missing evidence")
+    rows = []
+    counts = {s: 0 for s in ("pass", "fail", "inconclusive", "running", "queued", "unmeasured")}
+    for index, case in enumerate(plan):
+        row = dict(case)
+        state = "running" if case["id"] == record["active"] else "queued"
+        if index < len(pairs):
+            pair = pairs[index]
+            require(
+                (case["id"], case["document_sha256"]) == (pair["id"], pair["document_sha256"])
+                and digest(pair["documents"]) == case["document_sha256"],
+                "out-of-order evidence",
+            )
+            for side in ("candidate", "baseline"):
+                item = pair[side]
+                require(
+                    item["source"] == manifest["sources"][side]
+                    and item["input"] == case["document_sha256"],
+                    "unmatched snapshot",
+                )
+                row[side] = {k: v for k, v in item["grade"].items() if k != "checks"}
+                row[side]["ms"] = item["ms"]
+            state = row["candidate"]["state"]
+        elif record["state"] in ("interrupted", "cancelled", "blocked", "simulator_error"):
+            state = "unmeasured"
+        counts[state] += 1
+        row["state"] = state
+        rows.append(row)
+    result.update(
+        rows=rows,
+        counts=counts,
+        done=len(pairs),
+        planned=len(rows),
+        integrity="verified",
+        release_authorized=False,
+    )
+    return result

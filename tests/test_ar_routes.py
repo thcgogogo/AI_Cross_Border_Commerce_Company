@@ -1,4 +1,4 @@
-"""应收账款 /api/ar/* — HTTP surface: auth, ownership, customer-safe, quota, send.
+"""应收账款 /api/ar/* — HTTP surface: auth, ownership, customer-safe, send.
 
 Hermetic (no network); the model call is faked but still bills the real per-account
 path. Mirrors the 对账 route tests. SMS is out of scope; email send is mocked.
@@ -38,10 +38,9 @@ def tmp_storage(tmp_path, monkeypatch):
 
 
 def _store(tmp_path, **accounts):
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
+    store = CustomerStore()
     for email, password in accounts.items():
-        store.create_customer([], name=email.split("@")[0], starting_balance=100.0,
-                              email=email, password=password)
+        store.create_account(name=email.split("@")[0], email=email, password=password)
     app.CUSTOMERS = store
     return store
 
@@ -63,9 +62,8 @@ def _csv_bytes(header, rows):
 
 
 class _FakeRouter:
-    def __init__(self, token_manager=None, cost_listener=None, **k):
+    def __init__(self, cost_listener=None, **k):
         self.cost_listener = cost_listener
-        self.token_manager = token_manager
 
     def complete(self, **kw):
         if self.cost_listener:
@@ -152,17 +150,6 @@ def test_ar_flags_classify_and_ledger(fresh_db, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Quota fold
-# ---------------------------------------------------------------------------
-def test_ar_folds_into_report_quota(fresh_db, monkeypatch):
-    monkeypatch.setenv("REPORT_QUOTA_ENABLED", "1")
-    cid = ms.get_or_create_company("boss@corp.com")
-    ms.create_run(cid, "经营周报")
-    ms.create_run(cid, "应收", kind=RUN_KIND_AR)
-    assert ms.count_runs_this_month(cid) == 2 and ms.count_runs_total(cid) == 2
-
-
-# ---------------------------------------------------------------------------
 # Full threaded run via the client, then the blocking send + no-double-dun
 # ---------------------------------------------------------------------------
 def _wait_done(client, job_id, tries=80):
@@ -232,3 +219,29 @@ def test_send_email_requires_recipient_and_rejects_handoff(fresh_db, tmp_path):
     d2 = ms.record_dunning_draft(cid, "C9", "handoff", draft_body="", amount=99)
     assert ca.post(f"/api/ar/dunning/{d2['id']}/send",
                    json={"channel": "email", "to": "x@y.com"}).status_code == 400
+
+
+def test_uncertain_send_requires_owned_reconciliation_before_retry(fresh_db, tmp_path, monkeypatch):
+    store = _store(tmp_path, **{"owner@example.com": "pw", "other@example.com": "pw"})
+    cid = ms.get_or_create_company("owner@example.com")
+    owner = _login(store, "owner@example.com")
+    other = _login(store, "other@example.com")
+    msg = ms.record_dunning_draft(cid, "payer", "reminder", draft_body="reviewed")
+    route = "/api/ar/dunning/%s" % msg["id"]
+    calls = []
+
+    def lost_ack(*args):
+        calls.append(args)
+        return False, delivery.DeliveryUncertain("ack lost")
+
+    monkeypatch.setattr(delivery, "send_email", lost_ack)
+    payload = {"channel": "email", "to": "payer@example.com"}
+    assert owner.post(route + "/send", json=payload).get_json()["state"] == "unknown"
+    assert owner.post(route + "/send", json=payload).status_code == 409
+    assert owner.post(route + "/approve").status_code != 200
+    assert other.post(route + "/reconcile", json={"received": False}).status_code != 200
+    assert ms.record_dunning_draft(cid, "payer", "reminder", draft_body="another")["id"] == msg["id"]
+    confirmed = owner.post(route + "/reconcile", json={"received": True}).get_json()["message"]
+    assert confirmed["state"] == "sent" and confirmed["sent_at"]
+    assert owner.post(route + "/send", json=payload).status_code == 409
+    assert len(calls) == 1

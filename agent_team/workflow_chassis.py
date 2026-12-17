@@ -62,7 +62,7 @@ def render_workflow_pdf(memory, company_id, run_id, *, report_title,
 def finish_workflow_run(memory, company_id, run_id, status, *, cost_yuan=0.0,
                         report_title, period_label=None, period_prefix="期间："):
     """Record the run (status + ¥ cost) and render the branded PDF — the shared finish
-    tail of every linear workflow. `cost_yuan` is 0 for the no-LLM cross-border engines."""
+    tail of every linear workflow. Costs include received council and judge usage."""
     if run_id:
         try:
             metrics_store.finish_run(run_id, status,

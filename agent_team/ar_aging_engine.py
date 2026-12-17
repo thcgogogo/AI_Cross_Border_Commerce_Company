@@ -344,11 +344,14 @@ def _bucket_for_dpd(dpd, boundaries):
 
 
 def _infer_as_of(invoices, payments):
+    # Only event dates count: when the invoice was issued and when cash moved.
+    # A due date is a future commitment, not evidence of the evaluation date —
+    # including it would let a single future-dated invoice push "as of" forward
+    # (and derived due dates would always do so by the payment terms).
     dates = []
     for inv in invoices:
-        for k in ("issue_date", "due_date"):
-            if inv.get(k):
-                dates.append(inv[k])
+        if inv.get("issue_date"):
+            dates.append(inv["issue_date"])
     for p in payments:
         if p.get("pay_date"):
             dates.append(p["pay_date"])
@@ -779,7 +782,11 @@ def _read_table(path):
                 df = pd.read_csv(plain, dtype=str)
         except Exception as e:  # noqa: BLE001 — surface a clean Chinese error
             raise ValueError(f"无法识别上传文件「{path}」：{type(e).__name__}") from e
-    df = df.where(df.notna(), None)
+    # pandas 3 keeps missing string cells as NaN even after where(..., None); a
+    # blank 综服平台登记 cell then became the literal string "nan". Read blanks
+    # as empty strings (the documented str-value contract) so every engine's
+    # _clean/_money/_parse_date helper sees a blank, not a fake token.
+    df = df.fillna("")
     return df.to_dict("records")
 
 

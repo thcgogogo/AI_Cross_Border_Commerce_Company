@@ -1,0 +1,224 @@
+{
+  "scope": "Offline paired comparison. Synthetic inputs and provider responses.",
+  "release_authorized": false,
+  "baseline": "f3c71e3a72b3128529578b7400ef7c6cabebe5b3",
+  "application_sources": {
+    "baseline": "3f25e6592d92f432dcc270bb684d6df5711a6fa7785770540e68f60b246eab34",
+    "candidate": "ced1f52d711170035a10df30e61f5514413399cc6e0ef1218f2f7029581f801a"
+  },
+  "evaluator": "31ba7bf1521d1061bcbbefa69973d94dc1ed5f65d09a1f8eb81e3fe9f1983585",
+  "protected_files": 20,
+  "regression_tests": {
+    "pinned": 530,
+    "working_copy": 530,
+    "additional": 12
+  },
+  "matched_pairs": 936,
+  "workflow_attempts": 1872,
+  "outcomes_per_arm_per_run": {
+    "settlement": {
+      "cases": 24,
+      "passed": 24
+    },
+    "invoice": {
+      "cases": 13,
+      "passed": 13
+    },
+    "threeflow": {
+      "cases": 13,
+      "passed": 13
+    },
+    "rebate": {
+      "cases": 13,
+      "passed": 13
+    },
+    "cash": {
+      "cases": 17,
+      "passed": 17
+    },
+    "ar": {
+      "cases": 17,
+      "passed": 16
+    },
+    "import": {
+      "cases": 16,
+      "passed": 16
+    },
+    "report": {
+      "cases": 15,
+      "passed": 15
+    },
+    "market_intel": {
+      "cases": 16,
+      "passed": 15
+    },
+    "vatexempt": {
+      "cases": 12,
+      "passed": 11
+    }
+  },
+  "example_discrepancies_seed_42": {
+    "ar.future": [
+      {
+        "actual": "2026-03-13",
+        "expected": "2026-03-09",
+        "key": "as_of",
+        "ok": false
+      }
+    ],
+    "market_intel.future": [
+      {
+        "actual": [
+          "https://lab.example/B041/0"
+        ],
+        "expected": [],
+        "key": "urls",
+        "ok": false
+      }
+    ],
+    "vatexempt.blank": [
+      {
+        "actual": 1500.0,
+        "expected": "0.00",
+        "key": "符合无票免税出口额",
+        "ok": false
+      },
+      {
+        "actual": 0,
+        "expected": 1,
+        "key": "不符合数",
+        "ok": false
+      },
+      {
+        "actual": 60.0,
+        "expected": "0.00",
+        "key": "核定应税所得",
+        "ok": false
+      },
+      {
+        "actual": 15.0,
+        "expected": "0.00",
+        "key": "估算企业所得税",
+        "ok": false
+      },
+      {
+        "actual": [],
+        "expected": [
+          "未登记综服平台"
+        ],
+        "key": "flags",
+        "ok": false
+      },
+      {
+        "actual": 0,
+        "expected": 1,
+        "key": "review_count",
+        "ok": false
+      }
+    ]
+  },
+  "runs": [
+    {
+      "config": {
+        "mode": "fusion",
+        "profile": "all",
+        "scope": "full",
+        "seed": 42
+      },
+      "key": "f94ca1baf78c45b1",
+      "chain": "53f461802735fbd7ca2addcf2085559e18ac00674b1b0a394f2966e0ccdec37e",
+      "verdict": "INCONCLUSIVE",
+      "cases_per_version": 156,
+      "failed_on_both": [
+        "ar.future",
+        "market_intel.future",
+        "vatexempt.blank"
+      ]
+    },
+    {
+      "config": {
+        "mode": "fusion",
+        "profile": "all",
+        "scope": "full",
+        "seed": 909
+      },
+      "key": "81ceac70481e458c",
+      "chain": "a46cea0c76af65165a9c7f9305f4bb099f8f8f5ed2e151b512d189673620cc4a",
+      "verdict": "INCONCLUSIVE",
+      "cases_per_version": 156,
+      "failed_on_both": [
+        "ar.future",
+        "market_intel.future",
+        "vatexempt.blank"
+      ]
+    },
+    {
+      "config": {
+        "mode": "fusion",
+        "profile": "all",
+        "scope": "full",
+        "seed": 111
+      },
+      "key": "985e23c73c094a15",
+      "chain": "1ced53f7384698193af8e11e8e9cb4c4731555d32b4203a24f829dcdc8147c04",
+      "verdict": "INCONCLUSIVE",
+      "cases_per_version": 156,
+      "failed_on_both": [
+        "ar.future",
+        "market_intel.future",
+        "vatexempt.blank"
+      ]
+    },
+    {
+      "config": {
+        "mode": "standard",
+        "profile": "all",
+        "scope": "full",
+        "seed": 42
+      },
+      "key": "92797010e8af4d41",
+      "chain": "4b8a25899da5b40f80eaf69bda447a6b0669a422a2d59e29f16dfe7667f977a1",
+      "verdict": "INCONCLUSIVE",
+      "cases_per_version": 156,
+      "failed_on_both": [
+        "ar.future",
+        "market_intel.future",
+        "vatexempt.blank"
+      ]
+    },
+    {
+      "config": {
+        "mode": "standard",
+        "profile": "all",
+        "scope": "full",
+        "seed": 909
+      },
+      "key": "586d1776ac6a4efe",
+      "chain": "76b155d4f1460cc0308568c4c24edc6a4baae6dfadc726beca38b074b99189dd",
+      "verdict": "INCONCLUSIVE",
+      "cases_per_version": 156,
+      "failed_on_both": [
+        "ar.future",
+        "market_intel.future",
+        "vatexempt.blank"
+      ]
+    },
+    {
+      "config": {
+        "mode": "standard",
+        "profile": "all",
+        "scope": "full",
+        "seed": 111
+      },
+      "key": "aa671c9f15744605",
+      "chain": "63433c44e92022c8560d825cafc24f96e8be393af683cd22ab4742e315b0238c",
+      "verdict": "INCONCLUSIVE",
+      "cases_per_version": 156,
+      "failed_on_both": [
+        "ar.future",
+        "market_intel.future",
+        "vatexempt.blank"
+      ]
+    }
+  ]
+}

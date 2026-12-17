@@ -13,16 +13,6 @@ export class ApiError extends Error {
 }
 
 async function request(url, opts = {}) {
-  // LOCAL_MODE (desktop daemon): echo the per-session CSRF token the server injected
-  // into our loopback HTML on every mutating call, so the daemon accepts it. A
-  // cross-origin page can't read this token (CORS), so it can't forge such a call.
-  // No-op on the cloud server (window.__LOCAL_TOKEN__ is "").
-  if (window.__LOCAL_TOKEN__) {
-    const method = (opts.method || "GET").toUpperCase();
-    if (method !== "GET" && method !== "HEAD") {
-      opts.headers = { ...(opts.headers || {}), "X-Tangent-Local-Token": window.__LOCAL_TOKEN__ };
-    }
-  }
   const res = await fetch(url, opts);
   let data = null;
   try { data = await res.json(); } catch (e) { /* non-JSON body */ }
@@ -50,10 +40,12 @@ const delJSON = (url) => request(url, { method: "DELETE" });
 // ---- boot / catalog ---------------------------------------------------------
 export const getMeta = () => getJSON("/api/meta");
 export const getMe = () => getJSON("/api/me");
+export const getCommerceWorkflows = () => getJSON("/api/workflows");
+export const startCommerceWorkflow = (workflow, fields) => workflow.encoding === "json"
+  ? postJSON(workflow.endpoint, Object.fromEntries(fields)) : postForm(workflow.endpoint, fields);
+export const getCommerceWorkflowStatus = (workflow, jobId) =>
+  getJSON(workflow.status.replace("{job_id}", encodeURIComponent(jobId)));
 export const getAgents = () => getJSON("/api/agents");
-export const getModels = () => getJSON("/api/models");
-export const getProviders = () => getJSON("/api/providers");
-export const getAnalytics = () => getJSON("/api/analytics");
 export const getIndustries = () => getJSON("/api/industries");
 export const getChangelogState = () => getJSON("/api/changelog/state");
 
@@ -68,8 +60,6 @@ export const resetPassword = (payload) => postJSON("/api/reset-password", payloa
 // ---- agent-team runs ----------------------------------------------------------
 export const startRun = (formData) => postForm("/api/run", formData);
 export const getJobStatus = (jobId) => getJSON(`/api/status/${encodeURIComponent(jobId)}`);
-export const setAgentModel = (agentId, model) =>
-  postJSON("/api/agents/model", { agent_id: agentId, model });
 
 // ---- reports / feedback / learning loop --------------------------------------
 export const getReports = () => getJSON("/api/reports");
@@ -90,6 +80,17 @@ export const getReconExceptions = (params = {}) => {
 export const classifyReconException = (excId, label) =>
   postJSON(`/api/recon/exceptions/${encodeURIComponent(excId)}/classify`, { label });
 export const reconLedgerUrl = (runId) => `/api/recon/ledger/${encodeURIComponent(runId)}`;
+
+// 市场情报周报
+export const getMarketIntelWatchlist = () => getJSON("/api/market-intel/watchlist");
+export const saveMarketIntelWatchlist = (watchlist) =>
+  postJSON("/api/market-intel/watchlist", watchlist);
+export const startMarketIntel = () => postJSON("/api/market-intel/run", {});
+export const getMarketIntelResult = (runId) =>
+  getJSON(`/api/market-intel/result/${encodeURIComponent(runId)}`);
+export const getMarketIntelHistory = () => getJSON("/api/market-intel/reports");
+export const getMarketIntelDelivery = () => getJSON("/api/market-intel/delivery");
+export const saveMarketIntelDelivery = (body) => postJSON("/api/market-intel/delivery", body);
 
 // ---- 应收账款管理 + 催收 (AR aging + dunning) ----------------------------------
 export const getArPacks = () => getJSON("/api/ar/packs");
@@ -113,8 +114,21 @@ export const approveArDunning = (id) =>
   postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/approve`, {});
 export const dismissArDunning = (id) =>
   postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/dismiss`, {});
+export const reconcileArDunning = (id, received) =>
+  postJSON(`/api/ar/dunning/${id}/reconcile`, { received });
 export const sendArDunning = (id, payload) =>
   postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/send`, payload);
+
+// ---- 现金位置 / 资金跑道 (cash position + runway — the 跨境财务 capstone) -----------
+export const getCashSettings = () => getJSON("/api/cash/settings");
+export const saveCashSettings = (body) => postJSON("/api/cash/settings", body);
+export const startCash = (body = {}) => postJSON("/api/cash/run", body);
+export const getCashResult = (runId) =>
+  getJSON(`/api/cash/result/${encodeURIComponent(runId)}`);
+export const getCashHistory = () => getJSON("/api/cash/reports");
+// Phase 2 — synchronous, deterministic solver + scenarios (no run, instant).
+export const cashSolve = (body = {}) => postJSON("/api/cash/solve", body);
+export const cashScenario = (levers = {}) => postJSON("/api/cash/scenario", { levers });
 
 // ---- 跨境财务 (cross-border finance hub) — 贸易方式 settings --------------------
 export const getCrossBorderSettings = () => getJSON("/api/cross-border/settings");
@@ -136,27 +150,13 @@ export const classifyCbFlag = (flagId, label) =>
 export const scheduleCb = (kind, formData) =>
   postForm(`/api/crossborder/${encodeURIComponent(kind)}/schedule`, formData);
 
-// ---- token manager (founder 成本控制台) ---------------------------------------
-export const getTokens = () => getJSON("/api/tokens");
-export const setTokensTotal = (limit) => postJSON("/api/tokens/total", { limit });
-export const setTokensBudget = (name, limit) => postJSON("/api/tokens/budget", { name, limit });
-export const removeTokensBudget = (name) => postJSON("/api/tokens/budget/remove", { name });
-export const resetTokens = () => postJSON("/api/tokens/reset");
-
-// ---- unified API storefront (founder 开发者接口) -------------------------------
-export const saveAccountModels = (ids) => postJSON("/api/account/models", { models: ids });
-export const runFusion = (payload) => postJSON("/api/fusion", payload);
-
-// ---- public Fusion chat (the landing page) ------------------------------------
+// ---- Fusion chat (sign-in required) ---------------------------------------------
 export const getFusionModels = () => getJSON("/api/fusion/models");
-export const getFusionQuota = () => getJSON("/api/fusion/quota");
 export const fusionChat = (payload) => postJSON("/api/fusion/chat", payload);
 // Sign-in-required Fusion conversation memory (account-owned, encrypted at rest).
 export const getFusionConversations = () => getJSON("/api/fusion/conversations");
 export const getFusionConversation = (id) => getJSON(`/api/fusion/conversations/${id}`);
 export const createFusionConversation = (body) => postJSON("/api/fusion/conversations", body || {});
-export const importFusionConversation = (messages) =>
-  postJSON("/api/fusion/conversations/import", { messages });
 export const renameFusionConversation = (id, title) =>
   patchJSON(`/api/fusion/conversations/${id}`, { title });
 export const pinFusionConversation = (id, pinned) =>
@@ -174,16 +174,12 @@ export const attachFusionFile = (conversationId, file) => {
   return postForm(`/api/fusion/conversations/${conversationId}/attach`, fd);
 };
 
-// ---- billing ------------------------------------------------------------------
-export const getPlans = () => getJSON("/api/plans");
-export const getOrders = () => getJSON("/api/orders");
-export const payCreate = (payload) => postJSON("/api/pay/create", payload);
-export const payStatus = (orderNo) => getJSON(`/api/pay/status/${encodeURIComponent(orderNo)}`);
-export const subscriptionCancel = () => postJSON("/api/subscription/cancel");
-export const subscriptionResume = () => postJSON("/api/subscription/resume");
-export const requestFapiao = (payload) => postJSON("/api/fapiao/request", payload);
-
 // ---- 企业大脑 (company brain) ---------------------------------------------------
+const expPath = "/api/company-brain/experience";
+export const getExperience = () => getJSON(expPath);
+export const updateExperience = (body) => postJSON(expPath, body);
+export const forgetExperience = (body) => request(expPath, { method: "DELETE",
+  headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 export const getBrainSummary = () => getJSON("/api/company-brain/summary");
 export const getBrainProfile = () => getJSON("/api/company-brain/profile");
 export const saveBrainProfile = (payload) => postJSON("/api/company-brain/profile", payload);
@@ -207,6 +203,8 @@ export const estimateBrainImport = (formData) =>
 export const startBrainImport = (formData) => postForm("/api/company-brain/import", formData);
 export const getBrainImport = (jobId) =>
   getJSON(`/api/company-brain/import/${encodeURIComponent(jobId)}`);
+export const retryBrainImport = (jobId) =>
+  postJSON(`/api/company-brain/import/${encodeURIComponent(jobId)}/retry`, {});
 
 // ---- 定时任务 (scheduled jobs) ---------------------------------------------------
 export const getScheduledJobs = () => getJSON("/api/scheduled-jobs");
@@ -231,6 +229,3 @@ export const onboardingKpiConfirm = (kpiMappings) =>
   postJSON("/api/onboarding/kpi-confirm", { kpi_mappings: kpiMappings });
 export const onboardingGenerate = () => postJSON("/api/onboarding/generate");
 export const onboardingSchedule = (channels) => postJSON("/api/onboarding/schedule", { channels });
-
-// ---- support ----------------------------------------------------------------------
-export const sendSupport = (payload) => postJSON("/api/support", payload);

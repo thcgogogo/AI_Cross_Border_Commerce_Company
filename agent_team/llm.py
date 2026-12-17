@@ -33,7 +33,7 @@ WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_use
 
 
 class LLMClient:
-    def __init__(self, api_key=None, token_manager=None, cost_listener=None):
+    def __init__(self, api_key=None, cost_listener=None):
         api_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
         # Strip whitespace/quotes a key can pick up when pasted into .env.
         if api_key:
@@ -44,9 +44,8 @@ class LLMClient:
                 "your key, or set the ANTHROPIC_API_KEY environment variable."
             )
         self._client = anthropic.Anthropic(api_key=api_key)
-        self.token_manager = token_manager  # optional: records spend / enforces budgets
         # optional callback(model, input_tokens, output_tokens) fired after every
-        # call so a caller (e.g. the web app) can bill the logged-in account.
+        # call so a caller (e.g. an orchestrator) can tally the run's ¥ cost.
         self.cost_listener = cost_listener
         # stop_reason of the most recent call ("end_turn" | "max_tokens" | ...).
         # "max_tokens" means the answer was CUT OFF at the output ceiling — callers
@@ -61,14 +60,11 @@ class LLMClient:
         effort="high",
         max_tokens=8000,
         max_retries=3,
-        budget=None,
         web_search=False,
     ):
         """Send one prompt to Claude and return the plain-text answer.
 
-        If a token_manager + budget are set, this checks the budget BEFORE
-        spending (raising BudgetExceededError if it's tapped out) and records
-        the real token usage afterward.
+        After the call, its token usage goes to the optional cost_listener.
 
         If web_search=True, Claude may search the live web (Anthropic's
         server-side tool) to ground its answer in current facts. A long search
@@ -97,13 +93,11 @@ class LLMClient:
 
         final = None
         for _ in range(6):  # cap web-search 'pause_turn' resumes
-            if self.token_manager and budget:
-                self.token_manager.ensure_can_spend(budget)  # may raise BudgetExceededError
             final = self._stream_final(
                 model=model, max_tokens=max_tokens, system=system, messages=messages,
                 extra_body=extra_body or None, tools=tools, max_retries=max_retries,
             )
-            self._meter(model, final, budget)
+            self._meter(model, final)
             if getattr(final, "stop_reason", None) != "pause_turn":
                 break
             # A web search is still running: hand the partial turn back so the
@@ -124,7 +118,6 @@ class LLMClient:
         effort="high",
         max_tokens=12000,
         max_retries=3,
-        budget=None,
         max_iterations=12,
         web_search=False,
     ):
@@ -135,9 +128,8 @@ class LLMClient:
                           (e.g. writes a real file) and returns a short status string
                           that is handed back to the model as the tool result.
 
-        Returns the model's accumulated text (its narration + closing summary). Budget
-        is checked before every API call and usage recorded after each, exactly like
-        complete()."""
+        Returns the model's accumulated text (its narration + closing summary). Usage
+        is reported after each API call, exactly like complete()."""
         system = [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}]
         messages = [{"role": "user", "content": user_content}]
 
@@ -157,13 +149,11 @@ class LLMClient:
         texts = []
         final = None
         for _ in range(max_iterations):
-            if self.token_manager and budget:
-                self.token_manager.ensure_can_spend(budget)  # may raise BudgetExceededError
             final = self._stream_final(
                 model=model, max_tokens=max_tokens, system=system, messages=messages,
                 extra_body=extra_body or None, tools=api_tools, max_retries=max_retries,
             )
-            self._meter(model, final, budget)
+            self._meter(model, final)
 
             blocks = list(getattr(final, "content", []) or [])
             for b in blocks:
@@ -199,16 +189,10 @@ class LLMClient:
         return joined or "(The model produced files but no summary text.)"
 
     # ----------------------------------------------------------------------
-    def _meter(self, model, final, budget):
-        """After a finished call: charge its ¥ cost to the budget (the team's CFO)
-        and notify the optional cost_listener (so the web app can bill the account).
-
-        The listener may raise BudgetExceededError to cut a run off when the
-        logged-in account runs out of credit — that propagates up like any other
-        budget stop, so the orchestrator assembles a partial deliverable."""
+    def _meter(self, model, final):
+        """After a finished call: hand its token usage to the optional cost_listener
+        (the orchestrators use it to tally each run's ¥ cost)."""
         inp, out = _usage_split(final)
-        if self.token_manager and budget:
-            self.token_manager.record_cost(budget, config.cost_cny(model, inp, out))
         if self.cost_listener:
             self.cost_listener(model, inp, out)
 

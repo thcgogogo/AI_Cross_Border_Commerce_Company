@@ -26,7 +26,7 @@ def parse_file(path, *, roots=None):
 
     Default-deny filesystem gate: roots=None → server mode, UNRESTRICTED (every existing
     caller — server uploads are already written into a server-controlled dir). When a
-    caller opts in with roots=[...] (the local daemon's path-aware run), the path MUST
+    caller opts in with roots=[...] (a run with approved workspace folders), the path MUST
     resolve inside an approved root BEFORE we open it. The WorkspaceViolation is raised
     HERE, outside the reader try/except below, so it propagates to the caller and never
     degrades into a soft "[Could not read…]" string."""

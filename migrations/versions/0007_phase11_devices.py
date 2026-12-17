@@ -19,7 +19,10 @@ Create Date: 2026-06-15
 import sqlalchemy as sa
 from alembic import op
 
-from agent_team.models import AGENT_RUN_STATUSES, DEVICE_STATUSES
+# Enum values frozen as they were when this migration was last current (these
+# tables were retired by 0020_oss_drop_business).
+DEVICE_STATUSES = ("pending", "active", "revoked")
+AGENT_RUN_STATUSES = ("running", "succeeded", "failed", "stopped")
 
 # revision identifiers, used by Alembic.
 revision = "0007_phase11_devices"

@@ -7,17 +7,13 @@ This is the glue between the agent pipeline and the long-term memory:
         bookkeeping for each account and each job.
 
   extract_metrics_to_db(analysis, company_id, run_id, llm)
-        ONE cheap LLM call that pulls concrete numeric metrics out of the Data
-        Analyst's output and stores them. Best-effort: any failure is logged and
-        swallowed — extraction must NEVER fail the agent run.
+        Extract concrete numeric metrics from analysis or a historical file.
+        Reporting treats extraction as best effort. Dedicated imports report failures.
 
   load_memory_context(company_id)  /  build_memory_block(company_id)
         assemble what previous runs learned (profile + report preferences +
         glossary + recent metrics) into a compact string the CEO and Report
         Writer can read, capped to ~4000 tokens.
-
-  migrate_accounts_to_companies(customers_json_path)
-        on app start, back-fill a companies row for every existing JSON account.
 
 All public functions return plain values (ints / strings / counts), never live
 ORM objects, so results are safe to pass across the background job threads.
@@ -36,34 +32,15 @@ from sqlalchemy import func
 
 from . import config, crypto, db
 from .models import (
-    ACCOUNT_ACTIVE,
-    AnonFusionUsage,
     AUDIT_ACTIONS,
     CODE_PURPOSES,
     DELIVERY_FAILED,
-    DELIVERY_SENT,
     DELIVERY_STATUSES,
-    FAPIAO_REJECTED,
-    FAPIAO_REQUESTED,
-    FAPIAO_STATUSES,
-    LIFECYCLE_KINDS,
     ONBOARDING_COMPLETED,
     ONBOARDING_EVENT_KINDS,
     ONBOARDING_LAST_STEP,
     ONBOARDING_SKIPPED,
     ONBOARDING_STEPS,
-    ORDER_CREATED,
-    ORDER_FAILED,
-    ORDER_PAID,
-    ORDER_REFUNDED,
-    ORDER_SINGLE_REPORT,
-    ORDER_STATUSES,
-    ORDER_TOPUP,
-    ORDER_TYPES,
-    AGENT_RUN_FAILED,
-    AGENT_RUN_RUNNING,
-    AGENT_RUN_STATUSES,
-    QUOTA_RUN_KINDS,
     AR_FLAG_CLASSIFIED,
     AR_FLAG_OPEN,
     AR_FLAG_RESOLVED,
@@ -71,48 +48,29 @@ from .models import (
     DUNNING_STATE_DRAFT,
     DUNNING_STATE_EDITED,
     DUNNING_STATE_SENT,
+    DUNNING_STATE_SENDING,
+    DUNNING_STATE_UNKNOWN,
     DUNNING_STATE_DISMISSED,
-    DUNNING_TIER_HANDOFF,
     RUN_FAILED,
-    RUN_KIND_AR,
-    RUN_KIND_DEVICE,
-    RUN_KIND_FUSION_SEED,
-    RUN_KIND_IMPORT,
-    RUN_KIND_RECON,
     RUN_KIND_REPORT,
     RUN_KINDS,
-    RUN_RUNNING,
     RUN_STATUSES,
-    RUN_SUCCEEDED,
     SETTLE_EXC_CLASSIFIED,
     SETTLE_EXC_OPEN,
     SETTLE_EXC_RESOLVED,
     SOURCE_LATEST_UPLOAD,
     SOURCE_MODES,
-    SUB_ACTIVE,
-    SUB_CANCELED,
-    SUB_STATUSES,
     VOTE_VALUES,
-    Account,
-    AgentCatalog,
-    AgentInstall,
-    AgentRun,
     AuditLog,
     ChangelogSeen,
     Company,
     CompanyProfile,
     Delivery,
-    FapiaoRequest,
     Feedback,
     GlossaryTerm,
-    LifecycleEvent,
     Metric,
     OnboardingEvent,
-    Order,
     PhoneCode,
-    PlatformBreaker,
-    PlatformSpend,
-    ReconReport,
     ReportPreference,
     Run,
     ScheduledJob,
@@ -121,6 +79,11 @@ from .models import (
     SettlementReport,
     ARReport,
     ARFlag,
+    MIWatchlist,
+    MIIntelPool,
+    MIReport,
+    CashPositionSettings,
+    CashPositionReport,
     CrossBorderReport,
     CrossBorderFlag,
     CB_FLAG_OPEN,
@@ -138,203 +101,14 @@ from .models import (
     FUSION_MSG_OK,
     FUSION_ROLE_USER,
     FUSION_ROLE_ASSISTANT,
-    Subscription,
-    SupportRequest,
 )
-from .token_manager import BudgetExceededError
-
-
-# ---------------------------------------------------------------------------
-# Phase 11 — the agent catalog (deployable-agent marketplace for the desktop daemon).
-# Pure DB; carries only the RUNNER-VISIBLE manifest (no model id / provider / ¥ — the
-# route layer builds the whitelist). publish_agent versions by content_hash so a
-# no-op republish never inflates the version.
-# ---------------------------------------------------------------------------
-def latest_agent_catalog(agent_id, published_only=True):
-    """The newest catalog row for `agent_id` as a plain dict, or None."""
-    with db.session_scope() as s:
-        q = s.query(AgentCatalog).filter(AgentCatalog.agent_id == agent_id)
-        if published_only:
-            q = q.filter(AgentCatalog.published.is_(True))
-        row = q.order_by(AgentCatalog.version.desc()).first()
-        if not row:
-            return None
-        return {"agent_id": row.agent_id, "version": row.version,
-                "content_hash": row.content_hash, "manifest_json": row.manifest_json}
-
-
-def publish_agent(agent_id, name_cn, manifest, content_hash):
-    """Snapshot a runner-visible `manifest` dict into agent_catalog. Idempotent by
-    content_hash: if the latest row already has this hash, return (its_version, False)
-    without inserting; otherwise insert version = max+1 (stamping manifest_version +
-    content_hash inline) and return (version, True)."""
-    with db.session_scope() as s:
-        latest = (s.query(AgentCatalog).filter(AgentCatalog.agent_id == agent_id)
-                  .order_by(AgentCatalog.version.desc()).first())
-        if latest and latest.content_hash == content_hash:
-            return latest.version, False
-        version = (latest.version if latest else 0) + 1
-        stamped = dict(manifest)
-        stamped["manifest_version"] = version
-        stamped["content_hash"] = content_hash
-        s.add(AgentCatalog(
-            agent_id=agent_id, version=version, name_cn=name_cn,
-            manifest_json=json.dumps(stamped, ensure_ascii=False),
-            content_hash=content_hash, published=True))
-        return version, True
-
-
-def set_agent_install(account_id, agent_id, active=True, pinned_version=None):
-    """Upsert one account's install of `agent_id` (insert, else update active/pin).
-    active=False is the soft uninstall — the row stays for history; the catalog query
-    filters on active."""
-    with db.session_scope() as s:
-        row = (s.query(AgentInstall)
-               .filter(AgentInstall.account_id == account_id,
-                       AgentInstall.agent_id == agent_id).one_or_none())
-        if row is None:
-            s.add(AgentInstall(account_id=account_id, agent_id=agent_id,
-                               active=bool(active), pinned_version=pinned_version))
-        else:
-            row.active = bool(active)
-            row.pinned_version = pinned_version
-
-
-def list_agent_installs(account_id):
-    """This account's installs as plain dicts (newest first)."""
-    with db.session_scope() as s:
-        rows = (s.query(AgentInstall).filter(AgentInstall.account_id == account_id)
-                .order_by(AgentInstall.created_at.desc()).all())
-        return [{"agent_id": r.agent_id, "active": bool(r.active),
-                 "pinned_version": r.pinned_version} for r in rows]
-
-
-def create_device_run(company_id, goal_text, device_id):
-    """Open a runs row for a desktop (device) run: kind='device_run', origin='device',
-    device_id stamped. Returns the run_id, or None. device_run is excluded from the
-    quota meter, the ¥29 credit consume, and the default 历史报告 filter — exactly like
-    'import' — because count_runs_*/list_runs/consume_report_credit all gate on
-    kind == 'report'."""
-    if not company_id:
-        return None
-    with db.session_scope() as s:
-        run = Run(company_id=company_id, goal_text=goal_text or "", status=RUN_RUNNING,
-                  kind=RUN_KIND_DEVICE, origin="device",
-                  device_id=str(device_id)[:32] if device_id else None)
-        s.add(run)
-        s.flush()
-        return run.id
-
-
-def create_agent_run(run_id, account_id, device_id, agent_id,
-                     agent_catalog_id=None, manifest_hash=None):
-    """INSERT an agent_run row (status='running') tied to an open runs.id. Returns the
-    agent_run id, or None."""
-    if not run_id:
-        return None
-    with db.session_scope() as s:
-        ar = AgentRun(
-            run_id=run_id, account_id=account_id,
-            device_id=str(device_id)[:32] if device_id else None,
-            agent_id=str(agent_id)[:64] if agent_id else None,
-            agent_catalog_id=agent_catalog_id,
-            manifest_hash=str(manifest_hash)[:71] if manifest_hash else None,
-            status=AGENT_RUN_RUNNING)
-        s.add(ar)
-        s.flush()
-        return ar.id
-
-
-def _agent_run_to_dict(ar):
-    if ar is None:
-        return None
-    return {"id": ar.id, "run_id": ar.run_id, "account_id": ar.account_id,
-            "device_id": ar.device_id, "agent_id": ar.agent_id, "status": ar.status,
-            "cost_yuan": float(ar.cost_yuan or 0), "report_summary": ar.report_summary or "",
-            "report_sha256": ar.report_sha256, "report_bytes": ar.report_bytes,
-            "deliverable_kind": ar.deliverable_kind,
-            "started_at": _iso(ar.started_at), "finished_at": _iso(ar.finished_at)}
-
-
-def get_agent_run(agent_run_id):
-    with db.session_scope() as s:
-        return _agent_run_to_dict(s.get(AgentRun, agent_run_id))
-
-
-def finish_agent_run(agent_run_id, status, cost_yuan=None, report_summary=None,
-                     report_sha256=None, report_bytes=None, deliverable_kind=None):
-    """Close out the agent_run SUMMARY. Coerces an unknown status to 'failed'; truncates
-    text defensively so a runaway client can't bloat the row. Returns True if updated."""
-    if not agent_run_id:
-        return False
-    if status not in AGENT_RUN_STATUSES:
-        status = AGENT_RUN_FAILED
-    with db.session_scope() as s:
-        ar = s.get(AgentRun, agent_run_id)
-        if ar is None:
-            return False
-        ar.status = status
-        ar.finished_at = datetime.utcnow()
-        if cost_yuan is not None:
-            ar.cost_yuan = _coerce_float(cost_yuan) or 0
-        if report_summary is not None:
-            ar.report_summary = str(report_summary)[:8000]   # text only, never bytes
-        if report_sha256 is not None:
-            ar.report_sha256 = str(report_sha256)[:64]
-        if report_bytes is not None:
-            try:
-                ar.report_bytes = int(report_bytes)
-            except (TypeError, ValueError):
-                pass
-        if deliverable_kind is not None:
-            ar.deliverable_kind = str(deliverable_kind)[:32]
-        return True
-
-
-def finish_agent_run_for_run(run_id, status, **summary):
-    """Find the agent_run tied to `run_id` and close it (convenience for the finish
-    endpoint, which knows the run_id but not the agent_run id). Returns True if found."""
-    with db.session_scope() as s:
-        ar = (s.query(AgentRun).filter(AgentRun.run_id == run_id)
-              .order_by(AgentRun.id.desc()).first())
-        ar_id = ar.id if ar else None
-    return finish_agent_run(ar_id, status, **summary) if ar_id else False
-
-
-def catalog_for_account(account_id):
-    """The resolved runner-visible catalog for a device of this account: for each
-    ACTIVE install, the pinned version (if set) else the latest PUBLISHED version.
-    Installs with no published catalog row are skipped. NEVER resolves a model — it
-    only reads stored manifest_json (whitelisted at publish time)."""
-    out = []
-    with db.session_scope() as s:
-        installs = (s.query(AgentInstall)
-                    .filter(AgentInstall.account_id == account_id,
-                            AgentInstall.active.is_(True)).all())
-        for inst in installs:
-            q = s.query(AgentCatalog).filter(
-                AgentCatalog.agent_id == inst.agent_id,
-                AgentCatalog.published.is_(True))
-            if inst.pinned_version is not None:
-                q = q.filter(AgentCatalog.version == inst.pinned_version)
-            row = q.order_by(AgentCatalog.version.desc()).first()
-            if not row:
-                continue
-            try:
-                manifest = json.loads(row.manifest_json)
-            except Exception:
-                continue
-            out.append({"agent_id": row.agent_id, "version": row.version,
-                        "content_hash": row.content_hash, "manifest": manifest})
-    return out
 
 
 # The Phase 5 on-disk layout, anchored at the project root (same root db.py uses
 # for data/company_brain.db). Kept here so the scheduler + orchestrator wiring
 # agree on where uploads and rendered PDFs live without importing app.py.
-_PKG_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(_PKG_DIR)
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
+PROJECT_ROOT = config.PROJECT_ROOT
+DATA_DIR = config.data_path("DATA_DIR", "data")      # $DATA_DIR moves all of it
 UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")     # data/uploads/<company_id>/<batch>/
 REPORTS_DIR = os.path.join(DATA_DIR, "reports")     # data/reports/<company_id>/<run_id>.pdf
 
@@ -420,9 +194,8 @@ def get_or_create_company(account_email, company_name=None, industry=None):
 def create_run(company_id, goal_text, kind=RUN_KIND_REPORT):
     """Open a runs row (status=running) and return its id, or None if no company.
 
-    `kind` separates quota-metered report runs from the free 历史数据导入
-    back-fill (kind="import") — import runs used to eat the 免费体验 plan's
-    2-lifetime quota and show up as dead rows in 历史报告 (Phase 6 B1)."""
+    `kind` separates report runs from the 历史数据导入 back-fill (kind="import"),
+    which must not show up as dead rows in 历史报告 (Phase 6 B1)."""
     if not company_id:
         return None
     if kind not in RUN_KINDS:
@@ -454,28 +227,19 @@ def finish_run(run_id, status, total_cost_yuan=None, report_path=None):
                 pass
         if report_path is not None:
             run.report_path = report_path
-    # B4 — one chokepoint for every run path (interactive / scheduled / wizard):
-    # a counting run that landed beyond the base plan quota consumes one 单次
-    # 报告 credit. Best-effort: credit bookkeeping must never fail a run.
-    if status != RUN_FAILED:
-        try:
-            consume_report_credit_if_over_quota(run_id)
-        except Exception:
-            pass
 
 
 # ---------------------------------------------------------------------------
 # Metric extraction (one extra LLM call after the Data Analyst)
 # ---------------------------------------------------------------------------
-def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=None):
+def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=None,
+                          require_result=False):
     """Extract numeric metrics from an analysis and store them. Returns the count
     of rows inserted.
 
     BEST-EFFORT BY DESIGN: missing inputs, an LLM error, malformed JSON, or a DB
-    error are all logged (via the optional `log` callback) and swallowed — this
-    must NEVER raise into / fail the agent run. The single exception is a token
-    BudgetExceededError, which we re-raise so the orchestrator can cut the run
-    off cleanly (it is the global spend guard, not an extraction failure).
+    error are logged and swallowed during report generation. A dedicated import
+    can require a usable result and surface a failed file to its operator.
     """
     def _note(msg):
         if log:
@@ -491,11 +255,23 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
     # every other model call. Only build a fresh one as a last resort.
     if llm is None:
         try:
-            from .providers import ModelRouter
-            llm = ModelRouter()
+            from .workflow_fusion import workflow_router
+            llm = workflow_router("import", company_id, run_id)
         except Exception as e:  # pragma: no cover - depends on env keys
             _note(f"metric extraction skipped (no LLM available: {e}).")
             return 0
+
+    from .workflow_fusion import step_options
+
+    validate = None
+    if getattr(llm, "fusion_enabled", False):
+        # Reject hallucinated values before selection and again at reconciliation.
+        # Grouped numbers and percentages follow the same convention as _coerce_float.
+        amounts = {_coerce_float(n) for n in re.findall(
+            r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?", analysis_output)}
+
+        def validate(raw):
+            return _valid_metric_rows(raw, amounts)
 
     rows = None
     for attempt in (1, 2):  # one retry on total failure
@@ -504,15 +280,13 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
                 system_prompt=METRIC_EXTRACTION_SYSTEM_PROMPT,
                 user_content=f"ANALYSIS:\n{analysis_output}",
                 # HAIKU by default; the domestic model under TEAM_MODEL_PRESET=domestic
-                # (this is not an agent, so the founder UI can't reassign it — hence the
-                # dedicated EXTRACTION_MODEL knob keeps the company brain off Anthropic).
+                # (this is not an agent, so model_overrides.json can't reassign it — hence
+                # the dedicated EXTRACTION_MODEL knob keeps the company brain off Anthropic).
                 model=config.extraction_model(),
                 effort="low",            # ignored for Haiku, harmless if not
                 max_tokens=METRIC_EXTRACTION_MAX_TOKENS,
-                budget=config.AGENT_TEAM_BUDGET,
+                **step_options(llm, "extract_metrics", validate),
             )
-        except BudgetExceededError:
-            raise  # let the run handler cut off cleanly
         except Exception as e:
             _note(f"metric extraction LLM call failed on attempt {attempt} ({e}).")
             continue
@@ -520,11 +294,15 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
             _note("metric extraction reply hit the output-token limit — "
                   "salvaging complete rows from the truncated array.")
         rows = _parse_metrics_json(raw)
+        if rows == [] and validate is not None:
+            return 0
         if rows:
             break
         _note(f"metric extraction attempt {attempt} produced no parseable metric rows.")
     if not rows:
         _note(METRIC_EXTRACTION_FAILURE_WARNING)
+        if require_result:
+            raise ValueError("No validated metric extraction was available.")
         return 0
 
     inserted = 0
@@ -537,10 +315,24 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
                     inserted += 1
     except Exception as e:  # never let a DB hiccup fail the run
         _note(f"metric extraction DB write failed — skipping ({e}).")
+        if require_result:
+            raise
         return 0
 
     _note(f"metric extraction stored {inserted} metric(s) to the company brain.")
     return inserted
+
+
+def _valid_metric_rows(raw, amounts):
+    try:
+        rows = json.loads(raw)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(rows, list) and all(
+        isinstance(row, dict) and isinstance(row.get("metric_name"), str)
+        and row["metric_name"].strip() and _coerce_float(row.get("value")) is not None
+        and _coerce_float(row["value"]) in amounts
+        for row in rows)
 
 
 def _parse_metrics_json(raw):
@@ -712,17 +504,24 @@ def metric_briefs(metric_ids):
 # ---------------------------------------------------------------------------
 # Memory context (injected into the CEO + Report Writer before the run)
 # ---------------------------------------------------------------------------
-def build_memory_block(company_id):
+def metric_cutoff(company_id):
+    """Pin the last visible company metric before a report starts."""
+    with db.session_scope() as s:
+        return s.query(func.max(Metric.id)).filter_by(company_id=company_id).scalar() or 0
+
+
+def build_memory_block(company_id, *, cutoff=None):
     """The full block to inject: the verbatim header + the memory body. Returns
     "" when there's nothing to inject (a brand-new company), so the caller can
     skip injection cleanly."""
-    body = load_memory_context(company_id)
+    body = load_memory_context(company_id, cutoff=cutoff)
     if not body:
         return ""
     return f"{MEMORY_HEADER}\n{body}"
 
 
-def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMORY_MAX_TOKENS):
+def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMORY_MAX_TOKENS,
+                        *, cutoff=None):
     """Assemble what previous runs learned into a compact string:
       - the company profile JSON,
       - all active report preferences,
@@ -743,7 +542,17 @@ def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMOR
 
         profile = s.query(CompanyProfile).filter_by(company_id=company_id).one_or_none()
         if profile and (profile.profile_json or "").strip():
-            head_sections.append("## 公司档案 / Company profile\n" + profile.profile_json.strip())
+            try:
+                profile_data = json.loads(profile.profile_json)
+            except (TypeError, ValueError):
+                profile_data = {}
+            fields = ("company_name", "industry", "business_desc", "fiscal_week_start",
+                      "kpi_mappings")
+            public = {k: profile_data[k] for k in fields if isinstance(profile_data, dict)
+                      and k in profile_data}
+            if public:
+                head_sections.append("## 公司档案 / Company profile\n"
+                                     + json.dumps(public, ensure_ascii=False))
 
         prefs = (s.query(ReportPreference)
                  .filter_by(company_id=company_id, active=True)
@@ -763,7 +572,7 @@ def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMOR
 
         head = "\n\n".join(head_sections)
 
-        period_blocks = _recent_metric_blocks(s, company_id, max_periods)
+        period_blocks = _recent_metric_blocks(s, company_id, max_periods, cutoff=cutoff)
 
         if not head and not period_blocks:
             return ""
@@ -771,16 +580,16 @@ def load_memory_context(company_id, max_periods=RECENT_PERIODS, max_tokens=MEMOR
         return _assemble_capped(head, period_blocks, max_tokens)
 
 
-def _recent_metric_blocks(session, company_id, max_periods):
+def _recent_metric_blocks(session, company_id, max_periods, *, cutoff=None):
     """Return formatted metric tables, one per period, NEWEST period first.
 
     "Newest" is defined by the largest metric id seen in each period_label, which
     is deterministic and matches insertion order across runs.
     """
-    metrics = (session.query(Metric)
-               .filter(Metric.company_id == company_id)
-               .order_by(Metric.id.asc())
-               .all())
+    query = session.query(Metric).filter(Metric.company_id == company_id)
+    if cutoff is not None:
+        query = query.filter(Metric.id <= cutoff)
+    metrics = query.order_by(Metric.id.asc()).all()
     if not metrics:
         return []
 
@@ -1080,36 +889,6 @@ def parse_unknown_terms(text):
 
 
 # ---------------------------------------------------------------------------
-# One-time migration: JSON accounts -> companies rows
-# ---------------------------------------------------------------------------
-def migrate_accounts_to_companies(customers_json_path):
-    """Create a companies row for every existing JSON account. Idempotent — skips
-    accounts that already have a company. Returns the number of NEW rows created.
-
-    Reads the JSON store directly because customers.py exposes no iterate-all API.
-    """
-    try:
-        with open(customers_json_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (FileNotFoundError, ValueError, OSError):
-        return 0
-
-    accounts = (data or {}).get("customers") or []
-    created = 0
-    with db.session_scope() as s:
-        for rec in accounts:
-            email = (rec.get("email") or "").strip().lower()
-            if not email:
-                continue
-            if s.query(Company.id).filter(Company.account_email == email).first():
-                continue  # already migrated
-            name = (rec.get("company") or rec.get("name") or "").strip() or None
-            s.add(Company(account_email=email, company_name=name))
-            created += 1
-    return created
-
-
-# ---------------------------------------------------------------------------
 # Phase 7 — scheduler liveness heartbeat (read by /healthz)
 # ---------------------------------------------------------------------------
 # The dedicated scheduler process stamps this every ~minute. /healthz compares the
@@ -1248,10 +1027,6 @@ def _run_to_dict(r):
         "kind": r.kind or RUN_KIND_REPORT,
         "total_cost_yuan": float(r.total_cost_yuan or 0.0),
         "report_path": r.report_path or "",
-        # Phase 11 — provenance: 'cloud' (web/scheduled) or 'device' (synced from a
-        # paired desktop daemon). The 历史 UI badges device runs + offers no PDF.
-        "origin": r.origin or "cloud",
-        "device_id": r.device_id or "",
         "started_at": _iso(r.started_at),
         "finished_at": _iso(r.finished_at),
     }
@@ -1310,7 +1085,6 @@ def _job_to_dict(j):
         "source_mode": j.source_mode,
         "fixed_file_paths": _loads_list(j.fixed_file_paths),
         "delivery_channels": _loads_list(j.delivery_channels),
-        "budget_cny": j.budget_cny,
         "active": bool(j.active),
         "last_run_at": _iso(j.last_run_at),
         "last_status": j.last_status or "",
@@ -1321,7 +1095,7 @@ def _job_to_dict(j):
 def create_scheduled_job(company_id, name_cn, cron_expr, goal_template="",
                          source_mode=SOURCE_LATEST_UPLOAD, industry_override=None,
                          fixed_file_paths=None, delivery_channels=None,
-                         budget_cny=None, active=True, engine_kind=None):
+                         active=True, engine_kind=None):
     """Insert a 定时任务 row and return its id (None if no company / no name)."""
     if not company_id:
         return None
@@ -1342,7 +1116,6 @@ def create_scheduled_job(company_id, name_cn, cron_expr, goal_template="",
             source_mode=source_mode,
             fixed_file_paths=json.dumps(fixed_file_paths or [], ensure_ascii=False),
             delivery_channels=json.dumps(delivery_channels or [], ensure_ascii=False),
-            budget_cny=_coerce_float(budget_cny),
             active=bool(active),
         )
         s.add(job)
@@ -1365,7 +1138,7 @@ def list_scheduled_jobs(company_id):
 def get_scheduled_job(job_id):
     """One job as a plain dict, enriched with the owning account's email + company
     name, or None. The scheduler re-reads a job through here at fire time, and the
-    executor needs account_email to resolve the customer for billing — so this MUST
+    executor needs account_email to resolve the owning account — so this MUST
     carry the same enrichment as list_active_scheduled_jobs (an inner join, so a job
     whose company row vanished resolves to None and is simply skipped)."""
     if not job_id:
@@ -1386,7 +1159,7 @@ def get_scheduled_job(job_id):
 
 def list_active_scheduled_jobs():
     """Every ACTIVE job across all accounts, enriched with the owning account's
-    email + name so the scheduler can resolve the customer for billing. The
+    email + name so the scheduler can resolve the owning account. The
     scheduler loads these at boot and after any change."""
     with db.session_scope() as s:
         rows = (s.query(ScheduledJob, Company.account_email, Company.company_name)
@@ -1410,7 +1183,7 @@ def update_scheduled_job(company_id, job_id, **fields):
         return False
     allowed = {"name_cn", "cron_expr", "industry_override", "goal_template",
                "source_mode", "fixed_file_paths", "delivery_channels",
-               "budget_cny", "active", "engine_kind"}
+               "active", "engine_kind"}
     with db.session_scope() as s:
         j = s.query(ScheduledJob).filter_by(id=job_id, company_id=company_id).one_or_none()
         if j is None:
@@ -1424,8 +1197,6 @@ def update_scheduled_job(company_id, job_id, **fields):
                 j.source_mode = v if v in SOURCE_MODES else j.source_mode
             elif k == "industry_override":
                 j.industry_override = (v or "").strip() or None
-            elif k == "budget_cny":
-                j.budget_cny = _coerce_float(v)
             elif k == "active":
                 j.active = bool(v)
             else:
@@ -1458,13 +1229,18 @@ def mark_job_run(job_id, status):
 
 
 # ---- Deliveries (one row per channel attempt; never stores creds/URLs) -----
+# Keep existing delivery enums readable on both SQLite and PostgreSQL. An
+# unresolved attempt has a durable reason from before the transport was called.
+DELIVERY_UNCONFIRMED = "送达状态待核实，请检查发送记录后再决定是否重发。"
+
+
 def _delivery_to_dict(d):
     return {
         "id": d.id,
         "job_id": d.job_id,
         "run_id": d.run_id,
         "channel": d.channel,
-        "status": d.status,
+        "status": "unknown" if d.error == DELIVERY_UNCONFIRMED else d.status,
         "error": d.error or "",
         "created_at": _iso(d.created_at),
     }
@@ -1486,6 +1262,13 @@ def record_delivery(channel, status, job_id=None, run_id=None, error=None):
         s.add(d)
         s.flush()
         return d.id
+
+
+def finish_delivery(delivery_id, status, error):
+    with db.session_scope() as s:
+        row = s.get(Delivery, delivery_id)
+        row.status = status
+        row.error = error
 
 
 def list_deliveries(job_id=None, run_id=None, company_id=None, limit=200):
@@ -1552,8 +1335,7 @@ def get_feedback(feedback_id):
 
 def list_feedback(company_id=None, vote=None, limit=1000):
     """Feedback rows, newest first, optionally filtered by owning company and/or
-    vote. Each row carries the company's account_email so the founder dashboard
-    can show who said what across every company."""
+    vote. Each row carries the company's account_email."""
     vote = vote if vote in VOTE_VALUES else None
     with db.session_scope() as s:
         q = s.query(Feedback, Company.account_email).outerjoin(
@@ -1566,7 +1348,7 @@ def list_feedback(company_id=None, vote=None, limit=1000):
         return [_feedback_to_dict(f, email) for (f, email) in rows]
 
 
-def known_numbers_for_company(company_id):
+def known_numbers_for_company(company_id, *, cutoff=None, run_id=None):
     """Every numeric metric value known for this company, as a set of normalized
     strings — the auditor's "system-verified numbers" set. Includes a few common
     renderings (raw, integer, comma-grouped) so the cheap auditor matches figures
@@ -1575,9 +1357,10 @@ def known_numbers_for_company(company_id):
     if not company_id:
         return out
     with db.session_scope() as s:
-        rows = (s.query(Metric.value)
-                .filter(Metric.company_id == company_id, Metric.value.isnot(None))
-                .all())
+        query = s.query(Metric.value).filter(Metric.company_id == company_id, Metric.value.isnot(None))
+        if cutoff is not None:
+            query = query.filter((Metric.id <= cutoff) | (Metric.run_id == run_id))
+        rows = query.all()
     for (v,) in rows:
         out.update(_number_variants(v))
     return out
@@ -1608,24 +1391,16 @@ def _iso(dt):
 
 
 # ===========================================================================
-# Phase 8 — phone verification codes, audit trail, platform spend + breaker
+# Phase 8 — phone verification codes and the audit trail
 # ===========================================================================
-# These are the low-level DB primitives. The POLICY around platform spend (caps,
-# tripping the breaker, firing alerts) lives in platform_guard.py; the SMS send +
-# code generation live in sms.py. Everything here stores only HASHES of codes and
-# never persists a secret value.
-
-_BREAKER_NAME = "platform"
+# These are the low-level DB primitives; the SMS send + code generation live in
+# sms.py. Everything here stores only HASHES of codes and never persists a secret
+# value.
 
 
 def _hash_code(code):
     """SHA-256 hex of a verification code. We persist ONLY this — never the code."""
     return hashlib.sha256(str(code or "").encode("utf-8")).hexdigest()
-
-
-def hour_bucket(when=None):
-    """The "YYYY-MM-DDTHH" UTC bucket key for `when` (now if None)."""
-    return (when or datetime.utcnow()).strftime("%Y-%m-%dT%H")
 
 
 # ---- Phone verification codes ---------------------------------------------
@@ -1735,727 +1510,8 @@ def list_audit(account_id=None, action=None, limit=200):
         } for r in rows]
 
 
-# ---- Platform spend (the circuit-breaker's cost meter) --------------------
-def record_platform_spend(provider, yuan, account_id=None, when=None):
-    """Append one upstream-spend row (best-effort; never raises). Called from the
-    universal billing chokepoint for every billed upstream call. Returns id or None."""
-    try:
-        amount = float(yuan or 0)
-    except (TypeError, ValueError):
-        return None
-    if amount <= 0:
-        return None
-    when = when or datetime.utcnow()
-    try:
-        with db.session_scope() as s:
-            row = PlatformSpend(
-                hour_bucket=hour_bucket(when),
-                provider=str(provider or "unknown")[:32],
-                account_id=(str(account_id)[:32] if account_id else None),
-                yuan=amount,
-                created_at=when,
-            )
-            s.add(row)
-            s.flush()
-            return row.id
-    except Exception:
-        return None
-
-
-def sum_platform_spend(since, account_id=None):
-    """SUM of platform_spend.yuan for rows created at/after `since` (a datetime),
-    optionally restricted to one account. Returns a float (0.0 when none)."""
-    from sqlalchemy import func
-    with db.session_scope() as s:
-        q = s.query(func.coalesce(func.sum(PlatformSpend.yuan), 0))
-        q = q.filter(PlatformSpend.created_at >= since)
-        if account_id is not None:
-            q = q.filter(PlatformSpend.account_id == str(account_id))
-        return float(q.scalar() or 0)
-
-
-# ---- Circuit-breaker latch (single reused row) ----------------------------
-def _breaker_dict(row):
-    return {
-        "tripped": bool(row.tripped),
-        "scope": row.scope,
-        "reason": row.reason,
-        "tripped_at": _iso(row.tripped_at),
-        "cleared_at": _iso(row.cleared_at),
-        "updated_at": _iso(row.updated_at),
-    }
-
-
-def _get_or_create_breaker(session):
-    row = (session.query(PlatformBreaker)
-           .filter(PlatformBreaker.name == _BREAKER_NAME).one_or_none())
-    if row is None:
-        row = PlatformBreaker(name=_BREAKER_NAME, tripped=False,
-                              updated_at=datetime.utcnow())
-        session.add(row)
-        session.flush()
-    return row
-
-
-def get_breaker():
-    """The breaker latch as a plain dict (created in the OFF state on first read)."""
-    with db.session_scope() as s:
-        return _breaker_dict(_get_or_create_breaker(s))
-
-
-def trip_breaker(scope, reason):
-    """Latch the breaker tripped (idempotent — keeps the first trip's timestamp if
-    already tripped). Returns the breaker dict."""
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        row = _get_or_create_breaker(s)
-        if not row.tripped:
-            row.tripped = True
-            row.tripped_at = now
-        row.scope = (str(scope)[:16] if scope else row.scope)
-        row.reason = (str(reason)[:255] if reason else row.reason)
-        row.updated_at = now
-        return _breaker_dict(row)
-
-
-def reset_breaker():
-    """Clear the breaker and stamp `cleared_at`=now. Rolling spend sums then count
-    only rows created AFTER this instant, so service genuinely resumes and the
-    breaker re-trips only on NEW over-cap spend. Returns the breaker dict."""
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        row = _get_or_create_breaker(s)
-        row.tripped = False
-        row.scope = None
-        row.reason = None
-        row.cleared_at = now
-        row.updated_at = now
-        return _breaker_dict(row)
-
-
-def breaker_cleared_at():
-    """The breaker's last-reset instant as a raw datetime (or None). platform_guard
-    uses it to lower-bound the rolling spend window, so a reset zeroes the counter."""
-    with db.session_scope() as s:
-        return _get_or_create_breaker(s).cleared_at
-
-
-# ===========================================================================
-# Phase 9 — orders, subscriptions, fapiao, reconciliation
-# ===========================================================================
-# The DB primitives for the money path. POLICY lives elsewhere: provider crypto
-# in payments.py, the renewal tick in payments.daily_subscription_tick, the bill
-# comparison in reconciliation.py, the routes in app.py. The one invariant THIS
-# layer owns is the idempotent created→paid transition: mark_order_paid is a
-# single transaction that verifies the amount, flips the status, and credits the
-# wallet / activates the subscription — so a replayed notify can never double-credit.
-
-_CENT2 = Decimal("0.01")
-
-
-def _money2(x):
-    """A fen-quantized Decimal, or None on junk (callers decide how to fail)."""
-    try:
-        return Decimal(str(x)).quantize(_CENT2)
-    except (InvalidOperation, TypeError, ValueError):
-        return None
-
-
-def _parse_dt(s):
-    """A datetime from our _iso() format ("YYYY-MM-DD HH:MM:SS"), or None."""
-    if not s:
-        return None
-    try:
-        return datetime.fromisoformat(str(s))
-    except (ValueError, TypeError):
-        return None
-
-
-# ---- Orders -----------------------------------------------------------------
-def _order_to_dict(o):
-    return {
-        "id": o.id,
-        "order_no": o.order_no,
-        "account_id": o.account_id,
-        "type": o.type,
-        "plan_code": o.plan_code,
-        "amount_yuan": float(o.amount_yuan or 0),
-        "provider": o.provider,
-        "provider_txn_id": o.provider_txn_id,
-        "status": o.status,
-        "subject": o.subject,
-        "refunded_yuan": float(o.refunded_yuan or 0),
-        "created_at": _iso(o.created_at),
-        "paid_at": _iso(o.paid_at),
-    }
-
-
-def new_order_no():
-    """A fresh merchant order number (out_trade_no): sortable timestamp + random
-    suffix, well under every provider's 64-char limit."""
-    return "P%s%s" % (datetime.utcnow().strftime("%Y%m%d%H%M%S"),
-                      secrets.token_hex(5))
-
-
-def create_order(account_id, otype, amount_yuan, provider, plan_code=None,
-                 subject=None):
-    """Open an order row (status=created). Returns the order dict.
-    Raises ValueError on a bad type or a non-positive amount."""
-    if otype not in ORDER_TYPES:
-        raise ValueError("Unknown order type: %r" % (otype,))
-    amt = _money2(amount_yuan)
-    if amt is None or amt <= 0:
-        raise ValueError("Order amount must be a positive ¥ number.")
-    with db.session_scope() as s:
-        row = Order(
-            order_no=new_order_no(),
-            account_id=str(account_id),
-            type=otype,
-            plan_code=(plan_code or None),
-            amount_yuan=amt,
-            provider=str(provider or "mock")[:32],
-            status=ORDER_CREATED,
-            subject=(str(subject)[:255] if subject else None),
-            refunded_yuan=Decimal("0.00"),
-        )
-        s.add(row)
-        s.flush()
-        return _order_to_dict(row)
-
-
-def get_order(order_no):
-    """The order dict for a merchant order number, or None."""
-    if not order_no:
-        return None
-    with db.session_scope() as s:
-        o = s.query(Order).filter(Order.order_no == str(order_no).strip()).one_or_none()
-        return _order_to_dict(o) if o else None
-
-
-def list_orders(account_id=None, status=None, otype=None, limit=100):
-    """Orders newest-first, optionally filtered."""
-    with db.session_scope() as s:
-        q = s.query(Order)
-        if account_id is not None:
-            q = q.filter(Order.account_id == str(account_id))
-        if status in ORDER_STATUSES:
-            q = q.filter(Order.status == status)
-        if otype in ORDER_TYPES:
-            q = q.filter(Order.type == otype)
-        rows = q.order_by(Order.id.desc()).limit(int(limit)).all()
-        return [_order_to_dict(o) for o in rows]
-
-
-def list_paid_orders_between(provider, start, end):
-    """Orders for `provider` paid in [start, end) — the reconciliation window."""
-    with db.session_scope() as s:
-        rows = (s.query(Order)
-                .filter(Order.provider == provider,
-                        Order.paid_at.isnot(None),
-                        Order.paid_at >= start,
-                        Order.paid_at < end)
-                .order_by(Order.id.asc()).all())
-        return [_order_to_dict(o) for o in rows]
-
-
-def mark_order_failed(order_no):
-    """created → failed (the provider refused to open the trade). Any other state
-    is left untouched. Returns the order dict or None."""
-    with db.session_scope() as s:
-        o = (s.query(Order).filter(Order.order_no == str(order_no or "").strip())
-             .with_for_update().one_or_none())
-        if o is None:
-            return None
-        if o.status == ORDER_CREATED:
-            o.status = ORDER_FAILED
-        return _order_to_dict(o)
-
-
-def mark_order_paid(order_no, paid_amount, provider_txn_id=None):
-    """THE idempotent created→paid transition — Phase 9's money chokepoint.
-
-    ONE transaction: lock the order row, no-op successfully if it is already paid
-    (a REPLAYED notify must change nothing), verify the provider-VERIFIED paid
-    amount equals the stored order amount to the fen (the client is never
-    trusted), flip the status, then credit the wallet (top-up) or activate/extend
-    the subscription — all or nothing.
-
-    Returns {"ok": bool, "replay": bool, "reason": str|None, "order": dict|None};
-    ok=False reasons: amount_invalid | unknown_order | amount_mismatch."""
-    paid = _money2(paid_amount)
-    if paid is None or paid <= 0:
-        return {"ok": False, "replay": False, "reason": "amount_invalid", "order": None}
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        o = (s.query(Order).filter(Order.order_no == str(order_no or "").strip())
-             .with_for_update().one_or_none())
-        if o is None:
-            return {"ok": False, "replay": False, "reason": "unknown_order", "order": None}
-        if o.status in (ORDER_PAID, ORDER_REFUNDED):
-            # Replayed notify (delivered N times) → successful no-op, credit untouched.
-            return {"ok": True, "replay": True, "reason": None, "order": _order_to_dict(o)}
-        if paid != Decimal(o.amount_yuan).quantize(_CENT2):
-            return {"ok": False, "replay": False, "reason": "amount_mismatch",
-                    "order": _order_to_dict(o)}
-        # created → paid. (failed → paid is allowed too: if our create_order
-        # bookkeeping failed but the provider-side trade went through and the user
-        # actually paid, the verified money must land, not silently vanish.)
-        o.status = ORDER_PAID
-        o.paid_at = now
-        if provider_txn_id:
-            o.provider_txn_id = str(provider_txn_id)[:128]
-        if o.type == ORDER_TOPUP:
-            acc = (s.query(Account).filter(Account.id == o.account_id)
-                   .with_for_update().one_or_none())
-            if acc is not None and acc.balance_yuan is not None:
-                acc.balance_yuan = (Decimal(acc.balance_yuan) + paid).quantize(_CENT2)
-        elif o.type == ORDER_SINGLE_REPORT:
-            # EXPLICIT branch (redesign B4): falling through to the
-            # subscription else would call _activate_subscription_locked with
-            # plan_code=None, which defaults to "basic" — a ¥29 order must
-            # never grant a ¥199 subscription. It grants ONE report credit.
-            acc = (s.query(Account).filter(Account.id == o.account_id)
-                   .with_for_update().one_or_none())
-            if acc is not None:
-                acc.report_credits = int(acc.report_credits or 0) + 1
-        else:
-            _activate_subscription_locked(s, o.account_id, o.plan_code, now)
-        return {"ok": True, "replay": False, "reason": None, "order": _order_to_dict(o)}
-
-
-def deduct_report_credit(account_id):
-    """Remove ONE 单次报告 credit — the refund path (redesign B4), mirroring
-    deduct_balance's contract: raises ValueError with a clear Chinese message
-    when no unconsumed credit remains, so the caller REFUSES the refund instead
-    of going negative. Returns the remaining credit count, or None if the
-    account is unknown."""
-    with db.session_scope() as s:
-        acc = (s.query(Account).filter(Account.id == str(account_id))
-               .with_for_update().one_or_none())
-        if acc is None:
-            return None
-        credits = int(acc.report_credits or 0)
-        if credits < 1:
-            raise ValueError("该单次报告额度已被消费（剩余 0 份），无法退款。")
-        acc.report_credits = credits - 1
-        return credits - 1
-
-
-def consume_report_credit_if_over_quota(run_id):
-    """B4/C4 — make 单次报告 credits one-shot. Called when a run finishes: if
-    the run COUNTS toward the quota meter (kind='report', not failed, not
-    already credit-funded) and the quota-metered total now EXCEEDS the plan's
-    base quota, this run rode on a purchased credit — consume exactly one AND
-    stamp the run credit_funded, which removes it from the quota counters.
-    Without the stamp the consumed credit's run would count against the base
-    quota forever, so a SECOND ¥29 purchase on the lifetime trial bought
-    nothing (used=3 ≥ 2+1).
-
-    Runs that fit inside the base quota never touch credits, so a free user
-    with the 2-lifetime trial + 1 credit gets 3 runs total, and a failed run
-    never eats the ¥29. Two runs finishing in the same instant: the first one
-    marks+consumes and the metered count drops back to the quota, so the
-    second sees no overrun — credits can't be over-consumed (the account row
-    is locked for the decrement). Returns True when a credit was consumed."""
-    if not run_id:
-        return False
-    with db.session_scope() as s:
-        run = s.get(Run, run_id)
-        # 对账 (RUN_KIND_RECON) folds into the report quota/credits, so it can
-        # consume a 单次 credit too — QUOTA_RUN_KINDS covers both kinds.
-        if (run is None or run.kind not in QUOTA_RUN_KINDS
-                or run.status == RUN_FAILED or run.credit_funded):
-            return False
-        company_id = run.company_id
-        comp = s.get(Company, company_id)
-        email = (comp.account_email or "").strip().lower() if comp else None
-    if not email:
-        return False
-    with db.session_scope() as s:
-        acc = s.query(Account).filter(Account.email == email).one_or_none()
-        account_id = acc.id if acc else None
-    if not account_id:
-        return False
-
-    plan_code, _sub, _locked = effective_plan(account_id)
-    p = config.plan(plan_code)
-    quota = int(p.get("monthly_report_quota") or 0)
-    if not quota:
-        return False
-    used = (count_runs_total(company_id) if p.get("lifetime_quota")
-            else count_runs_this_month(company_id))
-    if used <= quota:
-        return False  # within the base plan quota — credits untouched
-    with db.session_scope() as s:
-        acc = (s.query(Account).filter(Account.id == account_id)
-               .with_for_update().one_or_none())
-        if acc is None or int(acc.report_credits or 0) < 1:
-            return False
-        acc.report_credits = int(acc.report_credits) - 1
-        run = s.get(Run, run_id)
-        if run is not None:
-            run.credit_funded = True
-        return True
-
-
-def mark_order_refunded(order_no, amount_yuan):
-    """Record a (full or partial) refund on a PAID order: accumulate
-    refunded_yuan; the status flips to refunded only when fully refunded. The
-    remaining-headroom check happens under the row lock. Returns
-    {"ok", "reason", "order"} — reasons: amount_invalid | unknown_order |
-    not_paid | over_refund."""
-    amt = _money2(amount_yuan)
-    if amt is None or amt <= 0:
-        return {"ok": False, "reason": "amount_invalid", "order": None}
-    with db.session_scope() as s:
-        o = (s.query(Order).filter(Order.order_no == str(order_no or "").strip())
-             .with_for_update().one_or_none())
-        if o is None:
-            return {"ok": False, "reason": "unknown_order", "order": None}
-        if o.status not in (ORDER_PAID, ORDER_REFUNDED):
-            return {"ok": False, "reason": "not_paid", "order": _order_to_dict(o)}
-        total = Decimal(o.amount_yuan).quantize(_CENT2)
-        done = Decimal(o.refunded_yuan or 0).quantize(_CENT2)
-        if amt > total - done:
-            return {"ok": False, "reason": "over_refund", "order": _order_to_dict(o)}
-        o.refunded_yuan = done + amt
-        if o.refunded_yuan >= total:
-            o.status = ORDER_REFUNDED
-        return {"ok": True, "reason": None, "order": _order_to_dict(o)}
-
-
-# ---- Subscriptions ----------------------------------------------------------
-def _sub_to_dict(x):
-    return {
-        "id": x.id,
-        "account_id": x.account_id,
-        "plan_code": x.plan_code,
-        "status": x.status,
-        "current_period_start": _iso(x.current_period_start),
-        "current_period_end": _iso(x.current_period_end),
-        "cancel_at_period_end": bool(x.cancel_at_period_end),
-        "renewal_order_no": x.renewal_order_no,
-        "created_at": _iso(x.created_at),
-        "updated_at": _iso(x.updated_at),
-    }
-
-
-def _activate_subscription_locked(s, account_id, plan_code, now):
-    """Inside mark_order_paid's transaction: activate or extend the subscription.
-
-    Same plan & still paid-through → the new period CHAINS onto the current end
-    (paying the renewal early never costs days). Lapsed, or a plan change → the
-    new period starts now (no proration). Payment always clears past_due, the
-    open renewal pointer, and any pending cancel-at-period-end."""
-    plan_code = (plan_code or "basic").strip().lower()
-    period = timedelta(days=config.SUBSCRIPTION_PERIOD_DAYS)
-    sub = (s.query(Subscription).filter(Subscription.account_id == str(account_id))
-           .with_for_update().one_or_none())
-    if sub is None:
-        s.add(Subscription(account_id=str(account_id), plan_code=plan_code,
-                           status=SUB_ACTIVE, current_period_start=now,
-                           current_period_end=now + period,
-                           cancel_at_period_end=False,
-                           created_at=now, updated_at=now))
-        return
-    if (sub.plan_code == plan_code and sub.status != SUB_CANCELED
-            and sub.current_period_end and sub.current_period_end > now):
-        start = sub.current_period_end
-    else:
-        start = now
-    sub.plan_code = plan_code
-    sub.status = SUB_ACTIVE
-    sub.current_period_start = start
-    sub.current_period_end = start + period
-    sub.cancel_at_period_end = False
-    sub.renewal_order_no = None
-    sub.updated_at = now
-
-
-def get_subscription(account_id):
-    """The account's subscription dict, or None (None ⇒ the free plan)."""
-    if not account_id:
-        return None
-    with db.session_scope() as s:
-        sub = (s.query(Subscription)
-               .filter(Subscription.account_id == str(account_id)).one_or_none())
-        return _sub_to_dict(sub) if sub else None
-
-
-def effective_plan(account_id, now=None):
-    """(plan_code, sub_dict|None, locked) — what the plan-gating middleware reads.
-
-    Computed from TIMESTAMPS, not just the stored status, so the gate is correct
-    even before the daily tick has persisted a transition:
-      no/canceled subscription              → ("free", sub|None, False)
-      paid through period end (+grace)      → (plan,  sub, False)
-      past grace, inside the cancel window  → (plan,  sub, True)   # past_due lock
-      past the past-due cancel window       → ("free", sub, False)
-    """
-    now = now or datetime.utcnow()
-    sub = get_subscription(account_id)
-    if not sub or sub["status"] == SUB_CANCELED:
-        return "free", sub, False
-    end = _parse_dt(sub["current_period_end"])
-    if end is None:
-        return "free", sub, False
-    grace = timedelta(days=config.subscription_grace_days())
-    if now <= end + grace:
-        if sub["cancel_at_period_end"] and now > end:
-            return "free", sub, False     # user chose not to renew — no lock, just free
-        return sub["plan_code"], sub, False
-    if sub["cancel_at_period_end"]:
-        return "free", sub, False
-    cancel_after = timedelta(days=config.subscription_past_due_cancel_days())
-    if now <= end + grace + cancel_after:
-        return sub["plan_code"], sub, True
-    return "free", sub, False
-
-
-def list_subscriptions_for_tick():
-    """Every not-yet-canceled subscription — the daily billing tick's worklist."""
-    with db.session_scope() as s:
-        rows = (s.query(Subscription)
-                .filter(Subscription.status != SUB_CANCELED)
-                .order_by(Subscription.id.asc()).all())
-        return [_sub_to_dict(x) for x in rows]
-
-
-def set_subscription_status(account_id, status):
-    """Persist a tick-driven transition (past_due / canceled). Returns dict|None."""
-    if status not in SUB_STATUSES:
-        return None
-    with db.session_scope() as s:
-        sub = (s.query(Subscription).filter(Subscription.account_id == str(account_id))
-               .with_for_update().one_or_none())
-        if sub is None:
-            return None
-        sub.status = status
-        sub.updated_at = datetime.utcnow()
-        return _sub_to_dict(sub)
-
-
-def set_renewal_order(account_id, order_no):
-    """Point the subscription at its open renewal order (tick dedup)."""
-    with db.session_scope() as s:
-        sub = (s.query(Subscription).filter(Subscription.account_id == str(account_id))
-               .with_for_update().one_or_none())
-        if sub is None:
-            return None
-        sub.renewal_order_no = (str(order_no)[:64] if order_no else None)
-        sub.updated_at = datetime.utcnow()
-        return _sub_to_dict(sub)
-
-
-def set_cancel_at_period_end(account_id, flag):
-    """The user's 取消续订 / 恢复续订 toggle. Access continues to period end;
-    the tick then lets the period lapse instead of issuing a renewal order."""
-    with db.session_scope() as s:
-        sub = (s.query(Subscription).filter(Subscription.account_id == str(account_id))
-               .with_for_update().one_or_none())
-        if sub is None:
-            return None
-        sub.cancel_at_period_end = bool(flag)
-        sub.updated_at = datetime.utcnow()
-        return _sub_to_dict(sub)
-
-
-def count_runs_this_month(company_id, now=None):
-    """How many quota-metered REPORT runs this company started this calendar
-    month — the plan quota meter. Failed runs don't count, kind="import"
-    back-fills don't count (Phase 6 B1), and neither do credit_funded runs
-    (Phase 7 B4 — a consumed 单次报告 credit paid for those; counting them
-    against the base quota would make repeat purchases worthless)."""
-    if not company_id:
-        return 0
-    now = now or datetime.utcnow()
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    with db.session_scope() as s:
-        return int(s.query(Run.id)
-                   .filter(Run.company_id == company_id,
-                           Run.kind.in_(QUOTA_RUN_KINDS),
-                           Run.credit_funded.is_(False),
-                           Run.started_at >= month_start,
-                           Run.status != RUN_FAILED).count())
-
-
-def count_runs_total(company_id):
-    """How many quota-metered REPORT runs this company has EVER started — the
-    meter for plans whose quota is a lifetime total (the 免费体验 trial,
-    redesign B3). Failed runs, kind="import" back-fills, and credit_funded
-    runs don't count, same as the monthly meter."""
-    if not company_id:
-        return 0
-    with db.session_scope() as s:
-        return int(s.query(Run.id)
-                   .filter(Run.company_id == company_id,
-                           Run.kind.in_(QUOTA_RUN_KINDS),
-                           Run.credit_funded.is_(False),
-                           Run.status != RUN_FAILED).count())
-
-
-def account_contact(account_id):
-    """{"email", "name"} for an account (renewal notices), or None."""
-    if not account_id:
-        return None
-    with db.session_scope() as s:
-        acc = s.get(Account, str(account_id))
-        if acc is None:
-            return None
-        return {"email": acc.email, "name": acc.name or "客户"}
-
-
-def company_id_for_email(email):
-    """The companies.id for an account email — QUERY ONLY (no create), or None.
-    Used where a missing brain row must not be conjured (e.g. renewal notices)."""
-    norm = (email or "").strip().lower()
-    if not norm:
-        return None
-    with db.session_scope() as s:
-        row = (s.query(Company.id)
-               .filter(Company.account_email == norm).one_or_none())
-        return row[0] if row else None
-
-
-# ---- Fapiao (发票) requests --------------------------------------------------
-def _fapiao_to_dict(f, order=None, account_email=None):
-    d = {
-        "id": f.id,
-        "account_id": f.account_id,
-        "order_id": f.order_id,
-        "title": f.title,
-        "tax_no": f.tax_no,
-        "email": f.email,
-        "status": f.status,
-        "note": f.note,
-        "created_at": _iso(f.created_at),
-        "updated_at": _iso(f.updated_at),
-    }
-    if order is not None:
-        d["order_no"] = order.order_no
-        d["amount_yuan"] = float(order.amount_yuan or 0)
-    if account_email is not None:
-        d["account_email"] = account_email
-    return d
-
-
-def create_fapiao_request(account_id, order_id, title, tax_no, email=None):
-    """Open a 发票 request against one paid order. ONE live request per order:
-    raises ValueError if a non-rejected request already exists (a rejected one
-    may be re-submitted with corrected 抬头/税号)."""
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        existing = (s.query(FapiaoRequest.id)
-                    .filter(FapiaoRequest.order_id == int(order_id),
-                            FapiaoRequest.status != FAPIAO_REJECTED).first())
-        if existing:
-            raise ValueError("该订单已申请过发票，请勿重复提交。")
-        row = FapiaoRequest(
-            account_id=str(account_id),
-            order_id=int(order_id),
-            title=str(title)[:255],
-            tax_no=str(tax_no)[:32],
-            email=(str(email)[:320] if email else None),
-            status=FAPIAO_REQUESTED,
-            created_at=now,
-            updated_at=now,
-        )
-        s.add(row)
-        s.flush()
-        return _fapiao_to_dict(row)
-
-
-def get_fapiao_request(req_id):
-    with db.session_scope() as s:
-        f = s.get(FapiaoRequest, int(req_id))
-        if f is None:
-            return None
-        o = s.get(Order, f.order_id)
-        acc = s.get(Account, f.account_id)
-        return _fapiao_to_dict(f, order=o, account_email=(acc.email if acc else None))
-
-
-def list_fapiao_requests(account_id=None, status=None, limit=500):
-    """Fapiao requests newest-first, joined with their order (order_no, ¥) and
-    account email — the bookkeeper's worklist (/admin/fapiao + CSV export)."""
-    with db.session_scope() as s:
-        q = (s.query(FapiaoRequest, Order, Account)
-             .join(Order, FapiaoRequest.order_id == Order.id)
-             .outerjoin(Account, Account.id == FapiaoRequest.account_id))
-        if account_id is not None:
-            q = q.filter(FapiaoRequest.account_id == str(account_id))
-        if status in FAPIAO_STATUSES:
-            q = q.filter(FapiaoRequest.status == status)
-        rows = q.order_by(FapiaoRequest.id.desc()).limit(int(limit)).all()
-        return [_fapiao_to_dict(f, order=o, account_email=(a.email if a else None))
-                for f, o, a in rows]
-
-
-def set_fapiao_status(req_id, status, note=None):
-    """The bookkeeper's action: requested → issued / rejected (+ optional note).
-    Returns the updated dict, or None for an unknown id / bad status."""
-    if status not in FAPIAO_STATUSES:
-        return None
-    with db.session_scope() as s:
-        f = s.get(FapiaoRequest, int(req_id))
-        if f is None:
-            return None
-        f.status = status
-        if note is not None:
-            f.note = str(note)[:255] or None
-        f.updated_at = datetime.utcnow()
-        o = s.get(Order, f.order_id)
-        acc = s.get(Account, f.account_id)
-        return _fapiao_to_dict(f, order=o, account_email=(acc.email if acc else None))
-
-
-# ---- Reconciliation reports --------------------------------------------------
-def save_recon_report(provider, bill_date, bill_rows, matched, mismatches):
-    """Upsert the (provider, bill_date) reconciliation result. `mismatches` is a
-    list of {"kind", "order_no", "detail"} dicts; stored as JSON."""
-    payload = json.dumps(list(mismatches or []), ensure_ascii=False)
-    with db.session_scope() as s:
-        row = (s.query(ReconReport)
-               .filter(ReconReport.provider == provider,
-                       ReconReport.bill_date == bill_date)
-               .with_for_update().one_or_none())
-        if row is None:
-            row = ReconReport(provider=provider, bill_date=bill_date)
-            s.add(row)
-        row.bill_rows = int(bill_rows or 0)
-        row.matched = int(matched or 0)
-        row.mismatch_count = len(mismatches or [])
-        row.mismatches_json = payload
-        row.created_at = datetime.utcnow()
-        s.flush()
-        return _recon_to_dict(row)
-
-
-def _recon_to_dict(r):
-    try:
-        mismatches = json.loads(r.mismatches_json) if r.mismatches_json else []
-    except ValueError:
-        mismatches = []
-    return {
-        "id": r.id, "provider": r.provider, "bill_date": r.bill_date,
-        "bill_rows": int(r.bill_rows or 0), "matched": int(r.matched or 0),
-        "mismatch_count": int(r.mismatch_count or 0), "mismatches": mismatches,
-        "created_at": _iso(r.created_at),
-    }
-
-
-def list_recon_reports(limit=60):
-    """Recent reconciliation results, newest bill-date first."""
-    with db.session_scope() as s:
-        rows = (s.query(ReconReport)
-                .order_by(ReconReport.bill_date.desc(), ReconReport.id.desc())
-                .limit(int(limit)).all())
-        return [_recon_to_dict(r) for r in rows]
-
-
 # ===========================================================================
 # 对账 / 平台结算核对 — CUSTOMER-scoped settlement reconciliation persistence.
-# Distinct from the recon_reports helpers above (our OWN internal billing recon).
 # Durable per-account settings (费率 / lag / learned rules) live in the existing
 # company_profile.profile_json under the "recon" key (no migration); per-run results
 # + the exception worklist live in settlement_reports / settlement_exceptions.
@@ -2595,6 +1651,7 @@ def _settlement_report_to_dict(r):
         "bridge_ok": bool(r.bridge_ok),
         "unexplained_amount": float(r.unexplained_amount or 0),
         "unexplained_count": int(r.unexplained_count or 0),
+        "review": result.get("review") or None,
         "summary": result.get("summary") or {},
         "buckets": result.get("buckets") or {},
         "attributions": result.get("attributions") or [],
@@ -2640,6 +1697,174 @@ def list_settlement_reports(company_id, limit=60):
                 .filter_by(company_id=company_id)
                 .order_by(SettlementReport.id.desc()).limit(int(limit)).all())
         return [_settlement_report_to_dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# 市场情报周报 — watchlist (the paid input) + the shared weekly pool + per-customer reports
+# ---------------------------------------------------------------------------
+_MI_LIST_FIELDS = ("platforms", "markets", "competitors", "keywords")
+
+
+def _mi_watchlist_to_dict(row):
+    if row is None:
+        return None
+    def _load(v):
+        try:
+            return json.loads(v) if v else []
+        except ValueError:
+            return []
+    return {
+        "id": row.id, "company_id": row.company_id,
+        "platforms": _load(row.platforms), "markets": _load(row.markets),
+        "competitors": _load(row.competitors), "keywords": _load(row.keywords),
+        "category": row.category or "", "active": bool(row.active),
+        "updated_at": _iso(row.updated_at),
+    }
+
+
+def get_mi_watchlist(company_id):
+    """This company's 市场情报 watchlist (the report's input), or None if unset."""
+    if not company_id:
+        return None
+    with db.session_scope() as s:
+        row = s.query(MIWatchlist).filter_by(company_id=company_id).one_or_none()
+        return _mi_watchlist_to_dict(row)
+
+
+def save_mi_watchlist(company_id, watchlist):
+    """Upsert this company's watchlist. List fields are stored as JSON; `category` is a
+    plain string; `active` defaults to True. Returns the saved dict."""
+    if not company_id:
+        return None
+    wl = watchlist or {}
+    with db.session_scope() as s:
+        row = (s.query(MIWatchlist).filter_by(company_id=company_id)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = MIWatchlist(company_id=company_id)
+            s.add(row)
+        for f in _MI_LIST_FIELDS:
+            vals = wl.get(f)
+            if isinstance(vals, str):
+                vals = [x.strip() for x in vals.split(",") if x.strip()]
+            setattr(row, f, json.dumps([str(x).strip() for x in (vals or [])
+                                        if str(x).strip()], ensure_ascii=False))
+        row.category = (wl.get("category") or "").strip()[:128]
+        if "active" in wl:
+            row.active = bool(wl.get("active"))
+        row.updated_at = datetime.utcnow()
+        s.flush()
+        return _mi_watchlist_to_dict(row)
+
+
+def list_active_mi_watchlists():
+    """ALL active watchlists across accounts — what the weekly collection job enumerates
+    to build the deduped (platform×market×category) query universe + the per-customer fan-out.
+    Each dict includes company_id + account-resolved fields for the run."""
+    with db.session_scope() as s:
+        rows = (s.query(MIWatchlist).filter_by(active=True)
+                .order_by(MIWatchlist.company_id.asc()).all())
+        return [_mi_watchlist_to_dict(r) for r in rows]
+
+
+def get_company_account_email(company_id):
+    """The owning account's email for a company (companies key on account_email, no FK).
+    Used by the weekly 市场情报 fan-out to resolve the customer for billing + delivery."""
+    if not company_id:
+        return None
+    with db.session_scope() as s:
+        row = s.query(Company).filter_by(id=company_id).one_or_none()
+        return (row.account_email if row else None)
+
+
+def upsert_mi_pool(period_label, pool):
+    """Store (or replace) the SHARED weekly intel pool for an ISO week. `pool` is the
+    engine output dict; serialized to items_json. Returns the period_label."""
+    if not period_label:
+        return None
+    payload = json.dumps(pool or {}, ensure_ascii=False)
+    with db.session_scope() as s:
+        row = (s.query(MIIntelPool).filter_by(period_label=period_label)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = MIIntelPool(period_label=period_label)
+            s.add(row)
+        row.items_json = payload
+        row.status = "ready"
+        row.query_plan_version = (pool or {}).get("query_plan_version")
+        row.collected_at = datetime.utcnow()
+        s.flush()
+        return period_label
+
+
+def get_latest_mi_pool():
+    """The most recently collected weekly pool (the engine output dict), or None. Used by
+    on-demand '立即生成' so a customer report reuses the week's single collection."""
+    with db.session_scope() as s:
+        row = s.query(MIIntelPool).order_by(MIIntelPool.id.desc()).first()
+        if row is None or not row.items_json:
+            return None
+        try:
+            return json.loads(row.items_json)
+        except ValueError:
+            return None
+
+
+def _mi_report_to_dict(r):
+    if r is None:
+        return None
+    try:
+        payload = json.loads(r.summary_json) if r.summary_json else {}
+    except ValueError:
+        payload = {}
+    return {
+        "id": r.id, "run_id": r.run_id, "company_id": r.company_id,
+        "period_label": r.period_label or "",
+        "highlight_count": payload.get("highlight_count", 0),
+        "deadline_count": payload.get("deadline_count", 0),
+        "kept_count": payload.get("kept_count", 0),
+        "source_rows": payload.get("source_rows") or [],
+        "report_markdown": payload.get("report_markdown") or "",
+        "created_at": _iso(r.created_at),
+    }
+
+
+def save_mi_report(company_id, run_id, payload, *, account_id=None, period_label=None):
+    """Upsert one 市场情报周报 run's result (keyed company_id+run_id). `payload` is the
+    customer-safe report dict (markdown + source_rows + counts — no ¥/model/token)."""
+    if not (company_id and run_id):
+        return None
+    blob = json.dumps(payload or {}, ensure_ascii=False)
+    with db.session_scope() as s:
+        row = (s.query(MIReport).filter_by(company_id=company_id, run_id=run_id)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = MIReport(company_id=company_id, run_id=run_id)
+            s.add(row)
+        row.account_id = account_id
+        row.period_label = period_label or (payload or {}).get("period_label")
+        row.summary_json = blob
+        s.flush()
+        return _mi_report_to_dict(row)
+
+
+def get_mi_report(company_id, run_id):
+    """One 市场情报周报 result as a customer-safe dict, ownership-filtered. None if missing."""
+    if not (company_id and run_id):
+        return None
+    with db.session_scope() as s:
+        row = s.query(MIReport).filter_by(company_id=company_id, run_id=run_id).one_or_none()
+        return _mi_report_to_dict(row)
+
+
+def list_mi_reports(company_id, limit=60):
+    """This account's 市场情报周报 history, newest first."""
+    if not company_id:
+        return []
+    with db.session_scope() as s:
+        rows = (s.query(MIReport).filter_by(company_id=company_id)
+                .order_by(MIReport.id.desc()).limit(int(limit)).all())
+        return [_mi_report_to_dict(r) for r in rows]
 
 
 def _settlement_exc_to_dict(e):
@@ -3148,6 +2373,174 @@ def classify_crossborder_flag(company_id, flag_id, label):
         return _crossborder_flag_to_dict(e)
 
 
+# ---------------------------------------------------------------------------
+# 现金位置 / 资金跑道 — the forward cash capstone (a READ-ONLY consumer of the 跨境财务 hub).
+# latest_settlement_summary is an additive read over already-persisted 对账 summary_json; it
+# changes NO existing settlement code or behavior. Settings (assumptions/manual inputs the hub
+# cannot know) + per-run reports get their own dedicated tables.
+# ---------------------------------------------------------------------------
+def latest_settlement_summary(company_id, period_label=None, platform=None):
+    """The newest 对账 run's FULL summary blob for the 现金位置 capstone:
+    {summary, attributions, orders, bridge, platform, period_label, created_at}, or None when
+    no 对账 has run (graceful — the capstone degrades to a data-completeness notice). Additive
+    read-only over the already-persisted SettlementReport.summary_json; mirrors
+    read_reconciled_received / latest_settlement_orders and touches no settlement code."""
+    if not company_id:
+        return None
+    with db.session_scope() as s:
+        q = s.query(SettlementReport).filter_by(company_id=company_id)
+        if period_label:
+            q = q.filter_by(period_label=period_label)
+        if platform:
+            q = q.filter_by(platform=platform)
+        row = q.order_by(SettlementReport.id.desc()).first()
+        if row is None:
+            return None
+        try:
+            blob = json.loads(row.summary_json) if row.summary_json else {}
+        except ValueError:
+            blob = {}
+        return {
+            "summary": blob.get("summary") or {},
+            "attributions": blob.get("attributions") or [],
+            "orders": blob.get("orders") or [],
+            "bridge": blob.get("bridge") or {},
+            "platform": row.platform or "",
+            "period_label": row.period_label or "",
+            "created_at": _iso(row.created_at),
+        }
+
+
+_CASH_JSON_FIELDS = ("assumptions", "manual_inputs", "prefs")
+
+
+def _cash_settings_to_dict(row):
+    if row is None:
+        return None
+
+    def _load(v):
+        try:
+            d = json.loads(v) if v else {}
+        except ValueError:
+            d = {}
+        return d if isinstance(d, dict) else {}
+
+    return {
+        "id": row.id, "company_id": row.company_id,
+        "assumptions": _load(row.assumptions),
+        "manual_inputs": _load(row.manual_inputs),
+        "prefs": _load(row.prefs),
+        "active": bool(row.active),
+        "updated_at": _iso(row.updated_at),
+    }
+
+
+def get_cash_settings(company_id):
+    """This company's 现金位置 settings (editable assumptions + manual inputs + prefs), or None
+    if never set. The cash capstone falls back to cash_templates PROVISIONAL defaults when None."""
+    if not company_id:
+        return None
+    with db.session_scope() as s:
+        row = s.query(CashPositionSettings).filter_by(company_id=company_id).one_or_none()
+        return _cash_settings_to_dict(row)
+
+
+def save_cash_settings(company_id, settings):
+    """Upsert this company's 现金位置 settings. Only the JSON blobs present in `settings`
+    (assumptions / manual_inputs / prefs) are replaced — a partial update preserves the rest.
+    `active` toggles scheduled-cadence opt-in. Returns the saved dict. Mirrors save_mi_watchlist."""
+    if not company_id:
+        return None
+    data = settings or {}
+    with db.session_scope() as s:
+        row = (s.query(CashPositionSettings).filter_by(company_id=company_id)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = CashPositionSettings(company_id=company_id)
+            s.add(row)
+        for f in _CASH_JSON_FIELDS:
+            if f in data:
+                blob = data.get(f)
+                setattr(row, f, json.dumps(blob if isinstance(blob, dict) else {},
+                                           ensure_ascii=False))
+        if "active" in data:
+            row.active = bool(data.get("active"))
+        row.updated_at = datetime.utcnow()
+        s.flush()
+        return _cash_settings_to_dict(row)
+
+
+def list_active_cash_settings():
+    """All accounts opted into scheduled 现金位置 delivery (active=True) — what the cadence job
+    enumerates. Each dict includes company_id + the blobs for the run."""
+    with db.session_scope() as s:
+        rows = (s.query(CashPositionSettings).filter_by(active=True)
+                .order_by(CashPositionSettings.company_id.asc()).all())
+        return [_cash_settings_to_dict(r) for r in rows]
+
+
+def _cash_report_to_dict(r):
+    try:
+        blob = json.loads(r.summary_json) if r.summary_json else {}
+    except ValueError:
+        blob = {}
+    return {
+        "id": r.id, "run_id": r.run_id, "company_id": r.company_id,
+        "period_label": r.period_label or "", "bridge_ok": bool(r.bridge_ok),
+        "summary": blob.get("summary") or {},
+        "position": blob.get("position") or {},
+        "runway": blob.get("runway") or {},
+        "crunch": blob.get("crunch"),
+        "data_completeness": blob.get("data_completeness") or {},
+        "assumptions": blob.get("assumptions") or {},
+        "source_rows": blob.get("source_rows") or [],
+        "created_at": _iso(r.created_at),
+    }
+
+
+def save_cash_report(company_id, run_id, result, *, account_id=None, period_label=None):
+    """Upsert one 现金位置/资金跑道 run's result (keyed company_id+run_id). `result` is the
+    cash_position_engine output dict. Returns the saved report dict. Mirrors save_settlement_report."""
+    if not company_id or not run_id:
+        return None
+    result = result or {}
+    bridge = result.get("bridge") or {}
+    payload = json.dumps(result, ensure_ascii=False)
+    with db.session_scope() as s:
+        row = (s.query(CashPositionReport)
+               .filter_by(company_id=company_id, run_id=run_id)
+               .with_for_update().one_or_none())
+        if row is None:
+            row = CashPositionReport(company_id=company_id, run_id=run_id)
+            s.add(row)
+        row.account_id = account_id
+        row.period_label = period_label or (result.get("summary") or {}).get("period_label")
+        row.summary_json = payload
+        row.bridge_ok = bool(bridge.get("ok", True))
+        s.flush()
+        return _cash_report_to_dict(row)
+
+
+def get_cash_report(company_id, run_id):
+    """One 现金位置 result as a customer-safe dict (no ¥ COGS stored here), ownership-filtered."""
+    if not company_id or not run_id:
+        return None
+    with db.session_scope() as s:
+        row = (s.query(CashPositionReport)
+               .filter_by(company_id=company_id, run_id=run_id).one_or_none())
+        return _cash_report_to_dict(row) if row is not None else None
+
+
+def list_cash_reports(company_id, limit=60):
+    """This account's 现金位置 history, newest first."""
+    if not company_id:
+        return []
+    with db.session_scope() as s:
+        rows = (s.query(CashPositionReport).filter_by(company_id=company_id)
+                .order_by(CashPositionReport.id.desc()).limit(int(limit)).all())
+        return [_cash_report_to_dict(r) for r in rows]
+
+
 # ---- 催收 (dunning) sent-state — the no-double-dun machinery -----------------
 def _dunning_to_dict(m):
     try:
@@ -3157,7 +2550,9 @@ def _dunning_to_dict(m):
     return {
         "id": m.id, "run_id": m.run_id, "customer_key": m.customer_key,
         "invoice_key": m.invoice_key or "", "tier": m.tier, "channel": m.channel or "",
-        "grade": m.grade or "", "state": m.state,
+        "grade": m.grade or "",
+        "state": (DUNNING_STATE_UNKNOWN if m.state == DUNNING_STATE_SENDING
+                  and m.updated_at < datetime.utcnow() - timedelta(minutes=5) else m.state),
         "days_overdue": int(m.days_overdue_at_draft or 0),
         "amount": float(m.amount_at_draft or 0), "facts": facts,
         "draft_body": m.draft_body or "", "edited_body": m.edited_body or "",
@@ -3191,6 +2586,17 @@ def record_dunning_draft(company_id, customer_key, tier, *, run_id=None, account
     if not company_id or not customer_key or not tier:
         return None
     with db.session_scope() as s:
+        # Serialize even the first draft for a customer. Locking only a matching
+        # draft wouldn't cover a pair of workers both finding no row.
+        if not s.query(Company).filter_by(id=company_id).update(
+                {"id": Company.id}, synchronize_session=False):
+            return None
+        uncertain = (s.query(DunningMessage)
+                     .filter_by(company_id=company_id, customer_key=customer_key)
+                     .filter(DunningMessage.state.in_((DUNNING_STATE_SENDING, DUNNING_STATE_UNKNOWN)))
+                     .order_by(DunningMessage.id.desc()).first())
+        if uncertain:
+            return _dunning_to_dict(uncertain)
         m = (s.query(DunningMessage)
              .filter_by(company_id=company_id, customer_key=customer_key,
                         invoice_key=invoice_key, tier=tier)
@@ -3239,49 +2645,85 @@ def list_dunning_messages(company_id, run_id=None, state=None, limit=500):
         return [_dunning_to_dict(m) for m in rows]
 
 
-def save_dunning_edit(company_id, message_id, body):
-    """Human edited a draft's wording. -> state EDITED, edited_body set. Never sends."""
-    if not company_id or not message_id:
-        return None
+_DUNNING_OPEN = (DUNNING_STATE_DRAFT, DUNNING_STATE_EDITED, DUNNING_STATE_APPROVED)
+
+
+def _transition_dunning(company_id, message_id, allowed, values, extra=()):
     with db.session_scope() as s:
-        m = (s.query(DunningMessage)
-             .filter_by(id=message_id, company_id=company_id)
-             .with_for_update().one_or_none())
-        if m is None or m.state == DUNNING_STATE_SENT:
-            return None
-        m.edited_body = body or ""
-        m.state = DUNNING_STATE_EDITED
-        m.updated_at = datetime.utcnow()
-        return _dunning_to_dict(m)
+        row = s.query(DunningMessage).filter_by(id=message_id, company_id=company_id)
+        updated = row.filter(DunningMessage.state.in_(allowed), *extra).update(
+            dict(values, updated_at=datetime.utcnow()), synchronize_session=False)
+        return _dunning_to_dict(row.one()) if updated else None
+
+
+def save_dunning_edit(company_id, message_id, body):
+    return _transition_dunning(company_id, message_id, _DUNNING_OPEN, {
+        "state": DUNNING_STATE_EDITED, "edited_body": body or "",
+    })
 
 
 def set_dunning_state(company_id, message_id, state, *, channel=None, delivery_id=None):
-    """Transition a draft (approve / dismiss / sent). The ONLY path to SENT — called by
-    the human approve-then-send route, NEVER the orchestrator/scheduler. Stamps
-    approved_at on APPROVED and sent_at (the cadence anchor) on SENT."""
-    if not company_id or not message_id or state not in (
-            DUNNING_STATE_APPROVED, DUNNING_STATE_DISMISSED, DUNNING_STATE_SENT):
+    if state not in (DUNNING_STATE_APPROVED, DUNNING_STATE_DISMISSED, DUNNING_STATE_SENT):
         return None
+    values = {"state": state}
+    if state in (DUNNING_STATE_APPROVED, DUNNING_STATE_SENT):
+        values["approved_at"] = datetime.utcnow()
+    if state == DUNNING_STATE_SENT:
+        values.update(sent_at=datetime.utcnow(), channel=channel, delivery_id=delivery_id)
+    return _transition_dunning(company_id, message_id, _DUNNING_OPEN, values)
+
+
+def claim_dunning_for_send(company_id, message_id, channel=None):
+    """CAS works in SQLite and Postgres. Commit the intent before contacting the receiver."""
     with db.session_scope() as s:
-        m = (s.query(DunningMessage)
-             .filter_by(id=message_id, company_id=company_id)
-             .with_for_update().one_or_none())
-        if m is None:
+        row = s.query(DunningMessage).filter_by(id=message_id, company_id=company_id)
+        msg = row.one_or_none()
+        if msg is None:
             return None
+        prior = msg.state
+        if prior not in _DUNNING_OPEN or msg.sent_at:
+            return {"already_sent": True}
         now = datetime.utcnow()
-        if state == DUNNING_STATE_APPROVED:
-            m.approved_at = now
-        if channel:
-            m.channel = channel[:16]
-        if state == DUNNING_STATE_SENT:
-            if m.approved_at is None:
-                m.approved_at = now
-            m.sent_at = now
-            if delivery_id is not None:
-                m.delivery_id = int(delivery_id)
-        m.state = state
-        m.updated_at = now
-        return _dunning_to_dict(m)
+        changed = row.filter_by(state=prior, updated_at=msg.updated_at).update({
+            "state": DUNNING_STATE_SENDING, "updated_at": now, "channel": channel,
+            "approved_at": msg.approved_at or now,
+        }, synchronize_session=False)
+        if not changed:
+            return {"already_sent": True}
+        s.refresh(msg)
+        return {"claimed": True, "prior_state": prior, "claimed_at": now,
+                "message": _dunning_to_dict(msg)}
+
+
+def finalize_dunning_sent(company_id, message_id, *, channel=None, delivery_id=None, claimed_at=None):
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_SENDING,), {
+        "state": DUNNING_STATE_SENT, "sent_at": datetime.utcnow(),
+        "channel": channel, "delivery_id": delivery_id,
+    }, (DunningMessage.updated_at == claimed_at,) if claimed_at else ())
+
+
+def release_dunning_claim(company_id, message_id, prior_state, claimed_at=None):
+    """Release only a confirmed pre-delivery failure or explicit receiver rejection."""
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_SENDING,), {
+        "state": prior_state if prior_state in _DUNNING_OPEN else DUNNING_STATE_APPROVED,
+    }, (DunningMessage.updated_at == claimed_at,) if claimed_at else ())
+
+
+def mark_dunning_unknown(company_id, message_id, claimed_at):
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_SENDING,), {
+        "state": DUNNING_STATE_UNKNOWN,
+    }, (DunningMessage.updated_at == claimed_at,))
+
+
+def reconcile_dunning(company_id, message_id, received):
+    """A human verified the destination. A confirmed non-delivery allows a later explicit send."""
+    from sqlalchemy import or_
+    cutoff = datetime.utcnow() - timedelta(minutes=5)
+    eligible = or_(DunningMessage.state == DUNNING_STATE_UNKNOWN, DunningMessage.updated_at < cutoff)
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_UNKNOWN, DUNNING_STATE_SENDING), {
+        "state": DUNNING_STATE_SENT if received else DUNNING_STATE_APPROVED,
+        "sent_at": datetime.utcnow() if received else None,
+    }, (eligible,))
 
 
 # ===========================================================================
@@ -3336,50 +2778,6 @@ def onboarding_state(account_id):
             "next_step": next_step}
 
 
-def list_onboarding_events(account_id=None, limit=2000):
-    """Raw funnel rows, oldest first (tests + debugging)."""
-    with db.session_scope() as s:
-        q = s.query(OnboardingEvent)
-        if account_id is not None:
-            q = q.filter(OnboardingEvent.account_id == str(account_id))
-        rows = q.order_by(OnboardingEvent.id.asc()).limit(int(limit)).all()
-        return [{"id": r.id, "account_id": r.account_id, "step": r.step,
-                 "event": r.event, "created_at": _iso(r.created_at)} for r in rows]
-
-
-# ---- Support requests (the 联系支持 log) ------------------------------------
-def record_support_request(account_id, email, message, page=None):
-    """Log one support message. Returns the id, or None for an empty message.
-    `message` is raw user text — render-side escaping is mandatory."""
-    message = (message or "").strip()
-    if not message:
-        return None
-    with db.session_scope() as s:
-        row = SupportRequest(
-            account_id=(str(account_id)[:32] if account_id else None),
-            email=(str(email)[:320] if email else None),
-            message=message[:5000],
-            page=(str(page)[:64] if page else None),
-        )
-        s.add(row)
-        s.flush()
-        return row.id
-
-
-def list_support_requests(limit=200):
-    """Support messages newest-first, each with the account email when known."""
-    with db.session_scope() as s:
-        q = (s.query(SupportRequest, Account.email)
-             .outerjoin(Account, Account.id == SupportRequest.account_id))
-        rows = q.order_by(SupportRequest.id.desc()).limit(int(limit)).all()
-        return [{
-            "id": r.id, "account_id": r.account_id,
-            "account_email": acc_email, "email": r.email,
-            "message": r.message, "page": r.page,
-            "created_at": _iso(r.created_at),
-        } for r, acc_email in rows]
-
-
 # ---- Changelog badge (per-account last-seen entry) --------------------------
 def get_changelog_seen(account_id):
     """The newest CHANGELOG entry id this account has viewed, or None."""
@@ -3405,69 +2803,6 @@ def set_changelog_seen(account_id, entry_id):
         row.updated_at = datetime.utcnow()
 
 
-# ---- Lifecycle email dedup marks --------------------------------------------
-def record_lifecycle_event_once(account_id, kind, detail=None):
-    """Record a lifecycle mark UNLESS one already exists for (account, kind,
-    detail). Returns True when newly recorded (caller should send the email),
-    False when it already existed (a re-run / replay — do nothing)."""
-    if kind not in LIFECYCLE_KINDS or not account_id:
-        return False
-    detail = (str(detail)[:255] if detail else None)
-    with db.session_scope() as s:
-        q = s.query(LifecycleEvent.id).filter(
-            LifecycleEvent.account_id == str(account_id),
-            LifecycleEvent.kind == kind)
-        q = q.filter(LifecycleEvent.detail == detail) if detail is not None \
-            else q.filter(LifecycleEvent.detail.is_(None))
-        if q.first():
-            return False
-        s.add(LifecycleEvent(account_id=str(account_id)[:32], kind=kind,
-                             detail=detail))
-        return True
-
-
-def list_lifecycle_events(account_id=None, kind=None, limit=500):
-    """Lifecycle marks newest-first (tests + debugging)."""
-    with db.session_scope() as s:
-        q = s.query(LifecycleEvent)
-        if account_id is not None:
-            q = q.filter(LifecycleEvent.account_id == str(account_id))
-        if kind in LIFECYCLE_KINDS:
-            q = q.filter(LifecycleEvent.kind == kind)
-        rows = q.order_by(LifecycleEvent.id.desc()).limit(int(limit)).all()
-        return [{"id": r.id, "account_id": r.account_id, "kind": r.kind,
-                 "detail": r.detail, "created_at": _iso(r.created_at)} for r in rows]
-
-
-def list_accounts_for_nudge(min_age_days=3, max_age_days=14, now=None):
-    """The day-3 nudge's candidate list: ACTIVE accounts with an email whose age
-    is in [min_age_days, max_age_days]. The age ceiling keeps a fresh deploy of
-    this feature from nudging every long-standing account at once; the per-account
-    dedup is record_lifecycle_event_once."""
-    now = now or datetime.utcnow()
-    newest = now - timedelta(days=int(min_age_days))
-    oldest = now - timedelta(days=int(max_age_days))
-    with db.session_scope() as s:
-        rows = (s.query(Account)
-                .filter(Account.email.isnot(None),
-                        Account.status == ACCOUNT_ACTIVE,
-                        Account.created_at <= newest,
-                        Account.created_at >= oldest)
-                .order_by(Account.created_at.asc()).all())
-        return [{"id": a.id, "email": a.email, "name": a.name or "客户",
-                 "created_at": _iso(a.created_at)} for a in rows]
-
-
-def company_has_successful_run(company_id):
-    """True once the company has at least one SUCCEEDED run (= a finished first
-    report). The day-3 nudge targets accounts where this is still False."""
-    if not company_id:
-        return False
-    with db.session_scope() as s:
-        return s.query(Run.id).filter(Run.company_id == company_id,
-                                      Run.status == RUN_SUCCEEDED).first() is not None
-
-
 # ---------------------------------------------------------------------------
 # Fusion chat — sign-in-required, multi-turn conversations (account-owned, content
 # encrypted at rest). The customer routes own the ownership check (compare against
@@ -3475,7 +2810,7 @@ def company_has_successful_run(company_id):
 # ---------------------------------------------------------------------------
 def _fusion_convo_dict(c):
     return {"id": c.id, "account_id": c.account_id, "title": c.title,
-            "status": c.status, "model_tier": c.model_tier,
+            "status": c.status,
             "is_pinned": bool(c.is_pinned),
             "system_prompt": (crypto.decrypt_string_strict(c.system_prompt) or None
                               if c.system_prompt else None),
@@ -3503,13 +2838,12 @@ def _fusion_msg_dict(m):
             "status": m.status, "created_at": _iso(m.created_at)}
 
 
-def create_fusion_conversation(account_id, title=None, model_tier=None):
+def create_fusion_conversation(account_id, title=None):
     """Open a Fusion conversation for an account; return its id (or None)."""
     if not account_id:
         return None
     with db.session_scope() as s:
         c = FusionConversation(account_id=str(account_id), title=(title or None),
-                               model_tier=(model_tier or None),
                                status=FUSION_CONVO_ACTIVE)
         s.add(c)
         s.flush()
@@ -3589,7 +2923,7 @@ def get_fusion_messages(conversation_id):
 
 def append_fusion_message(conversation_id, role, content, answers=None,
                           fused_meta=None, models_used=None, input_tokens=None,
-                          output_tokens=None, cost_yuan=None, status=None):
+                          output_tokens=None, cost_yuan=None, status=None, return_index=False):
     """Append a turn (encrypting `content` + `answers_json`), bump the conversation's
     counters/timestamp, auto-title from the first user turn, and return the message id.
     `answers` is the per-model list; `fused_meta` is {by, by_label, note}."""
@@ -3640,7 +2974,7 @@ def append_fusion_message(conversation_id, role, content, answers=None,
         if not c.title and role == FUSION_ROLE_USER and content:
             c.title = content.strip().replace("\n", " ")[:60]
         s.flush()
-        return m.id
+        return (m.id, idx) if return_index else m.id
 
 
 def rename_fusion_conversation(account_id, conversation_id, title):
@@ -3674,72 +3008,6 @@ def soft_delete_fusion_conversation(account_id, conversation_id):
         c.status = FUSION_CONVO_DELETED
         c.updated_at = datetime.utcnow()
         return True
-
-
-# ---- anonymous Fusion teaser counter (server-side, keyed on anon_id) -------
-def reserve_anon_fusion_turn(anon_id, limit):
-    """Atomically reserve one free anonymous teaser turn for `anon_id`. The conversation
-    counter is the editable session cookie no more — it lives here, row-locked so two
-    concurrent requests can't both pass the cap. Returns (allowed: bool, remaining: int);
-    refund with refund_anon_fusion_turn() if the run produced no answer / was blocked. With
-    no anon_id we don't block (the per-IP rate limit + spend breaker are the backstops)."""
-    limit = int(limit)
-    if not anon_id:
-        return True, limit
-    from sqlalchemy.exc import IntegrityError
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        row = (s.query(AnonFusionUsage)
-               .filter_by(anon_id=anon_id).with_for_update().one_or_none())
-        if row is None:
-            try:
-                with s.begin_nested():            # SAVEPOINT — survive a concurrent insert
-                    s.add(AnonFusionUsage(anon_id=anon_id, used=0,
-                                          created_at=now, updated_at=now))
-                    s.flush()
-                row = (s.query(AnonFusionUsage)
-                       .filter_by(anon_id=anon_id).with_for_update().one())
-            except IntegrityError:
-                row = (s.query(AnonFusionUsage)
-                       .filter_by(anon_id=anon_id).with_for_update().one())
-        used = int(row.used or 0)
-        if used >= limit:
-            return False, 0
-        row.used = used + 1
-        row.updated_at = now
-        return True, max(0, limit - row.used)
-
-
-def refund_anon_fusion_turn(anon_id):
-    """Give a reserved teaser turn back when the run produced no answer or was blocked."""
-    if not anon_id:
-        return
-    with db.session_scope() as s:
-        row = (s.query(AnonFusionUsage)
-               .filter_by(anon_id=anon_id).with_for_update().one_or_none())
-        if row is not None and int(row.used or 0) > 0:
-            row.used = int(row.used) - 1
-            row.updated_at = datetime.utcnow()
-
-
-def anon_fusion_remaining(anon_id, limit):
-    """Free anonymous teaser turns left for `anon_id` (the quota endpoint + chat replies)."""
-    limit = int(limit)
-    if not anon_id:
-        return limit
-    with db.session_scope() as s:
-        row = s.query(AnonFusionUsage).filter_by(anon_id=anon_id).one_or_none()
-        used = int(row.used or 0) if row is not None else 0
-        return max(0, limit - used)
-
-
-def prune_anon_fusion_usage(older_than_days=90):
-    """Delete anon teaser counters untouched for `older_than_days` (housekeeping — a
-    long-absent visitor then gets a fresh teaser). Returns the row count removed."""
-    cutoff = datetime.utcnow() - timedelta(days=int(older_than_days))
-    with db.session_scope() as s:
-        return int(s.query(AnonFusionUsage)
-                   .filter(AnonFusionUsage.updated_at < cutoff).delete() or 0)
 
 
 # ---- Fusion file attachments (R1) -----------------------------------------

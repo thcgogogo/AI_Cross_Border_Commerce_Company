@@ -131,7 +131,8 @@ function inline(s, opts = {}) {
 
 // ---- status pill (Chinese-first) ---------------------------------------------
 // Covers both live job snapshots (starting/running/done/error) and the DB run
-// statuses the 历史报告 rows carry (running/succeeded/failed/stopped_budget).
+// statuses the 历史报告 rows carry (running/succeeded/failed; stopped_budget only
+// on runs from older versions, which had a spend budget).
 export function statusPillHTML(status) {
   const map = {
     starting: ["启动中…", "pill-running"],
@@ -151,7 +152,6 @@ export function statusPillHTML(status) {
 // (name_cn from config) when the org chart is loaded, else the raw name.
 export function whoName(id) {
   if (id === "system") return "系统";
-  if (id === "token_manager") return "成本管家";
   const a = state.agents.find((x) => x.id === id);
   if (!a) return id;
   return a.name_cn || `${a.name} · ${a.title}`;
@@ -205,7 +205,7 @@ export function skeletonCard(opts = {}) {
   return `<div class="card">${skeleton(opts)}</div>`;
 }
 
-// ---- stat tile + quota meter (design-system atoms, used from Phase 5 on) ----------
+// ---- stat tile (design-system atom, used from Phase 5 on) ------------------------
 export function statTile({ value, delta = null, label }) {
   let deltaHTML = "";
   if (delta != null && !isNaN(delta)) {
@@ -216,15 +216,6 @@ export function statTile({ value, delta = null, label }) {
       <span class="stat-val">${esc(value)}</span>
       ${deltaHTML}
       <span class="stat-label">${esc(label)}</span>
-    </div>`;
-}
-
-export function quotaMeter({ used, total, caption = "本月已生成" }) {
-  const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
-  const cls = pct >= 100 ? "exceeded" : pct >= 80 ? "warning" : "ok";
-  return `<div class="quota">
-      <div class="quota-caption"><span>${esc(caption)}</span><strong>${esc(used)} / ${esc(total)} 份</strong></div>
-      <div class="meter"><div class="meter-fill ${cls}" style="width:${pct}%"></div></div>
     </div>`;
 }
 
@@ -245,54 +236,6 @@ export function sparklineSVG(values, { width = 120, height = 34, stroke = "var(-
       <polyline points="${pts}" fill="none" stroke="${stroke}" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
     </svg>`;
-}
-
-// ---- flat pricing cards (Phase 7 D2 — shared by landing §3.1⑦ + account §3.8②)
-// Per-plan marketing blurbs; labels/prices/quotas always come from /api/plans.
-// (planCard already renders the quota as the first point — pitches must not
-// repeat it, Phase 10 polish.)
-export const PLAN_PITCH = {
-  free:  { sub: "先看两份自己的报告再决定", points: ["完整报告体验（含品牌 PDF）", "手机号注册即可，无需绑卡", "历史数据导入体验"] },
-  basic: { sub: "每周一报，覆盖全月经营", points: ["1 个使用账号", "企业大脑：记住指标与口径", "邮件送达 + 网页查看"] },
-  pro:   { sub: "整个团队的 AI 经营分析部", points: ["5 个使用账号", "每周一 08:00 定时自动送达", "企业微信群直达", "合同审查（每月 3 份）", "优先生成通道"] },
-};
-
-// One flat plan card. `p` is an /api/plans row; opts:
-//   featured — the 最受欢迎 ribbon;  current — marks 当前套餐;
-//   cta — {label, attrs} for the action button (attrs go on the <button>
-//   verbatim, e.g. `data-signup` or `data-plan="basic"`); null → no button.
-export function planCard(p, { featured = false, current = false, cta = null } = {}) {
-  if (!p) return "";
-  const pitch = PLAN_PITCH[p.code] || { sub: "", points: [] };
-  const quota = p.lifetime_quota
-    ? `共 ${p.monthly_report_quota} 份报告`
-    : `每月 ${p.monthly_report_quota} 份报告额度`;
-  return `<div class="card plan-card ${featured ? "featured" : ""} ${current ? "current" : ""}">
-    ${featured ? '<span class="plan-flag">最受欢迎</span>' : ""}
-    ${current ? '<span class="plan-flag plan-flag-current">当前套餐</span>' : ""}
-    <div class="plan-name">${esc(p.label)}</div>
-    <div class="plan-price">${p.monthly_price_yuan > 0
-      ? `${esc(cny(p.monthly_price_yuan, 0))}<span class="plan-per">/月</span>` : "¥0"}</div>
-    <div class="plan-sub">${esc(pitch.sub)}</div>
-    <ul class="plan-points">
-      <li>${esc(quota)}</li>
-      ${pitch.points.map((x) => `<li>${esc(x)}</li>`).join("")}
-    </ul>
-    ${cta ? `<button type="button" class="run-btn plan-cta" ${cta.attrs || ""}>${esc(cta.label)}</button>` : ""}
-  </div>`;
-}
-
-// The 单次报告 card — same flat-card shape; price from /api/meta
-// (single_report_price_yuan), purchasable via payCreate({type:"single_report"}).
-export function singleReportCard(price, { cta = null } = {}) {
-  if (!price) return "";
-  return `<div class="card plan-card">
-    <div class="plan-name">单次报告</div>
-    <div class="plan-price">${esc(cny(price, 0))}<span class="plan-per">/份</span></div>
-    <div class="plan-sub">不订阅，按需购买</div>
-    <ul class="plan-points"><li>一份完整报告（含 PDF）</li><li>同样的溯源与核验标准</li><li>随时升级为订阅</li></ul>
-    ${cta ? `<button type="button" class="run-btn plan-cta" ${cta.attrs || ""}>${esc(cta.label)}</button>` : ""}
-  </div>`;
 }
 
 // Pill tab strip (the .freq-tab pattern generalized into a reusable atom —

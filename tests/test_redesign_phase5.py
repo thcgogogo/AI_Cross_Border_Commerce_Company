@@ -6,20 +6,17 @@ What this suite pins down:
   1. B1 — GET /api/scheduled-jobs carries a STATELESS next_run_at per job
      (computed from the cron expression, never live APScheduler state): present
      for an active weekly job, null for inactive jobs and malformed crons.
-  2. B2 / D3 — scheduling is 企业版 (pro) only: free/basic accounts get a
-     structured 402 on POST /api/scheduled-jobs AND /api/onboarding/schedule;
-     pro succeeds; a fire after a pro→basic downgrade skips and records
-     last_status "skipped_plan_feature".
+  2. B2 — scheduling needs only a signed-in account: POST /api/scheduled-jobs
+     AND /api/onboarding/schedule succeed; re-activation is open; a fire runs.
   3. B3 — POST /api/delivery/test: 401 logged out; wechat without a webhook is
      a friendly ok:false; failures NEVER echo the webhook URL; email with SMTP
      unset answers "SMTP 未配置".
   4. B4 — the data inbox: GET shape, /api/run-grade upload guards, the
      copy-forward batch semantics (adding a file keeps what was staged),
      removal, and 401 logged out.
-  5. Hardening — non-admin /api/status responses carry NO machinery feed lines
-     (token_manager / "Received COMPANY MEMORY…" / "Token budget reached…",
-     replaced by the friendly 已达本次生成上限 line) while is_admin gets the
-     raw feed; /api/reports rows carry has_content and never total_cost_yuan /
+  5. Hardening — /api/status responses carry NO internal bookkeeping feed lines
+     (token_manager / "Received COMPANY MEMORY…" / the "Token budget reached…" lines
+     older saved runs carry); /api/reports rows carry has_content and never total_cost_yuan /
      report_path; an anonymous /api/status probe of a MISSING job id gets 401,
      not 404 (existence is not disclosed pre-login).
 
@@ -31,7 +28,7 @@ import io
 import json
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pytest
 
@@ -43,8 +40,7 @@ import app  # noqa: E402 — module-level boot is one-time & idempotent
 from agent_team import config, db, delivery, metrics_store  # noqa: E402
 from agent_team.customers import CustomerStore  # noqa: E402
 from agent_team.memory import SharedMemory  # noqa: E402
-from agent_team.models import (  # noqa: E402
-    RUN_SUCCEEDED, SUB_ACTIVE, Subscription)
+from agent_team.models import RUN_SUCCEEDED  # noqa: E402
 
 OWNER = "owner@corp.com"
 OTHER = "other@corp.com"
@@ -57,11 +53,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "MEMORY_DIR", str(tmp_path / "mem"))
     monkeypatch.setattr(metrics_store, "UPLOADS_DIR", str(tmp_path / "uploads"))
     monkeypatch.setattr(metrics_store, "REPORTS_DIR", str(tmp_path / "reports"))
-    store = CustomerStore(store_path=str(tmp_path / "customers.json"))
-    store.create_customer([], name="Owner", starting_balance=1000.0,
-                          email=OWNER, password="password1")
-    store.create_customer([], name="Other", starting_balance=1000.0,
-                          email=OTHER, password="password1")
+    store = CustomerStore()
+    store.create_account(name="Owner", email=OWNER, password="password1")
+    store.create_account(name="Other", email=OTHER, password="password1")
     monkeypatch.setattr(app, "CUSTOMERS", store)
     company_id = metrics_store.get_or_create_company(OWNER, company_name="OwnerCo")
     return {"store": store, "company_id": company_id,
@@ -73,24 +67,6 @@ def _client_for(store, email):
     with client.session_transaction() as sess:
         sess["customer_id"] = store.find_by_email(email)["id"]
     return client
-
-
-def _subscribe(account_id, plan_code):
-    """Activate a subscription directly (the paid path is covered by phase 9)."""
-    now = datetime.utcnow()
-    with db.session_scope() as s:
-        sub = (s.query(Subscription)
-               .filter(Subscription.account_id == str(account_id)).one_or_none())
-        if sub is None:
-            s.add(Subscription(account_id=str(account_id), plan_code=plan_code,
-                               status=SUB_ACTIVE, current_period_start=now,
-                               current_period_end=now + timedelta(days=30),
-                               cancel_at_period_end=False,
-                               created_at=now, updated_at=now))
-        else:
-            sub.plan_code = plan_code
-            sub.status = SUB_ACTIVE
-            sub.current_period_end = now + timedelta(days=30)
 
 
 # Named weekday on purpose — APScheduler's from_crontab numbers day_of_week
@@ -105,7 +81,6 @@ WEEKLY_JOB = {"name_cn": "每周经营周报", "cron_expr": "0 8 * * mon",
 # 1. B1 — next_run_at
 # ---------------------------------------------------------------------------
 def test_next_run_at_present_for_active_weekly_job(env):
-    _subscribe(env["store"].find_by_email(OWNER)["id"], "pro")
     client = _client_for(env["store"], OWNER)
     resp = client.post("/api/scheduled-jobs", json=WEEKLY_JOB)
     assert resp.status_code == 200
@@ -123,7 +98,6 @@ def test_next_run_at_present_for_active_weekly_job(env):
 
 
 def test_next_run_at_null_for_inactive_or_malformed(env):
-    _subscribe(env["store"].find_by_email(OWNER)["id"], "pro")
     client = _client_for(env["store"], OWNER)
     client.post("/api/scheduled-jobs", json=dict(WEEKLY_JOB, active=False))
     # A malformed cron can't get past the route's validation — write it
@@ -137,32 +111,12 @@ def test_next_run_at_null_for_inactive_or_malformed(env):
 
 
 # ---------------------------------------------------------------------------
-# 2. B2 / D3 — plan gates on every creation surface + the fire-time skip
+# 2. B2 — scheduling is open to every signed-in account
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("plan_code", [None, "basic"])  # None ⇒ free (no sub)
-def test_non_pro_plans_get_402_on_schedule_creation(env, plan_code):
-    if plan_code:
-        _subscribe(env["store"].find_by_email(OWNER)["id"], plan_code)
-    client = _client_for(env["store"], OWNER)
-
-    resp = client.post("/api/scheduled-jobs", json=WEEKLY_JOB)
-    assert resp.status_code == 402
-    body = resp.get_json()
-    assert body["code"] == "upgrade_required"
-    assert body["feature"] == "scheduled_delivery"
-    assert body["required_plan"] == "pro"
-    assert "企业版" in body["error"]
-
-    # The wizard's one-click surface refuses identically (it used to silently
-    # create the Monday job for free accounts).
-    resp = client.post("/api/onboarding/schedule", json={"channels": ["email"]})
-    assert resp.status_code == 402
-    assert resp.get_json()["code"] == "upgrade_required"
-    assert metrics_store.list_scheduled_jobs(env["company_id"]) == []
-
-
-def test_pro_plan_creates_jobs_on_both_surfaces(env):
-    _subscribe(env["store"].find_by_email(OWNER)["id"], "pro")
+def test_scheduling_requires_only_sign_in(env):
+    anon = app.app.test_client()
+    assert anon.post("/api/scheduled-jobs", json=WEEKLY_JOB).status_code == 401
+    assert anon.post("/api/onboarding/schedule", json={"channels": ["email"]}).status_code == 401
     client = _client_for(env["store"], OWNER)
     assert client.post("/api/scheduled-jobs", json=WEEKLY_JOB).status_code == 200
     resp = client.post("/api/onboarding/schedule", json={"channels": ["email"]})
@@ -170,39 +124,21 @@ def test_pro_plan_creates_jobs_on_both_surfaces(env):
     assert resp.get_json()["job_id"]
 
 
-def test_reactivation_is_gated_after_downgrade(env):
-    account_id = env["store"].find_by_email(OWNER)["id"]
-    _subscribe(account_id, "pro")
+def test_reactivation_is_open(env):
     client = _client_for(env["store"], OWNER)
     job_id = client.post("/api/scheduled-jobs", json=WEEKLY_JOB).get_json()["job_id"]
-    client.post("/api/scheduled-jobs/update", json={"id": job_id, "active": False})
-
-    _subscribe(account_id, "basic")  # the downgrade
-    resp = client.post("/api/scheduled-jobs/update",
-                       json={"id": job_id, "active": True})
-    assert resp.status_code == 402
-    # Managing (deactivating / deleting) stays open for the downgraded account.
     assert client.post("/api/scheduled-jobs/update",
                        json={"id": job_id, "active": False}).status_code == 200
+    resp = client.post("/api/scheduled-jobs/update", json={"id": job_id, "active": True})
+    assert resp.status_code == 200
+    assert metrics_store.get_scheduled_job(job_id)["active"] is True
 
 
-def test_fire_after_downgrade_skips_and_records_plan_feature(env):
-    account_id = env["store"].find_by_email(OWNER)["id"]
-    _subscribe(account_id, "pro")
-    job_id = metrics_store.create_scheduled_job(
-        env["company_id"], "每周经营周报", "0 8 * * mon",
-        goal_template="生成上周经营周报", delivery_channels=["email"], active=True)
-
-    _subscribe(account_id, "basic")  # pro→basic with a still-active job
-    job = metrics_store.get_scheduled_job(job_id)
-    result = app._execute_scheduled_job(job)
-
-    assert result["ran"] is False
-    assert result["status"] == "skipped_plan_feature"
-    assert result["run_id"] is None
-    assert metrics_store.list_runs(env["company_id"]) == []  # nothing opened
-    assert (metrics_store.get_scheduled_job(job_id)["last_status"]
-            == "skipped_plan_feature")
+def test_budget_cny_is_ignored_and_never_returned(env):
+    client = _client_for(env["store"], OWNER)
+    body = client.post("/api/scheduled-jobs", json=dict(WEEKLY_JOB, budget_cny=5)).get_json()
+    assert all("budget_cny" not in j for j in body["jobs"])
+    assert metrics_store.get_scheduled_job(body["job_id"]).get("budget_cny") is None
 
 
 # ---------------------------------------------------------------------------
@@ -369,28 +305,16 @@ def _owned_job_with_machinery(env, job_id="job5feed"):
     return memory
 
 
-def test_status_feed_is_filtered_for_customers_but_raw_for_admin(env, monkeypatch):
+def test_status_feed_drops_internal_bookkeeping_lines(env):
     _owned_job_with_machinery(env)
     client = _client_for(env["store"], OWNER)
-
-    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
     snap = client.get("/api/status/job5feed").get_json()
     msgs = [a["message"] for a in snap["activity"]]
     agents = [a["agent"] for a in snap["activity"]]
     assert "token_manager" not in agents
     assert not any(m.startswith("Received COMPANY MEMORY") for m in msgs)
-    assert not any("Token budget reached" in m for m in msgs)
-    assert any("已达本次生成上限" in m for m in msgs)   # the friendly replacement
+    assert not any("Token budget reached" in m for m in msgs)   # legacy runs' lines
     assert "报告撰写完成。" in msgs                      # real progress survives
-
-    # The founder (is_admin) sees the raw machinery feed — same job, same owner.
-    monkeypatch.setenv("ADMIN_EMAILS", OWNER)
-    snap = client.get("/api/status/job5feed").get_json()
-    msgs = [a["message"] for a in snap["activity"]]
-    agents = [a["agent"] for a in snap["activity"]]
-    assert "token_manager" in agents
-    assert any(m.startswith("Received COMPANY MEMORY") for m in msgs)
-    assert any(m.startswith("Token budget reached") for m in msgs)
 
 
 def test_reports_list_is_customer_safe(env):

@@ -18,7 +18,10 @@ Create Date: 2026-06-10
 import sqlalchemy as sa
 from alembic import op
 
-from agent_team.models import AUDIT_ACTIONS, CODE_PURPOSES
+# Enum values frozen as they were when this migration was last current, so it
+# never depends on application code that later changes.
+AUDIT_ACTIONS = ("login", "password_change", "topup", "download", "admin_action")
+CODE_PURPOSES = ("signup", "reset")
 
 # revision identifiers, used by Alembic.
 revision = "0002_phase8_security"

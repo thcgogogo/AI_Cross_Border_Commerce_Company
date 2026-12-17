@@ -4,8 +4,8 @@ scheduler.py — The "定时任务" engine that makes the product show up on its
 A thin manager around APScheduler's BackgroundScheduler. It deliberately owns NO
 business logic: every cron fire just re-reads the job row and hands it to an
 injected `executor` callback. That executor (app._execute_scheduled_job) runs the
-normal pipeline through the SAME billing path as an interactive run, so a
-scheduled fire is metered against the account's ¥ balance exactly like any run.
+normal pipeline, so a scheduled fire is recorded (with its model cost) exactly
+like an interactive run.
 
 The scheduler reads the active scheduled_jobs rows at start() and again whenever
 reload() is called (after a job is created / edited / deleted), translating each
@@ -14,6 +14,7 @@ is skipped, never fatal — one bad row can't stop the others from firing.
 """
 
 import threading
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -37,8 +38,8 @@ class ReportScheduler:
         self._sched = BackgroundScheduler(timezone=timezone)
         self._lock = threading.Lock()
         self._started = False
-        # Built-in maintenance jobs (Phase 9: the billing tick + nightly
-        # reconciliation). Kept in their own dict because _load_all_locked wipes
+        # Built-in system jobs (the daily 市场情报 collection and the 现金位置
+        # cadence tick). Kept in their own dict because _load_all_locked wipes
         # the APScheduler job set on every reload — these are re-added after.
         self._system_jobs = {}
 
@@ -83,9 +84,9 @@ class ReportScheduler:
         for name, (func, cron) in self._system_jobs.items():
             self._add_system_locked(name, func, cron)
 
-    # -- built-in maintenance jobs (Phase 9) ---------------------------------
+    # -- built-in system jobs -------------------------------------------------
     def add_system_job(self, name, func, cron_expr):
-        """Register a built-in job (e.g. the subscription billing tick) that
+        """Register a built-in job (e.g. the daily 市场情报 collection) that
         SURVIVES reload(). Idempotent per `name`; safe before or after start()."""
         with self._lock:
             self._system_jobs[name] = (func, cron_expr)
@@ -130,6 +131,14 @@ class ReportScheduler:
         if not job or not job.get("active"):
             return
         try:
+            # Resolve the same scheduled instant across workers, including a
+            # coalesced late fire within the one-hour misfire grace period.
+            now = datetime.now(timezone.utc)
+            cron = CronTrigger.from_crontab(job["cron_expr"], timezone=self._tz)
+            when = cron.get_next_fire_time(None, now - timedelta(hours=1))
+            while when is not None and when <= now:
+                job["occurrence"] = when.isoformat()
+                when = cron.get_next_fire_time(when, now)
             self._executor(job)
         except Exception:
             pass

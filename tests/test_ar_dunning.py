@@ -82,9 +82,8 @@ def test_build_account_facts_injects_engine_numbers():
 # Orchestrator integration: no-auto-send + no-double-dun on re-run
 # ---------------------------------------------------------------------------
 class _FakeRouter:
-    def __init__(self, token_manager=None, cost_listener=None, **k):
+    def __init__(self, cost_listener=None, **k):
         self.cost_listener = cost_listener
-        self.token_manager = token_manager
 
     def complete(self, **kw):
         if self.cost_listener:
@@ -152,3 +151,28 @@ def test_orchestrator_drafts_are_never_sent_and_rerun_does_not_double_dun(fresh_
     c1_msgs = [m for m in after if m["customer_key"] == "C1"]
     assert len(c1_msgs) == 1                       # no second draft was created
     assert c1_msgs[0]["state"] == "sent"           # the original, untouched
+
+
+def test_send_claim_is_atomic_no_double_dun(fresh_db, tmp_path):
+    """B1 regression: two concurrent /send requests must NOT both deliver. The atomic
+    claim lets exactly ONE win (state->sending BEFORE the network send); the loser gets
+    'already_sent'. A failed delivery releases the claim so the human can retry."""
+    cid = ms.get_or_create_company("boss@x.com", company_name="Acme")
+    rid = ms.create_run(cid, "应收 1", kind="ar")
+    _run_ar(tmp_path, cid, rid, "arC")
+    mid = [m for m in ms.list_dunning_messages(cid) if m["customer_key"] == "C1"][0]["id"]
+
+    # The first claim reserves the send, without claiming successful receipt.
+    first = ms.claim_dunning_for_send(cid, mid)
+    assert first and first.get("claimed")
+    assert first["message"]["state"] == "sending" and first["message"]["sent_at"] is None
+    # A concurrent second claim loses the race — it must NOT re-send.
+    assert ms.claim_dunning_for_send(cid, mid) == {"already_sent": True}
+    assert ms.get_dunning_message(cid, mid)["state"] == "sending"
+
+    # A failed delivery releases the claim, restoring the pre-claim state for retry.
+    ms.release_dunning_claim(cid, mid, first["prior_state"])
+    reverted = ms.get_dunning_message(cid, mid)
+    assert reverted["state"] != "sent" and not reverted["sent_at"]
+    # ...and a fresh claim can win again (idempotent retry).
+    assert (ms.claim_dunning_for_send(cid, mid) or {}).get("claimed")

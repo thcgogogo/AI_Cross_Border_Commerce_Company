@@ -1,14 +1,12 @@
 // ===========================================================================
 // main.js — boot, path router (History API) and shell wiring (plan §5).
 //
-// Customer IA: the whole data→report→deliver workflow on ONE page ("数据分析+报告
-// 生成", views/workflow.js) under the "工作流" tab — plus, for is_admin accounts only,
-// the 内部工具 section with the five machinery views and the /admin pages. Logged-out
-// visitors see the marketing landing.
+// IA: Fusion (multi-model chat, /fusion) and the 工作流 tab — the hub of the
+// report workflow (ONE page, "数据分析+报告生成", views/workflow.js), 跨境财务
+// (/cross-border) and 市场情报 (/markets). Logged-out visitors see the landing page.
 // ===========================================================================
-import { state, bus, isAdmin, loadMeta, loadMe, loadChangelogState } from "./state.js";
+import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import { esc } from "./components.js";
-import * as api from "./api.js";
 import * as auth from "./views/auth.js";
 import * as onboarding from "./views/onboarding.js";
 import * as landing from "./views/landing.js";
@@ -17,12 +15,7 @@ import * as reportView from "./views/report_view.js";
 import * as workflow from "./views/workflow.js";
 import * as workflowHub from "./views/workflow_hub.js";
 import * as crossBorder from "./views/cross_border.js";
-import * as fTeam from "./founder/team.js";
-import * as fCosts from "./founder/costs.js";
-import * as fModels from "./founder/models.js";
-import * as fFusion from "./founder/fusion.js";
-import * as fUnified from "./founder/unified.js";
-import * as fAnalytics from "./founder/analytics.js";
+import * as marketIntel from "./views/market_intel.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -31,25 +24,16 @@ const $ = (id) => document.getElementById(id);
 // ---------------------------------------------------------------------------
 // The report/analytics product — the whole data→report→deliver workflow now lives on
 // ONE page ("数据分析+报告生成") under the "工作流" nav tab. The old per-view paths
-// (/new /reports /schedule /brain /account) still route to that page with the matching
+// (/new /reports /schedule /brain) still route to that page with the matching
 // in-page tab pre-selected (see ROUTES + views/workflow.js), so deep links keep working.
 // Every sub-path the one workflow page owns — used to light the 工作流 nav as active.
 const AGENTS_PATHS = ["/workflow", "/agents", "/new", "/reports", "/schedule", "/brain",
-  "/account", "/cross-border"];
-const FOUNDER_NAV = [
-  { path: "/founder/team", label: "团队与模型" },
-  { path: "/founder/costs", label: "成本控制台" },
-  { path: "/founder/models", label: "模型与定价" },
-  { path: "/founder/api", label: "开发者接口" },
-  { path: "/founder/analytics", label: "数据/经营分析" },
-];
-// Note: the marketing landing is "/" and the public Fusion chat is "/fusion", so
-// Fusion is dropped from 内部工具. The legacy founder /founder/fusion route +
-// /api/fusion endpoint remain for direct access.
+  "/cross-border", "/markets"];
+// The landing page is "/" and the Fusion chat is "/fusion".
 
 const ROUTES = [
-  { pattern: /^\/$/, view: () => landing, chromeless: true },    // public marketing landing (its own nav/footer)
-  { pattern: /^\/fusion$/, view: () => fusion },                 // public Fusion chat — the multi-model front door
+  { pattern: /^\/$/, view: () => landing, chromeless: true },    // landing page (its own nav/footer)
+  { pattern: /^\/fusion$/, view: () => fusion },                 // Fusion chat (shows a sign-in card when logged out)
   // 工作流 hub: a page presenting the two work surfaces (reports + 对账) as cards.
   { pattern: /^\/workflow$/, view: () => workflowHub, auth: true, params: () => ({}) },
   // The whole report workflow on one page; each legacy path selects its in-page tab.
@@ -57,21 +41,20 @@ const ROUTES = [
   { pattern: /^\/new$/, view: () => workflow, auth: true, params: () => ({ tab: "generate" }) },
   { pattern: /^\/reports$/, view: () => workflow, auth: true, params: () => ({ tab: "history" }) },
   { pattern: /^\/reports\/(\d+)$/, view: () => reportView, auth: true, params: (m) => ({ runId: m[1] }) },
+  // 市场情报周报 — its OWN 工作流 section (a dedicated 跨境电商 product), NOT a tab inside the
+  // report product. A standalone view, like the 跨境财务 hub. /markets/<runId> opens one report.
+  { pattern: /^\/markets$/, view: () => marketIntel, auth: true, params: () => ({}) },
+  // 送达设置 — market-intel's OWN delivery subpage (NOT the report product's /schedule).
+  { pattern: /^\/markets\/settings$/, view: () => marketIntel, auth: true, params: () => ({ settings: true }) },
+  { pattern: /^\/markets\/(\d+)$/, view: () => marketIntel, auth: true, params: (m) => ({ runId: m[1] }) },
   // 跨境财务 hub: ONE section, 贸易方式 selector + mode-gated sub-tabs. The legacy
   // /recon + /ar deep links are rewritten into its sub-tabs in render() (below).
-  { pattern: /^\/cross-border$/, view: () => crossBorder, auth: true, params: () => ({ tab: "recon" }) },
+  { pattern: /^\/cross-border$/, view: () => crossBorder, auth: true, params: () => ({ tab: "cash" }) },
   { pattern: /^\/cross-border\/([a-z]+)$/, view: () => crossBorder, auth: true, params: (m) => ({ tab: m[1] }) },
   { pattern: /^\/cross-border\/([a-z]+)\/(\d+)$/, view: () => crossBorder, auth: true,
     params: (m) => ({ tab: m[1], runId: m[2] }) },
   { pattern: /^\/schedule$/, view: () => workflow, auth: true, params: () => ({ tab: "schedule" }) },
   { pattern: /^\/brain$/, view: () => workflow, auth: true, params: () => ({ tab: "brain" }) },
-  { pattern: /^\/account$/, view: () => workflow, auth: true, params: () => ({ tab: "account" }) },
-  { pattern: /^\/founder\/team$/, view: () => fTeam, auth: true },
-  { pattern: /^\/founder\/costs$/, view: () => fCosts, auth: true },
-  { pattern: /^\/founder\/models$/, view: () => fModels, auth: true },
-  { pattern: /^\/founder\/fusion$/, view: () => fFusion, auth: true },
-  { pattern: /^\/founder\/api$/, view: () => fUnified, auth: true },
-  { pattern: /^\/founder\/analytics$/, view: () => fAnalytics, auth: true },
 ];
 
 let cleanup = null;   // the mounted view's teardown (timers etc.)
@@ -157,8 +140,7 @@ async function render() {
   if (seq === renderSeq) cleanup = (typeof ret === "function") ? ret : null;
 }
 
-// Logged-out intro for the Agents (report) product. The full report-marketing page
-// was retired when Fusion became the landing; this is the concise sign-in gate.
+// Logged-out intro for the 工作流 section: a short description + sign-in.
 function mountAgentsGate(el) {
   el.innerHTML = `<div class="page page-narrow">
     <div class="agents-gate">
@@ -167,10 +149,10 @@ function mountAgentsGate(el) {
       <p class="empty-lead">一支 AI 团队替你把杂乱的 Excel 变成每周一早上自动送达的、每个数字可溯源的经营周报。
         登录后即可生成报告、导入历史数据、设置定时送达。</p>
       <div class="agents-gate-actions">
-        <button type="button" class="run-btn" id="agentsSignup">免费体验</button>
-        <button type="button" class="btn-ghost" id="agentsLogin">登录</button>
+        ${auth.signupOpen() ? `<button type="button" class="run-btn" id="agentsSignup">${esc(auth.signupLabel())}</button>` : ""}
+        <button type="button" class="${auth.signupOpen() ? "btn-ghost" : "run-btn"}" id="agentsLogin">登录</button>
       </div>
-      <p class="muted" style="margin-top:18px">想先试试 AI？<a href="/fusion" data-nav>回到 Fusion 对话 →</a></p>
+      <p class="muted" style="margin-top:18px">登录后也可以使用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>
     </div>
   </div>`;
   const s = $("agentsSignup"); if (s) s.addEventListener("click", () => auth.openSignupModal());
@@ -180,7 +162,7 @@ function mountAgentsGate(el) {
 // ---------------------------------------------------------------------------
 // Shell: brand, nav (top + mobile sheet), account widget, footer
 // ---------------------------------------------------------------------------
-function productName() { return (state.meta && state.meta.product_name) || "你的 AI 经营分析团队"; }
+function productName() { return (state.meta && state.meta.product_name) || "Tangent AI"; }
 
 function applyMeta() {
   const name = productName();
@@ -209,39 +191,17 @@ function renderNav() {
   } else {
     html += navLinkHTML({ path: "/agents", label: "工作流" }, current);
   }
-  if (isAdmin()) {
-    const open = current.startsWith("/founder");
-    html += `<div class="nav-drop" id="founderDrop">
-      <button type="button" class="nav-link ${open ? "active" : ""}" id="founderDropBtn"
-        aria-haspopup="true" aria-expanded="false">内部工具 <span class="nav-drop-caret">▾</span></button>
-      <div class="nav-drop-menu">
-        ${FOUNDER_NAV.map((i) => navLinkHTML(i, current)).join("")}
-        <a class="nav-link" href="/admin">运营后台 ↗</a>
-      </div>
-    </div>`;
-  }
   nav.innerHTML = html;
   // Always available — the top nav (Fusion + Agents) is hidden by CSS at mobile
   // widths, so the hamburger must work even logged out (CSS hides it on desktop).
   $("navToggle").hidden = false;
-  wireDrop("founderDrop", "founderDropBtn");
   renderNavSheet();
-}
-
-function wireDrop(dropId, btnId) {
-  const drop = $(dropId);
-  if (!drop) return;
-  $(btnId).addEventListener("click", (e) => {
-    e.stopPropagation();
-    drop.classList.toggle("open");
-    $(btnId).setAttribute("aria-expanded", drop.classList.contains("open") ? "true" : "false");
-  });
 }
 
 function renderNavSheet() {
   const sheet = $("navSheet");
   const current = location.pathname;
-  let html = navLinkHTML({ path: "/", label: "Fusion" }, current);
+  let html = navLinkHTML({ path: "/fusion", label: "Fusion" }, current);
   if (state.account) {
     html += navLinkHTML({ path: "/workflow", label: "工作流" }, current);
   } else {
@@ -249,12 +209,8 @@ function renderNavSheet() {
   }
   html += `<div class="nav-sheet-group">帮助</div>
     <a class="nav-link" href="/help">帮助中心</a>
-    <a class="nav-link" href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>`;
-  if (isAdmin()) {
-    html += `<div class="nav-sheet-group">内部工具 <span class="nav-founder-tag">FOUNDER</span></div>`
-      + FOUNDER_NAV.map((i) => navLinkHTML(i, current)).join("")
-      + `<a class="nav-link" href="/admin">运营后台 ↗</a>`;
-  }
+    <a class="nav-link" href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>
+    ${issuesLinkHTML("nav-link")}`;
   sheet.innerHTML = html;
 }
 
@@ -281,12 +237,20 @@ function closeNavSheet() {
 function renderFooter() {
   const byline = (state.meta && state.meta.product_byline)
     || `由 ${productName()} AI 团队生成 · 每个数字可溯源`;
+  const issues = issuesLinkHTML("");
   $("footer").innerHTML = `
     <div class="footer-brandline">${esc(byline)}</div>
     <div>
       <a href="/help">帮助中心</a>·
-      <a href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>
+      <a href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>${issues ? "·" + issues : ""}
     </div>`;
+}
+
+// 问题反馈 → the project's issue tracker (META.issues_url; "" before META loads).
+function issuesLinkHTML(cls) {
+  const url = state.meta && state.meta.issues_url;
+  if (!url) return "";
+  return `<a${cls ? ` class="${cls}"` : ""} href="${esc(url)}" target="_blank" rel="noopener">问题反馈</a>`;
 }
 
 function renderShell() {
@@ -294,53 +258,6 @@ function renderShell() {
   renderNav();
   auth.renderAccountWidget();
   renderFooter();
-}
-
-// ---------------------------------------------------------------------------
-// 联系支持 — floating button + popover (ported; needs META)
-// ---------------------------------------------------------------------------
-function wireSupport() {
-  const fab = $("supportFab");
-  const pop = $("supportPop");
-  if (!fab || !pop) return;
-  const email = (state.meta && state.meta.support_email) || "";
-  const qrUrl = (state.meta && state.meta.support_qr_url) || "";
-  const qr = qrUrl
-    ? `<img class="support-qr-img" src="${esc(qrUrl)}" alt="企业微信群二维码">`
-    : `<div class="support-qr-ph">企业微信群二维码<br>(待配置)</div>`;
-  const mail = email
-    ? `<p class="support-mail">邮件：<a href="mailto:${esc(email)}">${esc(email)}</a></p>` : "";
-  pop.innerHTML = `
-    <h3>联系支持</h3>
-    <p class="muted" style="margin:0 0 4px">扫码加入企业微信支持群：</p>
-    ${qr}
-    ${mail}
-    <textarea id="supportMsg" placeholder="或者在这里留言，我们会尽快回复…"></textarea>
-    <input id="supportEmail" type="email" placeholder="你的邮箱（选填，便于回复）">
-    <button class="support-send" id="supportSend" type="button">发送留言</button>
-    <div class="support-ok" id="supportOk" hidden>已收到，我们会尽快联系你。</div>`;
-  fab.hidden = false;
-  fab.addEventListener("click", () => pop.classList.toggle("open"));
-  $("supportSend").addEventListener("click", async () => {
-    const msg = ($("supportMsg").value || "").trim();
-    if (!msg) return;
-    const send = $("supportSend");
-    send.disabled = true; send.textContent = "发送中…";
-    try {
-      await api.sendSupport({
-        message: msg,
-        email: ($("supportEmail").value || "").trim(),
-        page: location.pathname,
-      });
-      $("supportOk").hidden = false;
-      $("supportOk").textContent = "已收到，我们会尽快联系你。";
-      $("supportMsg").value = "";
-    } catch (e) {
-      $("supportOk").hidden = false;
-      $("supportOk").textContent = e.message;
-    }
-    send.disabled = false; send.textContent = "发送留言";
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -368,21 +285,15 @@ async function boot() {
   });
   onboarding.init();
   renderShell();
-  wireSupport();
   $("backBtn").addEventListener("click", goBack);
 
   // Shell chrome reacts to session / badge changes.
   bus.addEventListener("account", renderShell);
   bus.addEventListener("changelog", () => { renderFooter(); renderNavSheet(); });
 
-  // Mobile sheet + founder dropdown chrome.
+  // Mobile nav sheet.
   $("navToggle").addEventListener("click", openNavSheet);
   $("navSheetBackdrop").addEventListener("click", closeNavSheet);
-  document.addEventListener("click", (e) => {
-    document.querySelectorAll(".nav-drop.open").forEach((drop) => {
-      if (!drop.contains(e.target)) drop.classList.remove("open");
-    });
-  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && $("navSheet").classList.contains("open")) closeNavSheet();
   });

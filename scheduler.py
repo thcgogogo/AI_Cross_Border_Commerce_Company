@@ -7,8 +7,8 @@ web app (gunicorn). This entrypoint:
   * waits for the database schema to exist (the app container runs
     `alembic upgrade head` on Postgres; this worker may start in parallel);
   * runs the SAME ReportScheduler used in dev, whose every fire goes through the
-    normal billing pipeline (app._execute_scheduled_job), so a scheduled run is
-    metered against the account's ¥ balance exactly like an interactive one;
+    normal run pipeline (app._execute_scheduled_job), so a scheduled run is
+    recorded (with its model cost) exactly like an interactive one;
   * stamps a liveness heartbeat once a minute (read by GET /healthz); and
   * re-syncs its job set from the DB once a minute (the web process edits jobs;
     this worker polls to pick those edits up, since its in-process reload() never
@@ -32,13 +32,15 @@ import sys
 import threading
 import time
 
-from dotenv import load_dotenv
 from sqlalchemy import text
 
-# Make .env authoritative for this process too (same rationale as app.py).
-load_dotenv(override=True)
+from agent_team import config
 
-from agent_team import config, db, fusion_attachments, metrics_store  # noqa: E402
+# Make .env authoritative for this process too (same rationale as app.py); loaded
+# before the other package imports so module-level paths see it.
+config.load_env()
+
+from agent_team import db, fusion_attachments, metrics_store  # noqa: E402
 from agent_team.scheduler import ReportScheduler  # noqa: E402
 
 HEARTBEAT_INTERVAL_SECS = 60
@@ -140,24 +142,7 @@ def main():
     # pack validation, legacy import), which is why we wait for the schema first.
     from app import _execute_scheduled_job
 
-    from agent_team import analytics, lifecycle, payments, reconciliation  # noqa: E402
-
     scheduler = ReportScheduler(_make_locked_executor(_execute_scheduled_job))
-    # Phase 9/10 system jobs (cron in Asia/Shanghai): renewal notices at a humane
-    # morning hour; reconciliation after providers cut the previous day's bill;
-    # the day-3 onboarding nudge mid-morning.
-    scheduler.add_system_job("billing-daily",
-                             payments.daily_subscription_tick, "30 9 * * *")
-    scheduler.add_system_job("reconciliation-nightly",
-                             reconciliation.nightly_reconciliation_tick, "30 3 * * *")
-    scheduler.add_system_job("lifecycle-daily",
-                             lifecycle.daily_lifecycle_tick, "0 10 * * *")
-    # Retention: prune analytics events older than 180 days (default of prune_events).
-    scheduler.add_system_job("events-prune-nightly",
-                             analytics.prune_events, "0 4 * * *")
-    # Retention: prune dormant anonymous Fusion teaser counters (default 90 days).
-    scheduler.add_system_job("anon-fusion-prune-nightly",
-                             metrics_store.prune_anon_fusion_usage, "15 4 * * *")
     # Retention: hard-delete soft-deleted Fusion attachments + their encrypted blobs.
     scheduler.add_system_job("fusion-attachments-prune-nightly",
                              fusion_attachments.prune, "30 4 * * *")

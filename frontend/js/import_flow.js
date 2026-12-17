@@ -2,10 +2,8 @@
 // import_flow.js — the shared 历史数据导入 flow (stage files → estimate →
 // start → 900ms progress poll), extracted from the 企业大脑 import tab so the
 // onboarding wizard's step ④ (Phase 8, plan §3.10 — the Moat-1 front-loading
-// step) reuses the exact same machinery-free UI. Customers see 文件数 +
-// 预计时间, never raw model ¥: the import endpoints strip estimated_cost/cost
-// for non-founder sessions, and the ¥ line below renders ONLY when the API
-// sent the field (founder).
+// step) reuses the exact same UI. The estimate shows 文件数 + 预计时间 and, when
+// the API sends it, the model cost at catalog prices (your own provider keys pay).
 //
 // mountImportFlow(host, opts) clears `host`, paints into a root it owns, and
 // returns stop(). The poll is a setTimeout chain guarded by stop() AND the
@@ -18,7 +16,8 @@
 //   lead         — the intro line above the drop zone
 //   onboarding   — true marks the import as the wizard's step ④; the backend
 //                  then records the step-4 funnel event when the job FINISHES
-//   onFinished(job) — the job reached a terminal paint (done/stopped_budget):
+//   onFinished(job) — the job reached a terminal paint (done, or an older
+//                  version's stopped_budget):
 //                  the brain refreshes its hero stats; the wizard reveals 下一步
 // ===========================================================================
 import * as api from "./api.js";
@@ -114,10 +113,9 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
   function paintEstimate() {
     const box = root.querySelector("#impEstimate");
     if (!estimate) { box.innerHTML = ""; return; }
-    // estimated_cost arrives ONLY for founder sessions — customers see
-    // 文件数 + 预计时间, never raw model ¥.
+    // The model cost at catalog prices — paid by this server's own provider keys.
     const cost = (estimate.estimated_cost != null)
-      ? ` · 内部成本约 ¥${Number(estimate.estimated_cost).toFixed(2)}（仅你可见）` : "";
+      ? ` · 模型费用约 ¥${Number(estimate.estimated_cost).toFixed(2)}（按目录价估算）` : "";
     box.innerHTML = `<p class="sch-ok" style="margin:10px 0 0;">
         将导入 <strong>${esc(estimate.file_count)}</strong> 个文件，预计 ${esc(fmtDuration(estimate.estimated_seconds))}${esc(cost)}。
         确认无误后点「开始导入」。</p>`;
@@ -185,7 +183,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     const box = root.querySelector("#impProgress");
     if (!box) return;
     const stateLabel = { pending: "等待中", working: "解析中…", done: "完成",
-                         error: "出错", stopped_budget: "已中止" };
+                         error: "出错", interrupted: "已中断", stopped_budget: "已中止" };
     const files = (job.files || []).map((f) => {
       const cls = f.status === "done" ? "done"
         : (f.status === "error" || f.status === "stopped_budget") ? "error" : "";
@@ -196,13 +194,33 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
     let headline;
     if (job.status === "running") headline = `正在导入… ${job.done} / ${job.total} 个文件`;
-    else if (job.status === "stopped_budget") headline = "导入提前结束（已达本次额度上限），已记住的部分仍然有效。";
+    else if (job.status === "error") headline = "导入未全部完成，请检查出错的文件。";
+    else if (job.status === "interrupted") headline = "导入被中断 — 已完成的部分已保存，可重试未完成的文件。";
+    else if (job.status === "stopped_budget") headline = "导入提前结束，已记住的部分仍然有效。";
     else headline = "✅ 导入完成 — 历史已记入企业大脑。";
+    const retry = job.can_retry
+      ? `<div class="brain-add-row"><button type="button" class="ghost-btn" id="impRetry">重试未完成的文件</button></div>`
+      : "";
     box.innerHTML = `
       <div class="quota" style="margin-top:6px;">
         <div class="quota-caption"><span>${esc(headline)}</span><strong>${pct}%</strong></div>
         <div class="meter"><div class="meter-fill ok" style="width:${pct}%"></div></div>
-      </div>${files}`;
+      </div>${files}${retry}`;
+    const retryBtn = box.querySelector("#impRetry");
+    if (retryBtn) retryBtn.addEventListener("click", async () => {
+      retryBtn.disabled = true;
+      showErr("");
+      try {
+        await api.retryBrainImport(job.job_id);
+      } catch (err) {
+        if (dead()) return;
+        showErr(err.message);
+        retryBtn.disabled = false;
+        return;
+      }
+      if (dead()) return;
+      poll(job.job_id);
+    });
   }
 
   function poll(jobId) {

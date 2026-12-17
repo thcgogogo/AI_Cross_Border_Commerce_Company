@@ -1,19 +1,15 @@
 // ===========================================================================
-// schedule.js — 定时与送达 (plan §3.6, B5). 企业版 accounts get the editors:
+// schedule.js — 定时与送达 (plan §3.6, B5). Three editors:
 // ① 定时任务 — preset 每周一 08:00, frequency picker 每周/每月/高级(cron),
-//   report type from the goal templates, data source, active toggle, and a
-//   founder-only per-run budget field;
+//   report type from the goal templates, data source and an active toggle;
 // ② 送达渠道 — the account email plus the 企业微信群机器人 webhook (saved as a
 //   branding field) with 发送测试消息 per channel;
 // ③ 数据收件箱 — the staged files the next "最新上传" fire will use, with
 //   drag-drop add and per-file remove (no run is started).
-// Non-企业版 accounts see the Monday-ritual preview + upgrade CTA instead (D3);
-// the backend enforces the same gate with a structured 402.
 // ===========================================================================
 import * as api from "../api.js";
-import { state, isAdmin } from "../state.js";
+import { state } from "../state.js";
 import { esc, fmtBytes, pageHead, skeleton, skeletonCard } from "../components.js";
-import { renderErrorState } from "../errors.js";
 
 // Weekdays are composed as NAMES (mon…sun), never numbers: APScheduler's
 // from_crontab numbers day_of_week 0=Monday (not the crontab-standard
@@ -63,61 +59,11 @@ export async function mount(el, ctx) {
     ${pageHead("定时与送达", "设定「每周一 08:00」，报告自动生成并送到企业微信和邮箱 — 你什么都不用做。")}
     <div id="schBody">${skeletonCard({ lines: 4, title: true })}</div>
   </div>`;
-  return loadGate(el.querySelector("#schBody"), ctx);
-}
-
-async function loadGate(body, ctx) {
-  let plansData = null;
-  try {
-    plansData = await api.getPlans();
-  } catch (e) {
-    // B1 — a failed /api/plans is NOT "free plan": a transient error must
-    // never show the upgrade pitch to a paying 企业版 customer. The shared
-    // catalogue renders retry / login / quota states instead.
-    if (!body.isConnected) return;
-    renderErrorState(body, e, () => {
-      body.innerHTML = skeletonCard({ lines: 4, title: true });
-      loadGate(body, ctx);
-    });
-    return;
-  }
-  if (!body.isConnected) return;
-  const cur = (plansData && plansData.current) || {};
-  // `current` carries only plan_code — join it against plans[] for the features.
-  const planRow = ((plansData && plansData.plans) || []).find((p) => p.code === cur.plan_code) || {};
-  const canSchedule = ((planRow.features) || []).includes("scheduled_delivery");
-
-  if (!canSchedule) {
-    renderUpsell(body, ctx, plansData);
-    return;
-  }
-  return renderEditors(body, ctx);
+  return renderEditors(el.querySelector("#schBody"), ctx);
 }
 
 // ---------------------------------------------------------------------------
-// D3 — non-企业版: the Monday-ritual preview + upgrade CTA, no editors.
-// ---------------------------------------------------------------------------
-function renderUpsell(body, ctx, plansData) {
-  const pro = ((plansData && plansData.plans) || []).find((p) => p.code === "pro") || {};
-  const proLabel = pro.label || "企业版";
-  const price = pro.monthly_price_yuan ? `¥${Math.round(pro.monthly_price_yuan)}/月` : "";
-  body.innerHTML = `<div class="card">
-      <h3 class="card-title">周一早上，报告自己到 — ${esc(proLabel)}专属</h3>
-      <p class="muted" style="margin:6px 0 0;">升级到${esc(proLabel)}${price ? `（${esc(price)}）` : ""}后，这一页变成你的自动驾驶舱：</p>
-      <div class="ritual-preview" aria-hidden="true">
-        <div class="ritual-line"><span class="ritual-ico">⏰</span><span><strong>每周一 08:00</strong> 自动用你最近上传的数据生成经营周报</span></div>
-        <div class="ritual-line"><span class="ritual-ico">📱</span><span>核心结论推送到<strong>企业微信群</strong>，PDF 同步发到<strong>邮箱</strong></span></div>
-        <div class="ritual-line"><span class="ritual-ico">📂</span><span>平时把新数据丢进<strong>数据收件箱</strong>即可，其余全自动</span></div>
-        <div class="ritual-line"><span class="ritual-ico">🧪</span><span>一键<strong>发送测试消息</strong>，确认渠道畅通</span></div>
-      </div>
-      <button type="button" class="run-btn" id="schUpgrade" style="max-width:320px;">升级到${esc(proLabel)}，开启每周自动送达</button>
-      <p class="muted" style="margin:10px 0 0;font-size:12.5px;">现在仍可随时在「生成报告」页手动生成报告。</p>
-    </div>`;
-  body.querySelector("#schUpgrade").addEventListener("click", () => ctx.navigate("/account"));
-}
-
-// ---------------------------------------------------------------------------
-// 企业版 — the three editors.
+// The three editors.
 // ---------------------------------------------------------------------------
 async function renderEditors(body, ctx) {
   const templates = (state.meta && state.meta.report_goal_templates) || [];
@@ -170,9 +116,6 @@ async function renderEditors(body, ctx) {
         <label class="ob-check"><input type="checkbox" id="schChEmail" checked> 邮箱</label>
         <label class="ob-check"><input type="checkbox" id="schChWechat"> 企业微信群机器人</label>
       </div>
-      ${isAdmin() ? `
-      <label class="field-label" for="schBudget">单次预算上限（¥，仅内部可见，留空不限）</label>
-      <input id="schBudget" class="field-input" type="number" min="0" step="1" placeholder="不限">` : ""}
       <div class="sch-check-row" style="align-items:center;margin-top:14px;">
         <label class="toggle"><input type="checkbox" id="schActive" checked><span class="tknob"></span></label>
         <span class="sch-inline-label">立即启用</span>
@@ -347,8 +290,6 @@ async function renderEditors(body, ctx) {
       delivery_channels: channels,
       active: $("schActive").checked,
     };
-    const budgetEl = $("schBudget");
-    if (budgetEl && budgetEl.value) payload.budget_cny = Number(budgetEl.value);
     const btn = $("schSave");
     btn.disabled = true; btn.textContent = "保存中…";
     try {

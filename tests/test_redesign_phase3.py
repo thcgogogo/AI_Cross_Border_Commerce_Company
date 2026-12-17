@@ -30,12 +30,12 @@ SAMPLE_DIR = os.path.join(ROOT, "frontend", "assets", "sample")
 # ---------------------------------------------------------------------------
 # 1. Product identity in /api/meta
 # ---------------------------------------------------------------------------
-def test_meta_carries_tangent_ai_identity_and_single_price():
+def test_meta_carries_tangent_ai_identity():
     meta = app.app.test_client().get("/api/meta").get_json()
     assert meta["product_name"] == "Tangent AI"
     assert meta["product_byline"] == "由 Tangent AI 团队生成 · 每个数字可溯源"
     assert "AI AI" not in meta["product_byline"]
-    assert meta["single_report_price_yuan"] == 29.0
+    assert "single_report_price_yuan" not in meta
 
 
 # ---------------------------------------------------------------------------
@@ -82,11 +82,3 @@ def test_sample_assets_served_publicly():
 # ---------------------------------------------------------------------------
 # 4. Pricing data the landing cards are built from (public route)
 # ---------------------------------------------------------------------------
-def test_plans_public_and_brief_aligned():
-    data = app.app.test_client().get("/api/plans").get_json()
-    plans = {p["code"]: p for p in data["plans"]}
-    assert plans["free"]["label"] == "免费体验"
-    assert plans["free"]["lifetime_quota"] is True
-    assert plans["basic"]["monthly_price_yuan"] == 199.0
-    assert plans["pro"]["label"] == "企业版"
-    assert plans["pro"]["monthly_price_yuan"] == 599.0
