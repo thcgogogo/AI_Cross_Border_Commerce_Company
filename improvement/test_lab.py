@@ -340,5 +340,29 @@ class LiveBudgetTests(unittest.TestCase):
         self.assertEqual(budget.spent, 0.4)
 
 
+class GateTests(unittest.TestCase):
+    def test_default_gates_require_confident_evidence_and_guard_cost_latency(self):
+        gates = engine.gate_settings({})
+        self.assertEqual(gates["min_confidence"], 0.9)
+        base = {"cases": 10, "latency_ms": {"p95": 200.0}, "model_calls": 10,
+                "input_tokens": 1000, "output_tokens": 500}
+        candidate = dict(base)
+        sides = {"ar": {"baseline": base, "candidate": candidate}}
+        self.assertEqual(engine.performance_regressions(sides, gates), [])
+        slow = dict(candidate, latency_ms={"p95": 1500.0})
+        self.assertEqual(engine.performance_regressions(
+            {"ar": {"baseline": base, "candidate": slow}}, gates), ["latency:ar"])
+        costly = dict(candidate, model_calls=21)
+        self.assertEqual(engine.performance_regressions(
+            {"ar": {"baseline": base, "candidate": costly}}, gates), ["model_calls:ar"])
+        tokeny = dict(candidate, input_tokens=2501)
+        self.assertEqual(engine.performance_regressions(
+            {"ar": {"baseline": base, "candidate": tokeny}}, gates), ["tokens:ar"])
+        with self.assertRaises(ValueError):
+            engine.gate_settings({"min_confidence": 1.5})
+        with self.assertRaises(ValueError):
+            engine.gate_settings({"max_latency_ratio": -1})
+
+
 if __name__ == "__main__":
     unittest.main()

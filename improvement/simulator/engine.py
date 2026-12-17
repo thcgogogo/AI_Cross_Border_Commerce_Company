@@ -1,4 +1,5 @@
 """Paired measurement coordinator. The CLI and local monitor use the same code path."""
+import math
 import platform
 import threading
 import time
@@ -9,6 +10,55 @@ import runner
 from . import execute, judge, scenarios, stats
 from .world import digest, require, balance
 
+DEFAULT_GATES = {
+    "min_confidence": 0.9,
+    "max_latency_ratio": 5.0,
+    "min_latency_delta_ms": 1000.0,
+    "max_model_call_ratio": 2.0,
+    "max_token_ratio": 2.0,
+}
+
+
+def gate_settings(config):
+    """Validated, defaulted quality-gate settings for one simulation."""
+    settings = {}
+    for name, default in DEFAULT_GATES.items():
+        value = config.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"invalid gate setting: {name}")
+        value = float(value)
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"invalid gate setting: {name}")
+        settings[name] = value
+    if settings["min_confidence"] > 1:
+        raise ValueError("invalid gate setting: min_confidence")
+    return settings
+
+
+def performance_regressions(per_workflow, gates):
+    """Reasons why the candidate materially regressed latency or model cost."""
+    reasons = []
+    for flow, sides in sorted(per_workflow.items()):
+        base, candidate = sides.get("baseline"), sides.get("candidate")
+        if not base or not candidate:
+            continue
+        ratio = gates["max_latency_ratio"]
+        if (ratio > 0 and min(base["cases"], candidate["cases"]) >= 3):
+            base_p95 = base["latency_ms"]["p95"]
+            candidate_p95 = candidate["latency_ms"]["p95"]
+            if (base_p95 > 0 and candidate_p95 > base_p95 * ratio
+                    and candidate_p95 - base_p95 > gates["min_latency_delta_ms"]):
+                reasons.append("latency:" + flow)
+        calls = gates["max_model_call_ratio"]
+        if calls > 0 and base["model_calls"] > 0 and candidate["model_calls"] > base["model_calls"] * calls:
+            reasons.append("model_calls:" + flow)
+        tokens = gates["max_token_ratio"]
+        base_tokens = base["input_tokens"] + base["output_tokens"]
+        candidate_tokens = candidate["input_tokens"] + candidate["output_tokens"]
+        if tokens > 0 and base_tokens > 0 and candidate_tokens > base_tokens * tokens:
+            reasons.append("tokens:" + flow)
+    return reasons
+
 
 def evaluator_id():
     paths = [p for p in Path(__file__).parent.glob("*.py") if not p.name.startswith("test")]
@@ -18,8 +68,8 @@ def evaluator_id():
     return runner.fingerprint(parts)
 
 
-def compact_plan(worlds, cases, files):
-    return dict(
+def compact_plan(worlds, cases, files, *, gates=None):
+    plan = dict(
         evaluator=evaluator_id(),
         baseline=runner.BASE,
         baseline_version=runner.BASELINE_VERSION,
@@ -51,6 +101,9 @@ def compact_plan(worlds, cases, files):
         ],
         release_authorized=False,
     )
+    if gates is not None:
+        plan["gates"] = gates
+    return plan
 
 
 def measure(invoke, case, source):
@@ -93,15 +146,13 @@ def simulate(store, key, config, control, replay=None):
         except (ValueError, KeyError, ArithmeticError) as exc:
             finish("simulator_error", "INCONCLUSIVE", str(exc))
             return
-        confidence = config.get("min_confidence", 0.0)
         try:
-            if isinstance(confidence, bool) or not 0.0 <= float(confidence) <= 1.0:
-                raise ValueError("invalid confidence threshold")
+            gates = gate_settings(config)
         except (TypeError, ValueError) as exc:
             finish("simulator_error", "INCONCLUSIVE", str(exc))
             return
         files = execute.snapshots()
-        manifest = compact_plan(worlds, cases, files)
+        manifest = compact_plan(worlds, cases, files, gates=gates)
         if replay is not None:
             require(
                 manifest == replay,
@@ -130,8 +181,13 @@ def simulate(store, key, config, control, replay=None):
             manifest["evaluator"] == evaluator_id() and execute.snapshots() == files,
             "Source changed during evaluation",
         )
+        pairs = store.read(key)["pairs"]
         verdict, reasons = judge.validate_evidence(
-            cases, store.read(key)["pairs"], manifest, min_confidence=float(confidence))
+            cases, pairs, manifest, min_confidence=gates["min_confidence"])
+        regressions = performance_regressions(_metrics(pairs, cases)["per_workflow"], gates)
+        if regressions:
+            verdict = "REGRESSION"
+            reasons = regressions + [reason for reason in reasons if reason not in regressions]
         if control.cancel.is_set():
             finish("cancelled", "INCONCLUSIVE", "Cancelled by operator")
         else:

@@ -41,8 +41,12 @@ def main():
                      help="independent scenario replicates (1-16)")
     run.add_argument("--dataset", type=Path,
                      help="sealed private dataset pack; labels stay in the controller")
-    run.add_argument("--min-confidence", type=float, default=0.0,
+    run.add_argument("--min-confidence", type=float, default=0.9,
                      help="Wilson lower-bound gate for an improved workflow (0 disables)")
+    run.add_argument("--max-latency-ratio", type=float, default=5.0)
+    run.add_argument("--min-latency-delta-ms", type=float, default=1000.0)
+    run.add_argument("--max-model-call-ratio", type=float, default=2.0)
+    run.add_argument("--max-token-ratio", type=float, default=2.0)
     pack = commands.add_parser("pack")
     pack.add_argument("--out", type=Path, required=True)
     pack.add_argument("--seed", type=int, default=42)
@@ -83,7 +87,9 @@ def main():
             return 0
         config = {k: getattr(args, k) for k in
                   ("seed", "scope", "profile", "mode", "replicates",
-                   "min_confidence")}
+                   "min_confidence", "max_latency_ratio",
+                   "min_latency_delta_ms", "max_model_call_ratio",
+                   "max_token_ratio")}
         if args.dataset:
             config["dataset"] = str(args.dataset)
         key = store.create(config)

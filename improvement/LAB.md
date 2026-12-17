@@ -33,9 +33,7 @@ Different seeds vary the amounts, identifiers and profile assignment.
   p50/p95, model calls, input/output token counts and recorded model cost.
   It also reports the review items an operator would need to handle and the
   accuracy of the service-readiness probes (market-intelligence on/off state).
-  These are descriptive evidence for Stage 2 calibration; they do not yet
-  change a verdict. Offline model costs are deterministic token proxies, not
-  real provider spend.
+  Offline model costs are deterministic token proxies, not real provider spend.
 - **Evidence** downloads the paired observations and the input records
   as JSON. The original regenerated binary PDF and spreadsheet files stay
   inside the disposable workers. The observations record the specific
@@ -86,6 +84,15 @@ company codes, giving each case a unique replica suffix. `--min-confidence`
 requires the one-sided 95% Wilson lower bound of a gained workflow's pass rate
 to meet the threshold; critical failures still override. Both options are
 additive to the existing full/smoke suite.
+
+The run's default quality gates are mandatory: a gained workflow needs the
+Wilson gate (default 0.90), and the candidate must not exceed the baseline's
+per-workflow p95 latency by more than 5x with a 1,000 ms absolute increase,
+or double its model calls or total tokens. These thresholds are conservative
+and can be tightened per run with the CLI flags; set a ratio to 0 to disable
+that individual check. Latency gates apply only once a workflow has at least
+three measured cases and are still noisy by nature; substantive performance
+claims need repeated runs.
 
 CLI exit codes follow [the reference evaluator](README.md). A completed
 simulation can return a nonzero result. Code 1 means no measured gain,

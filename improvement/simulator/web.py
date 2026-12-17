@@ -95,7 +95,8 @@ def create_app(store, port):
             if replay is None:
                 abort(400)
         required = {"mode", "profile", "scope", "seed"}
-        optional = {"replicates", "min_confidence", "dataset"}
+        optional = {"replicates", "min_confidence", "dataset", "max_latency_ratio",
+                    "min_latency_delta_ms", "max_model_call_ratio", "max_token_ratio"}
         if (
             not required <= set(body) or not set(body) <= required | optional
             or body["profile"] not in ("all", *PROFILES)
@@ -108,6 +109,13 @@ def create_app(store, port):
             or not isinstance(body.get("min_confidence", 0.0), (int, float))
             or isinstance(body.get("min_confidence", 0.0), bool)
             or not 0.0 <= float(body.get("min_confidence", 0.0)) <= 1.0
+            or any(
+                not isinstance(body.get(name, 0.0), (int, float))
+                or isinstance(body.get(name, 0.0), bool)
+                or float(body.get(name, 0.0)) < 0
+                for name in ("max_latency_ratio", "min_latency_delta_ms",
+                             "max_model_call_ratio", "max_token_ratio")
+            )
             or ("dataset" in body and (
                 not isinstance(body["dataset"], str) or not Path(body["dataset"]).is_file()))
         ):
