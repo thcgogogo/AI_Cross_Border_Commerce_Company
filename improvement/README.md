@@ -151,6 +151,23 @@ approval, and the previous manifest is archived. Editing the active manifest
 changes what every later candidate is measured against and is not a way to
 make a verdict pass.
 
+## Budget-approved live evaluations
+
+The offline evaluator uses scripted model replies and cannot establish live
+model quality. Live comparison is opt-in only: [live_eval.py](live_eval.py)
+wraps the existing settlement pilot's live mode, requires a named approver and
+an explicit positive yuan budget, and stops further model calls when the next
+call would exceed that ceiling (one call can overshoot by its own cost).
+
+```sh
+FUSION_WORKFLOW_MODELS=... .venv/bin/python -I -B improvement/live_eval.py \
+  --fixture tests/fixtures/settlement_pilot.json --out /tmp/live-eval \
+  --approve-budget-yuan 5 --approved-by "Bruce Tang"
+```
+
+The wrapper writes `budget.json` with the approved ceiling and recorded spend.
+No live evaluation runs in CI, and no budget is granted by this repository.
+
 ## Limits
 
 This local runner is for reviewed code. Separate processes and a Python socket

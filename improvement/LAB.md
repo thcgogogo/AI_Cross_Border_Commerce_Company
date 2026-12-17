@@ -68,6 +68,25 @@ through Flask's local test client. The lab uses a POSIX file lock. One process
 owns a history database at a time. The default data directory is
 `improvement/.local/` and is excluded from Git. No workers run on a schedule.
 
+## Private datasets, replicates and confidence
+
+`lab.py pack` writes a sealed JSON dataset containing private expected answers.
+Keep it outside the candidate checkout (or under an ignored directory); workers
+only receive case inputs, never the expected labels. A missing, unreadable or
+tampered pack fails closed.
+
+```sh
+.venv/bin/python -I -B improvement/lab.py pack --out /tmp/private-full.json --scope full --seed <private>
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-private.sqlite run --dataset /tmp/private-full.json --min-confidence 0.9
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-replicated.sqlite run --scope full --seed 42 --replicates 2 --min-confidence 0.9
+```
+
+`--replicates` independently regenerates the suite with distinct seeds and
+company codes, giving each case a unique replica suffix. `--min-confidence`
+requires the one-sided 95% Wilson lower bound of a gained workflow's pass rate
+to meet the threshold; critical failures still override. Both options are
+additive to the existing full/smoke suite.
+
 CLI exit codes follow [the reference evaluator](README.md). A completed
 simulation can return a nonzero result. Code 1 means no measured gain,
 2 means regression, 3 means blocked and 4 means inconclusive. Check the

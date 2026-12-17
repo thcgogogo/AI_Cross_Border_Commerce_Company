@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from simulator import engine, execute, history, judge, observe, scenarios, stats, web, world
+import live_eval
 
 
 class WorldTests(unittest.TestCase):
@@ -312,6 +313,22 @@ class IsolationTests(unittest.TestCase):
                     observe.offline("socket.connect", ("127.0.0.1", 80))
             finally:
                 observe.ALLOWED_WRITE_ROOTS = previous
+
+
+class LiveBudgetTests(unittest.TestCase):
+    def test_live_evaluation_requires_named_approval_and_positive_budget(self):
+        with self.assertRaises(ValueError):
+            live_eval.validate_approval(0, "Bruce")
+        with self.assertRaises(ValueError):
+            live_eval.validate_approval(5, "")
+        self.assertEqual(live_eval.validate_approval(5, "Bruce"), 5.0)
+
+    def test_budget_stops_before_a_call_would_exceed_the_ceiling(self):
+        budget = live_eval.Budget(1.0)
+        self.assertEqual(budget.charge(0.4), 0.4)
+        with self.assertRaises(live_eval.BudgetExceeded):
+            budget.charge(0.7)
+        self.assertEqual(budget.spent, 0.4)
 
 
 if __name__ == "__main__":
