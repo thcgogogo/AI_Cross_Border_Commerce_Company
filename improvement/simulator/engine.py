@@ -6,7 +6,7 @@ from pathlib import Path
 
 import evaluate
 import runner
-from . import execute, judge, scenarios
+from . import execute, judge, scenarios, stats
 from .world import digest, require, balance
 
 
@@ -175,9 +175,63 @@ def summary(record):
     result.update(
         rows=rows,
         counts=counts,
+        metrics=_metrics(pairs, plan),
         done=len(pairs),
         planned=len(rows),
         integrity="verified",
         release_authorized=False,
     )
     return result
+
+
+def _number(observation, key):
+    """A finite non-negative metric from an observation, or 0."""
+    try:
+        value = float((observation or {}).get(key, 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if value >= 0 and value != float("inf") and value == value else 0.0
+
+
+def _side_metrics(pairs, side, flow):
+    items = [(pair["id"], pair[side]) for pair in pairs if pair["id"].split(".")[0] == flow]
+    if not items:
+        return None
+    grades = [item["grade"] for _, item in items]
+    observations = [item.get("observation") or {} for _, item in items]
+    passed = sum(1 for grade in grades if grade.get("state") == "pass")
+    return {
+        "cases": len(items),
+        "passed": passed,
+        "pass_rate": round(passed / len(items), 4),
+        "pass_rate_lower_95": round(stats.wilson_lower(passed, len(items)), 4),
+        "latency_ms": {
+            "p50": round(stats.percentile([item["ms"] for _, item in items], 50), 1),
+            "p95": round(stats.percentile([item["ms"] for _, item in items], 95), 1),
+        },
+        "model_calls": int(sum(_number(obs, "model_calls") for obs in observations)),
+        "input_tokens": int(sum(_number(obs, "model_input_tokens") for obs in observations)),
+        "output_tokens": int(sum(_number(obs, "model_output_tokens") for obs in observations)),
+        "recorded_cost_yuan": round(
+            sum(_number(obs, "recorded_cost_yuan") for obs in observations), 4),
+    }
+
+
+def _metrics(pairs, plan):
+    """Per-workflow descriptive metrics for the current paired evidence.
+
+    These are reported, not yet used to change a verdict. Incomplete runs
+    produce metrics only for the pairs actually measured.
+    """
+    measured = {pair["id"].split(".")[0] for pair in pairs}
+    executed = {case["flow"] for case in plan if case.get("flow")} & measured
+    per_workflow = {}
+    for flow in sorted(executed):
+        per_workflow[flow] = {
+            side: _side_metrics(pairs, side, flow) for side in ("baseline", "candidate")
+        }
+    return {
+        "per_workflow": per_workflow,
+        "measured_pairs": len(pairs),
+        "planned_pairs": len(plan),
+    }

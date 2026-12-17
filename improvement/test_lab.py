@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from simulator import engine, execute, history, judge, scenarios, web, world
+from simulator import engine, execute, history, judge, scenarios, stats, web, world
 
 
 class WorldTests(unittest.TestCase):
@@ -182,6 +182,36 @@ class Calibration(unittest.TestCase):
         new[last] = dict(new[last], objective=False, state="fail", errors=["financial"])
         self.assertEqual(judge.compare(old, new)[0], "REGRESSION")
 
+    def test_summary_reports_cost_latency_and_confidence_metrics(self):
+        pairs = []
+        for row in self.rows:
+            item = row["candidate"]
+            baseline_item = dict(item, source=self.manifest["sources"]["baseline"])
+            pairs.append({
+                "id": row["id"], "documents": row["documents"],
+                "document_sha256": row["document_sha256"],
+                "baseline": baseline_item, "candidate": item,
+            })
+        record = {
+            "state": "completed", "verdict": "NO_MEASURED_GAIN", "reasons": [],
+            "active": None, "pairs": pairs, "manifest": self.manifest,
+        }
+        summary = engine.summary(record)
+        metrics = summary["metrics"]
+        self.assertEqual(metrics["measured_pairs"], len(self.plan))
+        self.assertEqual(set(metrics["per_workflow"]), {case["flow"] for case in self.plan})
+        for flow, sides in metrics["per_workflow"].items():
+            planned = sum(1 for case in self.plan if case["flow"] == flow)
+            for side in ("baseline", "candidate"):
+                item = sides[side]
+                self.assertEqual(item["cases"], planned)
+                self.assertGreaterEqual(item["pass_rate_lower_95"], 0.0)
+                self.assertLessEqual(item["pass_rate_lower_95"], item["pass_rate"])
+                self.assertIn("p50", item["latency_ms"])
+                self.assertIn("p95", item["latency_ms"])
+                self.assertGreaterEqual(item["model_calls"], 0)
+                self.assertGreaterEqual(item["recorded_cost_yuan"], 0.0)
+
     def test_order_and_review_boundaries(self):
         _, rows = scenarios.generate(42, scope="invoice")
         req = next(c["input"] for c in rows if c["name"] == "general")
@@ -198,6 +228,20 @@ class Calibration(unittest.TestCase):
                     result = run(req)
                     self.assertEqual(len(result["flags"]), size)
                     self.assertEqual(result["review_count"], min(100, size))
+
+
+class StatsTests(unittest.TestCase):
+    def test_wilson_lower_is_conservative_and_bounded(self):
+        self.assertEqual(stats.wilson_lower(0, 0), 0.0)
+        self.assertGreater(stats.wilson_lower(10, 10), 0.7)
+        self.assertLess(stats.wilson_lower(10, 10), 1.0)
+        self.assertLess(stats.wilson_lower(7, 10), 0.7)
+        self.assertLess(stats.wilson_lower(7, 10), stats.wilson_lower(8, 10))
+
+    def test_percentile_is_nearest_rank(self):
+        self.assertEqual(stats.percentile([], 95), 0.0)
+        self.assertEqual(stats.percentile([4, 1, 3, 2], 50), 2.0)
+        self.assertEqual(stats.percentile([4, 1, 3, 2], 95), 4.0)
 
 
 if __name__ == "__main__":

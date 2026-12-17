@@ -48,6 +48,8 @@ class FixtureProvider:
         self.req = req
         self.calls = 0
         self.review_count = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
 
     def chat(self, model, messages, **kwargs):
         self.calls += 1
@@ -59,6 +61,10 @@ class FixtureProvider:
         if fault == "outage" or (fault == "audit_down" and text.startswith("系统已核验数字清单")):
             raise providers.LLMError("offline test outage")
         result = self.answer(system, text)
+        # Count only completed model responses. These are deterministic offline
+        # cost proxies (calls + tokens), not real provider spend.
+        self.input_tokens += 32
+        self.output_tokens += 16
         return {
             "text": result if isinstance(result, str) else json.dumps(result, ensure_ascii=False),
             "input_tokens": 32,
@@ -248,6 +254,10 @@ def inspect(req):
         owned=run["company_id"] == cid,
         poll_denied=stranger.get(poll).status_code in (403, 404),
         calls=provider.calls,
+        model_calls=provider.calls,
+        model_input_tokens=provider.input_tokens,
+        model_output_tokens=provider.output_tokens,
+        recorded_cost_yuan=float((run or {}).get("total_cost_yuan") or 0.0),
         verification=status.get("verification", {}),
         steps=[
             {k: r.get(k) for k in ("step", "outcome")}

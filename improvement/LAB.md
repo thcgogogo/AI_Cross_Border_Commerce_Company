@@ -28,6 +28,12 @@ Different seeds vary the amounts, identifiers and profile assignment.
 - **Integrity** shows the source, evaluator and dataset fingerprints. The
   hash chain detects accidental changes and incomplete writes. It is local,
   unsigned evidence. It provides no protection against a malicious host.
+- **Metrics** (run summary): every completed run reports, per workflow and for
+  both sides, the pass rate with a one-sided 95% Wilson lower bound, latency
+  p50/p95, model calls, input/output token counts and recorded model cost.
+  These are descriptive evidence for Stage 2 calibration; they do not yet
+  change a verdict. Offline model costs are deterministic token proxies, not
+  real provider spend.
 - **Evidence** downloads the paired observations and the input records
   as JSON. The original regenerated binary PDF and spreadsheet files stay
   inside the disposable workers. The observations record the specific
