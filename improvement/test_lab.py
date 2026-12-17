@@ -91,6 +91,15 @@ class WorldTests(unittest.TestCase):
         self.assertEqual(judge.contracts(dict(case, id=case["id"] + "#r2"))["flags"],
                          ["普票不可抵扣进项"])
 
+    def test_linked_rebate_expectation_follows_independent_settlement_receipt(self):
+        _, cases = scenarios.generate(20261217, scope="full")
+        case = next(c for c in cases if c["id"] == "rebate.chain")
+        self.assertEqual(case["expected"].get("flags"), ["收汇部分佐证"])
+        self.assertEqual(judge.contracts(case)["flags"], ["收汇部分佐证"])
+        _, cases = scenarios.generate(42, scope="full")
+        case = next(c for c in cases if c["id"] == "rebate.chain")
+        self.assertEqual(judge.contracts(case)["flags"], [])
+
     def test_confidence_gate_requires_statistical_evidence(self):
         before = {"ar.future": {"state": "fail", "objective": False, "errors": ["x"]}}
         after = {"ar.future": {"state": "pass", "objective": True, "errors": []}}

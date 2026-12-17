@@ -62,6 +62,7 @@ CATALOGUE = {
 }
 FAMILIES = ("standard", "exception", "recovery")
 CROSS = {"rebate", "invoice", "threeflow", "vatexempt"}
+CHAIN_GAP_FEN = 4300
 TARGETS = {
     "settlement": "Correct residuals and evidence-backed review",
     "report": "Accurate value with a matching source",
@@ -366,7 +367,7 @@ def settlement(req, name, world, order, day, linked):
         "withheld": due // 5,
         "outage": 200,
         "missing_deposit": due,
-        "chain": 4300,
+        "chain": CHAIN_GAP_FEN,
     }.get(name, 0)
     credit = due - gap - pending
     parts = [credit] if name != "split" else [credit // 3, credit - credit // 3]
@@ -608,9 +609,25 @@ def rebate(req, name, world, o, day, linked):
     }
     if linked:
         result["borrowed"] = True
+        # Linked chains borrow 对账到账. The settlement chain's receipt is
+        # determined by the day-60 orders and its fixed residual; when it does
+        # not fully cover this export, the engine correctly raises the partial
+        # corroboration flag. Compute that expectation from the same journal,
+        # not from the application output.
+        received = _chain_settlement_received(world, day)
+        if received < Decimal(export["出口额"]) * 100:
+            result["flags"] = ["收汇部分佐证"]
     if name in ("unsettled", "partial", "no_receipts"):
         result["收汇状态"] = "未提供" if name == "no_receipts" else "已收汇0/总1"
     return result
+
+
+def _chain_settlement_received(world, day):
+    """Independent receipt for the settlement.chain fixture: gross less fees,
+    less the chain's fixed unexplained residual (all in fen)."""
+    orders = world["orders"][day - 6:day - 3]
+    return (sum(o["gross"] for o in orders) - sum(o["fee"] for o in orders)
+            - CHAIN_GAP_FEN)
 
 
 def vatexempt(req, name, world, o, day, linked):

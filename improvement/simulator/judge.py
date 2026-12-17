@@ -65,7 +65,7 @@ def contracts(case):
         # Replicated case ids carry an audit suffix; their labels are shared
         # with the base case id.
         base_id = _REPLICATE_SUFFIX.sub("", case["id"])
-        want["flags"] = sorted(FLAGS.get(base_id, []))
+        want["flags"] = sorted(case["expected"].get("flags", FLAGS.get(base_id, [])))
         if req["mode"] == "fusion" and req["fault"] != "outage":
             want["review_count"] = min(len(want["flags"]), 100)
     return want
