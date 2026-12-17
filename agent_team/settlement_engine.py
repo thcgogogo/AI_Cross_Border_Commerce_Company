@@ -633,7 +633,11 @@ def _read_table(path):
                 df = pd.read_csv(plain, dtype=str)
         except Exception as e:  # noqa: BLE001 — surface a clean Chinese error
             raise ValueError(f"无法识别上传文件「{path}」：{type(e).__name__}") from e
-    df = df.where(df.notna(), None)
+    # pandas 3 keeps missing string cells as NaN even after where(..., None); a
+    # blank 综服平台登记 cell then became the literal string "nan". Read blanks
+    # as empty strings (the documented str-value contract) so every engine's
+    # _clean/_money/_parse_date helper sees a blank, not a fake token.
+    df = df.fillna("")
     return df.to_dict("records")
 
 

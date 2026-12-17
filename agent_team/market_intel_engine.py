@@ -140,8 +140,10 @@ def collect_daily_intel(watchlists, *, today=None, log=None):
         results = market_intel_search.search(q["query"], start_date=window_start)
         for r in results:
             pub = r.get("publish_date")
-            # --- THE RECENCY GATE (Python owns it): drop undated + stale, before the writer.
-            if not isinstance(pub, datetime.date) or pub < window_start:
+            # --- THE RECENCY GATE (Python owns it): drop undated, stale AND future-dated,
+            # before the writer. A date after "today" cannot be a published article; keep
+            # it out of the briefing rather than presenting an impossible source.
+            if not isinstance(pub, datetime.date) or pub < window_start or pub > today:
                 dropped += 1
                 continue
             url = r.get("url", "")
@@ -246,8 +248,17 @@ def personalize_for_watchlist(pool, watchlist, company_name, *, today=None):
 
     # 1) Filter to scope, preserving section order + newest-first within section.
     kept = []
+    window_start = today - datetime.timedelta(days=config.mi_recency_days())
     for section in _SEARCHED_SECTIONS:
         for it in items_by_section.get(section, []):
+            # Defense in depth for pools stored before the collection gate tightened:
+            # never let an undated, stale or future-dated item reach the writer.
+            try:
+                pub = datetime.date.fromisoformat(it.get("publish_date") or "")
+            except ValueError:
+                continue
+            if pub < window_start or pub > today:
+                continue
             if _matches_watchlist(it, platforms, markets, category, competitors, keywords):
                 kept.append(it)
 
