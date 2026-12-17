@@ -4171,6 +4171,124 @@ class _ImportUploadRejected(ValueError):
     """A friendly, customer-facing refusal raised by _parse_import_files."""
 
 
+_IMPORT_JOB_ID = re.compile(r"^[0-9a-f]{12}$")
+_IMPORT_JOB_LOCK = threading.Lock()
+_IMPORT_JOB_RETENTION_SECONDS = 7 * 24 * 3600
+
+
+def _import_job_path(job_id):
+    """The on-disk recovery record for one import job, or None for an unsafe id."""
+    if not isinstance(job_id, str) or not _IMPORT_JOB_ID.match(job_id):
+        return None
+    return os.path.join(UPLOAD_DIR, "import_jobs", job_id + ".json")
+
+
+def _public_import_job(job):
+    """Progress payload: never expose ownership ids or the retained input text."""
+    out = {k: v for k, v in job.items() if not k.startswith("_")
+           and k not in ("company_id", "customer_id")}
+    out["can_retry"] = bool(job.get("_inputs")) and out.get("status") in ("error",
+                                                                            "interrupted")
+    return out
+
+
+def _prune_import_jobs(directory):
+    cutoff = time.time() - _IMPORT_JOB_RETENTION_SECONDS
+    try:
+        for name in os.listdir(directory):
+            if not name.endswith(".json"):
+                continue
+            path = os.path.join(directory, name)
+            try:
+                if os.path.getmtime(path) < cutoff:
+                    os.remove(path)
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
+def _persist_import_job(job):
+    """Write a recovery record so a server restart does not erase import progress.
+
+    The parsed input text is retained (encrypted through the normal upload
+    crypto path) so a failed file can be retried after a restart without the
+    operator re-uploading the whole batch. Persistence is best-effort: failure
+    never fails the import itself."""
+    path = _import_job_path(job.get("job_id"))
+    if not path or not job.get("company_id"):
+        return
+    try:
+        directory = os.path.dirname(path)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        record = {k: v for k, v in job.items() if not k.startswith("_")}
+        record["_onboarding"] = bool(job.get("_onboarding"))
+        record["_inputs"] = [[name, crypto.encrypt_string(text)]
+                             for name, text in (job.get("_inputs") or [])]
+        payload = json.dumps(record, ensure_ascii=False).encode("utf-8")
+        with _IMPORT_JOB_LOCK:
+            temp = path + ".tmp"
+            with open(temp, "wb") as fh:
+                os.chmod(temp, 0o600)
+                fh.write(payload)
+            os.replace(temp, path)
+            _prune_import_jobs(directory)
+    except OSError:
+        pass
+
+
+def _load_import_job(job_id):
+    """Load a persisted job. A job left running by a dead server is reported as
+    interrupted; its working file becomes retryable. Returns None when the
+    record is absent or unreadable."""
+    path = _import_job_path(job_id)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "rb") as fh:
+            record = json.loads(fh.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    files = record.get("files")
+    if not isinstance(files, list):
+        return None
+    for item in files:
+        if isinstance(item, dict) and item.get("status") == "working":
+            item["status"] = "error"
+            item["error"] = item.get("error") or "服务重启，本文件未完成。"
+    record["done"] = sum(1 for item in files
+                         if isinstance(item, dict)
+                         and item.get("status") in ("done", "error"))
+    if record.get("status") == "running":
+        record["status"] = "interrupted"
+    record["_onboarding"] = bool(record.get("_onboarding"))
+    inputs = []
+    for pair in record.pop("_inputs", None) or []:
+        if not isinstance(pair, list) or len(pair) != 2:
+            inputs = None
+            break
+        text = crypto.decrypt_string_strict(pair[1])
+        if text is None:
+            inputs = None
+            break
+        inputs.append((pair[0], text))
+    record["_inputs"] = inputs
+    return record
+
+
+def _delete_import_job(job):
+    path = _import_job_path(job.get("job_id"))
+    if not path:
+        return
+    try:
+        with _IMPORT_JOB_LOCK:
+            os.remove(path)
+    except OSError:
+        pass
+
+
 def _parse_import_files(files):
     """Save & parse up to IMPORT_MAX_FILES uploaded spreadsheets into [(name, text)].
     Skips empties; truncates the list at the cap. Reused by estimate + start.
@@ -4275,14 +4393,18 @@ def brain_import_start():
     job = {
         "job_id": job_id,
         "company_id": company_id,    # ownership gate for the progress poll
+        "customer_id": customer["id"],  # needed to record the wizard step after a retry
         "status": "running",          # running | done
         "total": len(parsed),
         "done": 0,
         "cost": 0.0,
         "files": [{"name": name, "status": "pending", "metrics": 0}
                   for name, _ in parsed],
+        "_inputs": parsed,           # retained (encrypted on disk) for file-level retry
+        "_onboarding": onboarding_step,
     }
     IMPORT_JOBS[job_id] = job
+    _persist_import_job(job)
     thread = threading.Thread(
         target=_run_import_job,
         args=(job, customer["id"], company_id, parsed),
@@ -4294,31 +4416,83 @@ def brain_import_start():
 @app.route("/api/company-brain/import/<job_id>")
 def brain_import_status(job_id):
     """Progress poll. Login + ownership gated (jobs are per-company).
-    IMPORT_JOBS is in-memory, so after a server restart polls get a plain 404
-    (the frontend treats that as "job gone", not an error loop)."""
+    The in-memory registry is authoritative; after a server restart the
+    persisted record is returned as "interrupted" so the operator sees what
+    completed and can retry the rest."""
     customer, company_id = _brain_company()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
     job = IMPORT_JOBS.get(job_id)
     if job is None or job.get("company_id") != company_id:
-        # Same 404 for "never existed" and "not yours" — no existence oracle.
-        return jsonify({"error": "未知的导入任务。"}), 404
-    out = dict(job)
-    out.pop("company_id", None)  # internal bookkeeping, not payload
-    return jsonify(out)
+        persisted = _load_import_job(job_id)
+        if persisted is None or persisted.get("company_id") != company_id:
+            # Same 404 for "never existed" and "not yours" — no existence oracle.
+            return jsonify({"error": "未知的导入任务。"}), 404
+        job = persisted
+    return jsonify(_public_import_job(job))
+
+
+@app.route("/api/company-brain/import/<job_id>/retry", methods=["POST"])
+@limiter.limit(config.upload_rate_limit, key_func=_run_rate_key)
+def brain_import_retry(job_id):
+    """Re-run only the files that did not finish, without replaying the ones
+    that already stored metrics (which would duplicate rows in the brain).
+
+    A human triggers this explicitly — no model work or spending is resumed
+    automatically. Works within the same process and after a restart when the
+    persisted inputs are still decryptable."""
+    customer, company_id = _brain_company()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    job = IMPORT_JOBS.get(job_id)
+    if job is None or job.get("company_id") != company_id:
+        job = _load_import_job(job_id)
+        if job is None or job.get("company_id") != company_id:
+            return jsonify({"error": "未知的导入任务。"}), 404
+    if job.get("status") == "running":
+        return jsonify({"error": "导入仍在进行中，请稍候。"}), 409
+    files = job.get("files") or []
+    indices = [i for i, item in enumerate(files) if item.get("status") != "done"]
+    if not indices:
+        return jsonify({"error": "没有需要重试的文件。"}), 409
+    inputs = job.get("_inputs")
+    if inputs is None or len(inputs) != len(files):
+        return jsonify({"error": "导入输入已不可用（可能已过期或加密密钥变更），"
+                                "请重新上传未完成的文件。"}), 409
+    for i in indices:
+        files[i]["status"] = "pending"
+        files[i].pop("error", None)
+    job["status"] = "running"
+    IMPORT_JOBS[job_id] = job
+    _persist_import_job(job)
+    thread = threading.Thread(
+        target=_run_import_job,
+        args=(job, job.get("customer_id") or customer["id"], company_id, inputs),
+        kwargs={"only_indices": indices, "onboarding_step": bool(job.get("_onboarding"))},
+        daemon=True)
+    thread.start()
+    return jsonify({"job_id": job_id, "retrying": len(indices)})
 
 
 def _run_import_job(job, customer_id, company_id, files, llm=None,
-                    onboarding_step=False):
+                    onboarding_step=False, only_indices=None):
     """Extract metrics from each historical file into the company brain.
     Each call's ¥ cost is tallied
     on the job and recorded on its run row. `llm` is an injection seam for tests;
     production builds the real router.
 
+    `only_indices` re-processes a subset (the files still not done after a
+    failure or restart) without replaying files whose metrics are already in
+    the brain, so a recovery never duplicates rows.
+
     `onboarding_step` marks a wizard-context import (step ④ 导入历史数据,
     Phase 8): when the job actually finishes SUCCEEDED, the step-4 funnel event
     is recorded — succeeded-only, like the generate step, for funnel honesty
     (the skip path is the wizard's existing /api/onboarding/skip)."""
+    onboarding_step = bool(onboarding_step or job.get("_onboarding"))
+    job["status"] = "running"
+    cost_before = float(job.get("cost") or 0.0)
+
     def tally(model, input_tokens, output_tokens):
         try:
             job["cost"] += config.cost_cny(model, input_tokens, output_tokens)
@@ -4334,6 +4508,7 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
         run_id = None
 
     job["run_id"] = run_id
+    _persist_import_job(job)
     try:
         router = llm or workflow_router("import", company_id, run_id,
                                         cost_listener=tally, legacy_factory=ModelRouter)
@@ -4341,14 +4516,20 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
         job["status"] = "error"
         if run_id:
             metrics_store.finish_run(run_id, RUN_FAILED)
+        _persist_import_job(job)
         return
     if getattr(router, "fusion_enabled", False):
         job["fusion"] = {"workflow": "import", "steps": []}
     final_status = RUN_SUCCEEDED
-    for i, (name, text) in enumerate(files):
+    indices = list(range(len(files))) if only_indices is None else list(only_indices)
+    for i in indices:
+        if i < 0 or i >= len(files):
+            continue
+        name, text = files[i]
         fj = job["files"][i] if i < len(job["files"]) else None
         if fj:
             fj["status"] = "working"
+            fj.pop("error", None)
         try:
             n = metrics_store.extract_metrics_to_db(text, company_id, run_id, llm=router,
                                                     require_result=bool(getattr(router, "fusion_enabled", False)))
@@ -4363,12 +4544,14 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
         if "fusion" in job:
             job["fusion"]["steps"] = [
                 {"step": event["step"], "outcome": event["outcome"]} for event in router.trace]
-        job["done"] += 1
+        job["done"] = sum(1 for item in job["files"]
+                          if item.get("status") in ("done", "error"))
+        _persist_import_job(job)
 
     try:
         if run_id:
             metrics_store.finish_run(run_id, final_status,
-                                     total_cost_yuan=round(job["cost"], 4))
+                                     total_cost_yuan=round(max(0.0, job["cost"] - cost_before), 4))
     except Exception:
         pass
 
@@ -4379,8 +4562,14 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
         except Exception:
             pass
 
+    all_done = all(item.get("status") == "done" for item in job.get("files") or [])
     if job["status"] == "running":
-        job["status"] = "done" if final_status == RUN_SUCCEEDED else "error"
+        job["status"] = "done" if final_status == RUN_SUCCEEDED and all_done else "error"
+    if job["status"] == "done":
+        # Nothing left to recover; don't keep a copy of the parsed inputs.
+        _delete_import_job(job)
+    else:
+        _persist_import_job(job)
 
 
 # ---------------------------------------------------------------------------

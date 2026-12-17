@@ -183,7 +183,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     const box = root.querySelector("#impProgress");
     if (!box) return;
     const stateLabel = { pending: "等待中", working: "解析中…", done: "完成",
-                         error: "出错", stopped_budget: "已中止" };
+                         error: "出错", interrupted: "已中断", stopped_budget: "已中止" };
     const files = (job.files || []).map((f) => {
       const cls = f.status === "done" ? "done"
         : (f.status === "error" || f.status === "stopped_budget") ? "error" : "";
@@ -195,13 +195,32 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     let headline;
     if (job.status === "running") headline = `正在导入… ${job.done} / ${job.total} 个文件`;
     else if (job.status === "error") headline = "导入未全部完成，请检查出错的文件。";
+    else if (job.status === "interrupted") headline = "导入被中断 — 已完成的部分已保存，可重试未完成的文件。";
     else if (job.status === "stopped_budget") headline = "导入提前结束，已记住的部分仍然有效。";
     else headline = "✅ 导入完成 — 历史已记入企业大脑。";
+    const retry = job.can_retry
+      ? `<div class="brain-add-row"><button type="button" class="ghost-btn" id="impRetry">重试未完成的文件</button></div>`
+      : "";
     box.innerHTML = `
       <div class="quota" style="margin-top:6px;">
         <div class="quota-caption"><span>${esc(headline)}</span><strong>${pct}%</strong></div>
         <div class="meter"><div class="meter-fill ok" style="width:${pct}%"></div></div>
-      </div>${files}`;
+      </div>${files}${retry}`;
+    const retryBtn = box.querySelector("#impRetry");
+    if (retryBtn) retryBtn.addEventListener("click", async () => {
+      retryBtn.disabled = true;
+      showErr("");
+      try {
+        await api.retryBrainImport(job.job_id);
+      } catch (err) {
+        if (dead()) return;
+        showErr(err.message);
+        retryBtn.disabled = false;
+        return;
+      }
+      if (dead()) return;
+      poll(job.job_id);
+    });
   }
 
   function poll(jobId) {

@@ -203,6 +203,8 @@ export const estimateBrainImport = (formData) =>
 export const startBrainImport = (formData) => postForm("/api/company-brain/import", formData);
 export const getBrainImport = (jobId) =>
   getJSON(`/api/company-brain/import/${encodeURIComponent(jobId)}`);
+export const retryBrainImport = (jobId) =>
+  postJSON(`/api/company-brain/import/${encodeURIComponent(jobId)}/retry`, {});
 
 // ---- 定时任务 (scheduled jobs) ---------------------------------------------------
 export const getScheduledJobs = () => getJSON("/api/scheduled-jobs");
