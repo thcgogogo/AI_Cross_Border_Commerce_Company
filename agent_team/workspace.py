@@ -112,8 +112,8 @@ def is_in_workspace(path, roots):
 
 def roots_from_env():
     """Parse TANGENT_WORKSPACE_ROOTS (os.pathsep-separated) into a normalized allowlist.
-    Unset/blank → [] (deny-all). For the local daemon to populate from the folders the
-    user picked; the SERVER never sets this."""
+    Unset/blank → [] (deny-all). The owner's extra folders a 定时任务 may pin fixed
+    files from (app._fixed_file_roots)."""
     raw = os.environ.get("TANGENT_WORKSPACE_ROOTS", "") or ""
     return normalize_roots([p for p in raw.split(os.pathsep) if p.strip()])
 

@@ -194,9 +194,8 @@ def get_or_create_company(account_email, company_name=None, industry=None):
 def create_run(company_id, goal_text, kind=RUN_KIND_REPORT):
     """Open a runs row (status=running) and return its id, or None if no company.
 
-    `kind` separates quota-metered report runs from the free 历史数据导入
-    back-fill (kind="import") — import runs used to eat the 免费体验 plan's
-    2-lifetime quota and show up as dead rows in 历史报告 (Phase 6 B1)."""
+    `kind` separates report runs from the 历史数据导入 back-fill (kind="import"),
+    which must not show up as dead rows in 历史报告 (Phase 6 B1)."""
     if not company_id:
         return None
     if kind not in RUN_KINDS:
@@ -281,8 +280,8 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
                 system_prompt=METRIC_EXTRACTION_SYSTEM_PROMPT,
                 user_content=f"ANALYSIS:\n{analysis_output}",
                 # HAIKU by default; the domestic model under TEAM_MODEL_PRESET=domestic
-                # (this is not an agent, so the founder UI can't reassign it — hence the
-                # dedicated EXTRACTION_MODEL knob keeps the company brain off Anthropic).
+                # (this is not an agent, so model_overrides.json can't reassign it — hence
+                # the dedicated EXTRACTION_MODEL knob keeps the company brain off Anthropic).
                 model=config.extraction_model(),
                 effort="low",            # ignored for Haiku, harmless if not
                 max_tokens=METRIC_EXTRACTION_MAX_TOKENS,
@@ -1139,7 +1138,7 @@ def list_scheduled_jobs(company_id):
 def get_scheduled_job(job_id):
     """One job as a plain dict, enriched with the owning account's email + company
     name, or None. The scheduler re-reads a job through here at fire time, and the
-    executor needs account_email to resolve the customer for billing — so this MUST
+    executor needs account_email to resolve the owning account — so this MUST
     carry the same enrichment as list_active_scheduled_jobs (an inner join, so a job
     whose company row vanished resolves to None and is simply skipped)."""
     if not job_id:
@@ -1160,7 +1159,7 @@ def get_scheduled_job(job_id):
 
 def list_active_scheduled_jobs():
     """Every ACTIVE job across all accounts, enriched with the owning account's
-    email + name so the scheduler can resolve the customer for billing. The
+    email + name so the scheduler can resolve the owning account. The
     scheduler loads these at boot and after any change."""
     with db.session_scope() as s:
         rows = (s.query(ScheduledJob, Company.account_email, Company.company_name)
@@ -1336,8 +1335,7 @@ def get_feedback(feedback_id):
 
 def list_feedback(company_id=None, vote=None, limit=1000):
     """Feedback rows, newest first, optionally filtered by owning company and/or
-    vote. Each row carries the company's account_email so the founder dashboard
-    can show who said what across every company."""
+    vote. Each row carries the company's account_email."""
     vote = vote if vote in VOTE_VALUES else None
     with db.session_scope() as s:
         q = s.query(Feedback, Company.account_email).outerjoin(
@@ -1393,24 +1391,16 @@ def _iso(dt):
 
 
 # ===========================================================================
-# Phase 8 — phone verification codes, audit trail, platform spend + breaker
+# Phase 8 — phone verification codes and the audit trail
 # ===========================================================================
-# These are the low-level DB primitives. The POLICY around platform spend (caps,
-# tripping the breaker, firing alerts) lives in platform_guard.py; the SMS send +
-# code generation live in sms.py. Everything here stores only HASHES of codes and
-# never persists a secret value.
-
-_BREAKER_NAME = "platform"
+# These are the low-level DB primitives; the SMS send + code generation live in
+# sms.py. Everything here stores only HASHES of codes and never persists a secret
+# value.
 
 
 def _hash_code(code):
     """SHA-256 hex of a verification code. We persist ONLY this — never the code."""
     return hashlib.sha256(str(code or "").encode("utf-8")).hexdigest()
-
-
-def hour_bucket(when=None):
-    """The "YYYY-MM-DDTHH" UTC bucket key for `when` (now if None)."""
-    return (when or datetime.utcnow()).strftime("%Y-%m-%dT%H")
 
 
 # ---- Phone verification codes ---------------------------------------------

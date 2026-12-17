@@ -157,7 +157,7 @@ the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-sele
 `pdf_report.py` (branded CJK PDF) · `delivery.py` + `scheduler.py` (email / 企业微信 webhook,
 cron in Asia/Shanghai; root `scheduler.py` is the separate worker for docker) ·
 `deliverables.py` + `file_tools.py` (generate / parse files) · `workspace.py` (approved
-folders for the file tools, `TANGENT_WORKSPACE_ROOTS`) · `onboarding.py` (the 6-step
+folders: a 定时任务's pinned files must be the account's uploads or inside `TANGENT_WORKSPACE_ROOTS`) · `onboarding.py` (the 6-step
 wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `sms.py`.
 
 ## Shipped vs planned

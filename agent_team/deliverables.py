@@ -193,8 +193,8 @@ TOOL_NAMES = {spec["name"] for spec in TOOL_SPECS}
 
 
 # ---------------------------------------------------------------------------
-# LOCAL filesystem tools (Phase 11) — only for agents running on the desktop
-# daemon. They read/list/write files on the USER'S OWN machine, and EVERY path
+# LOCAL filesystem tools (Phase 11) — for runs with approved folders (a run's
+# memory roots or workspace.set_roots). They read/list/write files on this machine, and EVERY path
 # passes the default-deny workspace chokepoint (workspace.assert_in_workspace)
 # before any open. Unlike the builders above (which the model fills with content),
 # these touch real local files the user has approved into the workspace.

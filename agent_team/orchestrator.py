@@ -89,7 +89,7 @@ class Orchestrator:
         kpi_block = self._load_kpi_mapping_block()
 
         # The industry pack (Phase 4) tailors this run to a vertical. Read FRESH
-        # from disk every run so founders can hot-edit pack YAML between runs (no
+        # from disk every run so pack YAML can be hot-edited between runs (no
         # restart). Best-effort: a malformed/unknown pack degrades to nothing and
         # never blocks a run — the loud gate is validate_all_packs() at app boot.
         pack = self._load_industry_pack()

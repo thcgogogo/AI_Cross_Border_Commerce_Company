@@ -82,11 +82,17 @@ async function mountDashboard(el, ctx) {
     api.getMarketIntelWatchlist(), api.getMarketIntelHistory(),
   ]);
   watchlist = (wlRes.value && wlRes.value.watchlist) || {};
+  const miOff = !!(wlRes.value && wlRes.value.enabled === false);
   const history = (histRes.value && histRes.value.reports) || [];
   const hasWatch = !!(watchlist && (watchlist.platforms || []).length);
 
   // ---- ⏰ 下次送达 ----------------------------------------------------------
-  $("miNext").innerHTML = `${cardTitle("⏰", "下次送达")}
+  $("miNext").innerHTML = miOff
+    ? `${cardTitle("⏰", "下次送达")}
+       <div class="wb-count-sub">市场情报未开启，不会自动采集或送达。</div>
+       <p class="muted">在服务器的 .env 中设置 <code>MI_ENABLED=1</code> 和
+         <code>MI_SEARCH_API_KEY</code>（博查搜索），重启后每天早上 08:00 自动生成。</p>`
+    : `${cardTitle("⏰", "下次送达")}
        <div class="wb-count-sub">每天早上 <strong>08:00</strong> 自动送到企业微信 / 邮箱。</div>
        <div class="wb-links"><a href="/markets/settings" data-nav>管理送达渠道 →</a></div>`;
 

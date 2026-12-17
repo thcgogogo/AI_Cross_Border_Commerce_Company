@@ -1,7 +1,7 @@
 """
 cash_position_orchestrator.py — The 现金位置 / 资金跑道 run driver (the 跨境财务 capstone).
 
-A deliberately LINEAR sibling of settlement_orchestrator (copies the cost / billing / lifecycle
+A deliberately LINEAR sibling of settlement_orchestrator (copies the cost-recording / lifecycle
 wiring, NOT a subclass, shares no PLAN→DELEGATE→SYNTHESIZE machinery). The capstone is a pure
 CONSUMER of the 跨境财务 hub: it reads the hub's already-persisted reconciled outputs READ-ONLY
 (latest_settlement_summary + latest_crossborder_summary) — it does NOT re-ingest, re-reconcile,

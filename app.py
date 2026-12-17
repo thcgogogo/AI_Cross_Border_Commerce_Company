@@ -246,7 +246,7 @@ limiter = Limiter(
     swallow_errors=True,
 )
 
-# VERBATIM Chinese refusal reused for the 429 (matches the platform-breaker copy).
+# VERBATIM Chinese refusal for every 429.
 _RATE_LIMITED_MESSAGE = "请求过于频繁，请稍后再试"
 
 
@@ -533,10 +533,8 @@ def agents_page():
 
 @app.route("/fusion")
 def fusion_page():
-    """The public Fusion chat (the multi-model front door). Anonymous, no login —
-    `/` now serves the marketing landing, which funnels here. The Fusion API enforces
-    its own per-IP rate limits + platform spend caps, so the shell is safe to serve
-    to everyone."""
+    """The Fusion chat shell. Served to everyone: logged-out visitors get the SPA's
+    sign-in card, and every /api/fusion/* data route requires a login."""
     return _spa_shell()
 
 
@@ -807,9 +805,9 @@ def _collect_market_intel_pool():
     """PHASE A: run the SHARED weekly web-search collection across the deduped union of all
     active watchlists ONCE, gate by publish date in Python, and store the pool. Returns the
     pool dict (or None if there are no active watchlists). This runs NO LLM (it is purely
-    deterministic) — its only cost is the external search API, which is not token-metered —
-    so it records no per-customer quota Run (the per-customer reports below are the metered,
-    RUN_KIND_MARKET_INTEL runs; RUN_KIND_MI_COLLECT stays reserved for future audit use)."""
+    deterministic) — its only cost is the external search API, not a model —
+    so it records no per-customer Run (the per-customer reports below are the
+    RUN_KIND_MARKET_INTEL runs, which record their model cost; RUN_KIND_MI_COLLECT stays reserved for future audit use)."""
     watchlists = metrics_store.list_active_mi_watchlists()
     if not watchlists:
         return None
@@ -2594,8 +2592,7 @@ def download_report_pdf(run_id):
 # Mirrors the report run's /api/run → /api/status → report_detail → feedback
 # quartet: a multipart run trigger, the REUSED /api/status feed, a customer-safe
 # result, the non-blocking exception worklist + one-tap classify, and the
-# audit-ready Excel ledger. NOT founder-gated (it's a customer product); ¥ COGS is
-# metered internally and never surfaced here.
+# audit-ready Excel ledger. The writer's model cost is recorded on the run.
 # ---------------------------------------------------------------------------
 _RECON_ROLE_FIELDS = commerce_workflows.RECON_ROLES
 _RECON_ROLE_CN = commerce_workflows.RECON_LABELS
@@ -2620,7 +2617,7 @@ def recon_platforms():
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def recon_run():
     """Start a 对账 run on uploaded platform/bank/ledger files. Clones /api/run's
-    auth + breaker + plan gate + upload screening, then dispatches _run_recon."""
+    auth + upload screening, then dispatches _run_recon."""
     config.load_env()
     customer = _current_customer()
     if not customer:
@@ -2739,13 +2736,19 @@ def recon_reports_list():
 # The web search runs ONCE per day in the shared collection job (or on POST
 # /api/market-intel/collect); an on-demand run only personalizes the latest pool.
 # ---------------------------------------------------------------------------
+_MI_DISABLED_MESSAGE = ("市场情报未开启：在服务器的 .env 中设置 MI_ENABLED=1 和博查搜索密钥 "
+                        "MI_SEARCH_API_KEY，重启后每天早 8 点自动采集。")
+
+
 @app.route("/api/market-intel/watchlist", methods=["GET"])
 def market_intel_watchlist_get():
     customer, company_id = _brain_company()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
     wl = (metrics_store.get_mi_watchlist(company_id) if company_id else None) or {}
-    return jsonify({"watchlist": wl, "sections": [t for _k, t in config.MI_SECTIONS]})
+    return jsonify({"watchlist": wl, "sections": [t for _k, t in config.MI_SECTIONS],
+                    # Off until MI_ENABLED=1: no daily collection runs, so the page says so.
+                    "enabled": config.mi_enabled()})
 
 
 @app.route("/api/market-intel/watchlist", methods=["POST"])
@@ -2839,6 +2842,8 @@ def market_intel_run():
     if not watchlist:
         return jsonify({"error": "请先在「关注列表」中设置平台、市场与类目。"}), 400
     pool = metrics_store.get_latest_mi_pool()
+    if not pool and not config.mi_enabled():
+        return jsonify({"code": "mi_disabled", "error": _MI_DISABLED_MESSAGE}), 409
     if not pool:
         return jsonify({"error": "今日情报尚未采集，系统每天早 8 点自动采集并送达。"}), 409
 
@@ -3177,7 +3182,7 @@ def recon_ledger(run_id):
 
 # ===========================================================================
 # 应收账款管理 + 催收 (AR aging + dunning) — a NEW, additive route group that
-# PARALLELS /api/recon/* (对账 is untouched). Same auth/breaker/plan-gate/upload
+# PARALLELS /api/recon/* (对账 is untouched). Same auth/upload
 # screening + customer-safe payloads. The aging report can auto-deliver; 催收 messages
 # NEVER auto-send — only the human-gated /api/ar/dunning/<id>/send route reaches 'sent'.
 # ===========================================================================
@@ -3197,7 +3202,7 @@ def ar_packs():
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def ar_run():
     """Start an 应收账款 run on uploaded invoice/payment/customer files. Clones
-    /api/recon/run's auth + breaker + plan gate + upload screening, then dispatches
+    /api/recon/run's auth + upload screening, then dispatches
     _run_ar."""
     config.load_env()
     customer = _current_customer()
@@ -3537,7 +3542,7 @@ def crossborder_config(kind):
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def crossborder_run(kind):
     """Start a 跨境财务 engine run on the uploaded documents. Clones /api/ar/run's
-    auth + breaker + plan gate + upload screening, then dispatches _run_crossborder."""
+    auth + upload screening, then dispatches _run_crossborder."""
     config.load_env()
     if not _cb_kind_or_404(kind):
         return jsonify({"error": "未知的核验类型。"}), 404
@@ -3685,7 +3690,7 @@ def crossborder_flag_classify(flag_id):
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def crossborder_schedule(kind):
     """Create a 定时任务 that auto-runs this 跨境财务 engine on the uploaded role files and
-    delivers the read-only report on cadence. 企业版-only (scheduled_delivery). The files are
+    delivers the read-only report on cadence. The files are
     persisted (encrypted) and pinned to the job (fixed_file_paths = [{role,path}])."""
     config.load_env()
     if not _cb_kind_or_404(kind):
@@ -3803,8 +3808,8 @@ def feedback_save_preference():
 #
 # Every step has its own endpoint; completing/skipping a step writes ONE
 # onboarding_events row (the funnel + the wizard's resumable state both derive
-# from that log). Step 4 reuses the EXACT interactive run pipeline (billed,
-# breaker- and plan-gated, live feed via /api/status); step 5 creates the
+# from that log). Step 4 reuses the EXACT interactive run pipeline (cost
+# recorded, live feed via /api/status); step 5 creates the
 # standing Monday-08:00 weekly job.
 # ---------------------------------------------------------------------------
 ONBOARDING_FIRST_GOAL = ("生成第一份经营周报：总结各渠道核心指标、环比变化与异常，"
@@ -3990,7 +3995,7 @@ def _run_wizard_team(memory, customer_id, company_id, run_id, industry_key):
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def onboarding_generate():
     """Step 5 自动生成第一份报告 — run the team over the latest staged data batch
-    through the SAME gates + billing as any interactive run. Returns {job_id};
+    through the SAME pipeline as any interactive run. Returns {job_id};
     the wizard polls /api/status/<job_id> for the live agent feed."""
     config.load_env()
     customer, company_id = _onboarding_ctx()
@@ -4037,9 +4042,7 @@ def onboarding_generate():
 @app.route("/api/onboarding/schedule", methods=["POST"])
 def onboarding_schedule():
     """Step 6 开启每周自动送达 — ONE click creates (or re-points) the standing
-    Monday-08:00 weekly job with the chosen delivery channels. Plan-gated per
-    D3: a non-企业版 account gets the structured 402 the wizard renders as the
-    upgrade explainer (it used to silently create the job)."""
+    Monday-08:00 weekly job with the chosen delivery channels."""
     customer, company_id = _onboarding_ctx()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
@@ -4051,7 +4054,7 @@ def onboarding_schedule():
     # Idempotent: a second click updates the existing wizard job, never
     # duplicates. Matched by NAME ONLY — matching on cron too meant a legacy
     # row (pre Monday-cron fix, "0 8 * * 1") slipped past the dedupe and one
-    # wizard click created a SECOND weekly job (double weekly billing). The
+    # wizard click created a SECOND weekly job (double weekly delivery). The
     # update also re-points the cron, so any legacy Tuesday row is healed here
     # as well as by migration 0005.
     existing = [j for j in metrics_store.list_scheduled_jobs(company_id)
@@ -4215,8 +4218,7 @@ def _parse_import_files(files):
 @limiter.limit(config.upload_rate_limit, key_func=_run_rate_key)
 def brain_import_estimate():
     """Size up an import BEFORE running it. Customers see file count + a rough
-    duration — the ¥ figures (internal COGS) are founder-only: raw model cost
-    is machinery and never reaches a customer screen (plan §2.1/.5)."""
+    duration."""
     customer, company_id = _brain_company()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
@@ -4325,8 +4327,7 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
 
 
     try:
-        # kind="import": back-fills never eat the plan's report quota and never
-        # appear in 历史报告 (Phase 6 B1).
+        # kind="import": back-fills never appear in 历史报告 (Phase 6 B1).
         run_id = metrics_store.create_run(company_id, "历史数据导入 (historical import)",
                                           kind=RUN_KIND_IMPORT)
     except Exception:
@@ -4401,8 +4402,7 @@ def fusion_models():
             "provider_label": config.PROVIDERS.get(m["provider"], {}).get("label", m["provider"]),
             "tier": m.get("tier", ""),
             # Whether this model can actually run now (its provider key is set). Lets
-            # the picker default to working models + mark the rest — operational, not
-            # pricing, so it stays out of the founder-only ¥ machinery.
+            # the picker default to working models + mark the rest.
             "available": providers.model_available(m["id"]),
             # Whether the model accepts image input — the picker badges these so a user with
             # an attached image knows which models can read it.
@@ -5067,7 +5067,9 @@ def _check_api_key():
 
 
 # ---------------------------------------------------------------------------
-if __name__ == "__main__":
+def main():
+    """`python app.py`: a quick key check, the in-process scheduler (unless
+    RUN_SCHEDULER=0), then the development server on 127.0.0.1:$PORT."""
     port = int(os.environ.get("PORT", "8000"))
     print("\n" + "=" * 60)
     print("  AI Agent Team is running!")
@@ -5095,4 +5097,11 @@ if __name__ == "__main__":
               "dedicated scheduler process owns 定时任务.")
     print("=" * 60 + "\n")
     # threaded=True so background jobs and status polls run at the same time.
-    app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
+    # load_dotenv=False: .env is config.load_env()'s job (it honors SKIP_DOTENV);
+    # Flask's own loader would read .env even when SKIP_DOTENV=1.
+    app.run(host="127.0.0.1", port=port, debug=False, threaded=True,
+            load_dotenv=False)
+
+
+if __name__ == "__main__":
+    main()

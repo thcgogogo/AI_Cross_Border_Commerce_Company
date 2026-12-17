@@ -4,8 +4,33 @@
     {
       "name": "agent-team",
       "runtimeExecutable": ".venv/bin/python",
-      "runtimeArgs": ["app.py"],
-      "port": 8000
+      "runtimeArgs": [
+        "app.py"
+      ],
+      "port": 8000,
+      "autoPort": false
+    },
+    {
+      "name": "oss-smoke",
+      "runtimeExecutable": "/usr/bin/env",
+      "runtimeArgs": [
+        "-i",
+        "PATH=/usr/bin:/bin",
+        "HOME=/Users/brucetang/Company_Agent_Demo/.smoke",
+        "LANG=en_US.UTF-8",
+        "SKIP_DOTENV=1",
+        "RUN_SCHEDULER=0",
+        "PORT=8010",
+        "SECRET_KEY=oss-smoke-only",
+        "DATA_DIR=/Users/brucetang/Company_Agent_Demo/.smoke/data",
+        "UPLOAD_DIR=/Users/brucetang/Company_Agent_Demo/.smoke/uploads",
+        "OUTPUT_DIR=/Users/brucetang/Company_Agent_Demo/.smoke/outputs",
+        "MEMORY_DIR=/Users/brucetang/Company_Agent_Demo/.smoke/memory_store",
+        "/Users/brucetang/Company_Agent_Demo/.venv/bin/python",
+        "app.py"
+      ],
+      "port": 8010,
+      "autoPort": false
     }
   ]
 }

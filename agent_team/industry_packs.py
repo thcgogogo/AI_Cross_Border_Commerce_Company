@@ -13,7 +13,7 @@ A "pack" is a per-industry bundle of CONTENT (not code) living on disk under
 Two design rules from the spec:
 
   1. HOT-EDITABLE — `load_pack()` re-reads the YAML from disk on EVERY call (no
-     caching), so a founder can iterate on pack content like content, not code:
+     caching), so you can iterate on pack content like content, not code:
      edit the file, start the next run, see the change. No app restart.
 
   2. FAIL LOUDLY AT APP START — `validate_all_packs()` is called once at boot and

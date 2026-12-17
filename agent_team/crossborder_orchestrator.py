@@ -5,7 +5,7 @@ Each 跨境财务 engine computes the figures and exception worklist determinist
 Fusion can select which existing exceptions to review first. The renderer uses
 engine facts and 【N】 anchors directly. The registry maps each `engine_kind`
 to its upload roles, run callable, report title, and summary cards; ONE `CrossBorderRunner`
-persists + finishes the run (folding into the shared report quota via RUN_KIND_CROSSBORDER).
+persists + finishes the run (recorded as RUN_KIND_CROSSBORDER).
 
 Evidence assembler, NOT a 申报/报税 tool. Every tax figure is PROVISIONAL (see each engine).
 """

@@ -1,7 +1,7 @@
 """
 ar_orchestrator.py — The 应收账款管理 + 催收 run driver.
 
-A deliberately LINEAR sibling of settlement_orchestrator (it copies the cost / billing /
+A deliberately LINEAR sibling of settlement_orchestrator (it copies the cost-recording /
 lifecycle wiring but is NOT a subclass and shares none of the report team's machinery).
 AR is linear like 对账, and the engine already produces every number, so the flow is:
 

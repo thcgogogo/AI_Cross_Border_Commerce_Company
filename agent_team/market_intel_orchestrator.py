@@ -1,7 +1,7 @@
 """
 market_intel_orchestrator.py — the per-customer 跨境市场情报日报 run driver (PHASE B).
 
-A LINEAR sibling of settlement_orchestrator (copies the cost/billing/lifecycle wiring; NOT
+A LINEAR sibling of settlement_orchestrator (copies the cost-recording/lifecycle wiring; NOT
 an Orchestrator subclass, shares none of the report team's PLAN→DELEGATE machinery). The
 EXPENSIVE web search already happened ONCE in market_intel_engine.collect_daily_intel; this
 driver only slices the shared pool to ONE customer and words the prose:

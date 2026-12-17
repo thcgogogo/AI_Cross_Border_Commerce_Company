@@ -78,11 +78,11 @@ class Agent:
     def _approved_roots(self, out_dir):
         """Directories the LOCAL filesystem tools may touch, by priority:
           1. explicit roots on the run's memory (if a caller set them);
-          2. the workspace module's approved roots — the desktop daemon's set_roots
-             (the user's chosen folders). EMPTY on the cloud server, so a normal cloud
-             run falls through untouched;
-          3. the job out_dir — keeps cloud runs unchanged and sandboxes any filesystem
-             tool to the job folder when nothing else is approved."""
+          2. the workspace module's process-wide roots (workspace.set_roots).
+             Nothing sets them in the server today, so a normal run falls
+             through untouched;
+          3. the job out_dir — sandboxes any filesystem tool to the job folder
+             when nothing else is approved."""
         if getattr(self.llm, "fusion_enabled", False):
             # The server may host several users. Global desktop roots carry no
             # account identity. A council can work only inside this run's folder.
