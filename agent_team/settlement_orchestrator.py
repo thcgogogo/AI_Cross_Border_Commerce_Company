@@ -267,6 +267,8 @@ class SettlementOrchestrator:
             if getattr(self.llm, "fusion_enabled", False):
                 raise
             self.memory.log("ceo", f"对账结果保存时出现问题（{e}）。", type="info")
+        workflow_chassis.save_coverage(self.memory, self.company_id, self.run_id,
+                                       "settlement", result)
 
     def _finish_run(self, status, result=None):
         # record the run + render the branded PDF (the shared linear-workflow finish tail).

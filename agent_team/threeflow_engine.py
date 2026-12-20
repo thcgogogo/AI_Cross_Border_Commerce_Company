@@ -22,6 +22,7 @@ the real columns, the entity-name normalization, and 代理出口 detection agai
 """
 from decimal import Decimal
 
+from . import coverage
 from .settlement_engine import (_amt_match, _clean, _f2, _fmt, _money,
                                 _parse_date)
 
@@ -311,16 +312,22 @@ def check_records(records_by_role, pack=None, *, period_label=None, context=None
     pack = pack or DEFAULT_PACK
     normalized = {role: normalize_role(records_by_role.get(role), role, pack)
                   for role in _FIELDS}
-    return check(normalized, pack, period_label=period_label, context=context)
+    result = check(normalized, pack, period_label=period_label, context=context)
+    # Date each problem by its order (else customs / invoice / receipt / shipment). An
+    # 订单 leg imported from 对账 dates problems but is not an uploaded file here.
+    imported = [{"ref": _clean(o.get("ref")), "date": _parse_date(o.get("date"))}
+                for o in ((context or {}).get("orders_from_recon") or [])]
+    return coverage.finish_range_result(
+        result, normalized,
+        role_order=(ROLE_ORDERS, ROLE_CUSTOMS, ROLE_INVOICES, ROLE_RECEIPTS, ROLE_LOGISTICS),
+        ref_fields=("ref",),
+        extra_rows=({ROLE_ORDERS: imported} if not normalized.get(ROLE_ORDERS) else None))
 
 
 def run_threeflow(files_by_role, pack=None, *, period_label=None, context=None):
     """Read each uploaded file into raw records, then cross-check. `files_by_role` =
     {role: (path, display_name)}. Reuses settlement_engine's encrypted table reader.
     `context` carries the 订单 leg the orchestrator imported from 对账 (see check)."""
-    from .settlement_engine import _read_table
-    records = {}
-    for role, spec in (files_by_role or {}).items():
-        path = spec[0] if isinstance(spec, (tuple, list)) else spec
-        records[role] = _read_table(path)
-    return check_records(records, pack, period_label=period_label, context=context)
+    records, digests = coverage.read_files(files_by_role)
+    result = check_records(records, pack, period_label=period_label, context=context)
+    return coverage.attach_digests(result, digests)

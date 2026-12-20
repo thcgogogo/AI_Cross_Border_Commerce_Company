@@ -33,6 +33,7 @@ standard-rate case) and the column names must still be confirmed per product/acc
 """
 from decimal import Decimal
 
+from . import coverage
 from .settlement_engine import (_amt_match, _clean, _f2, _fmt, _money,
                                 _parse_date)
 
@@ -344,16 +345,18 @@ def check_records(records_by_role, pack=None, *, period_label=None, context=None
     pack = pack or DEFAULT_PACK
     normalized = {role: normalize_role(records_by_role.get(role), role, pack)
                   for role in _FIELDS}
-    return check(normalized, pack, period_label=period_label, context=context)
+    result = check(normalized, pack, period_label=period_label, context=context)
+    # Exceptions are keyed by 订单号, 报关单号 or 发票号; the customs date wins.
+    return coverage.finish_range_result(
+        result, normalized,
+        role_order=(ROLE_EXPORTS, ROLE_INPUT_INVOICES, ROLE_RECEIPTS),
+        ref_fields=("ref", "customs_no", "invoice_no"))
 
 
 def run_rebate(files_by_role, pack=None, *, period_label=None, context=None):
     """Read each uploaded file into raw records, then estimate the rebate. `files_by_role`
     = {role: (path, display_name)}. Reuses settlement_engine's encrypted table reader.
     `context` carries upstream aggregates (see check) the orchestrator read from the brain."""
-    from .settlement_engine import _read_table
-    records = {}
-    for role, spec in (files_by_role or {}).items():
-        path = spec[0] if isinstance(spec, (tuple, list)) else spec
-        records[role] = _read_table(path)
-    return check_records(records, pack, period_label=period_label, context=context)
+    records, digests = coverage.read_files(files_by_role)
+    result = check_records(records, pack, period_label=period_label, context=context)
+    return coverage.attach_digests(result, digests)

@@ -35,6 +35,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from . import ar_templates as templates
+from . import coverage
 
 AMOUNT_TOLERANCE = Decimal("0.01")
 _ZERO = Decimal("0")
@@ -650,6 +651,8 @@ def _build_exceptions(inv_rows, cust_level_flags):
             "detail": (f"{r['customer_name']} 发票 {r['invoice_no']} 逾期 {r['dpd']} 天，"
                        f"未结 ¥{r['open_balance']:,.2f}"),
             "status": "open",
+            # the due date places an overdue invoice in time (issue date if no due date)
+            "event_date": r["due_date"] or r["issue_date"] or None,
         })
     for cust_ref, reason, amount, detail in cust_level_flags:
         exc.append({
@@ -657,6 +660,7 @@ def _build_exceptions(inv_rows, cust_level_flags):
             "cause": reason, "grade": GRADE_SUSPECTED, "suspect_reasons": [reason],
             "customer_ref": cust_ref, "invoice_ref": "",
             "detail": detail, "status": "open",
+            "event_date": None,  # a customer-level state, not a dated transaction
         })
     return exc
 
@@ -747,9 +751,18 @@ def aging_from_records(records_by_role, pack, *, recon_totals=None, learned_rule
                          names.get("payments", "回款记录"))
     cust = normalize_rows(records_by_role.get("customers"), "customers", pack,
                           names.get("customers", "客户主数据"))
-    return compute_aging(inv, pay, cust, pack=pack, recon_totals=recon_totals,
-                         learned_rules=learned_rules, as_of=as_of,
-                         period_label=period_label)
+    result = compute_aging(inv, pay, cust, pack=pack, recon_totals=recon_totals,
+                           learned_rules=learned_rules, as_of=as_of,
+                           period_label=period_label)
+    # 应收 exports list every unpaid invoice whatever its age, so the run covers every
+    # invoice up to its as-of date (a COMPLETE list, not a date range).
+    result["coverage"] = coverage.build(coverage.KIND_COMPLETE, [
+        coverage.role_coverage("invoices", inv, ("issue_date", "due_date"),
+                               file=names.get("invoices")),
+        coverage.role_coverage("payments", pay, ("pay_date",), file=names.get("payments")),
+        coverage.role_coverage("customers", cust, (), file=names.get("customers")),
+    ], as_of=(result.get("summary") or {}).get("as_of") or None)
+    return result
 
 
 def run_ar_aging(files_by_role, pack, *, recon_totals=None, learned_rules=None,
@@ -757,14 +770,15 @@ def run_ar_aging(files_by_role, pack, *, recon_totals=None, learned_rules=None,
     """Read each uploaded file (decrypting in memory) into raw records, then compute.
     files_by_role = {role: (path, display_name)}. Raises ValueError with a
     customer-facing Chinese message when a source can't be read."""
-    records, names = {}, {}
+    records, names, digests = {}, {}, {}
     for role, spec in (files_by_role or {}).items():
         path, display = spec if isinstance(spec, (tuple, list)) else (spec, role)
         names[role] = display
-        records[role] = _read_table(path)
-    return aging_from_records(records, pack, recon_totals=recon_totals,
-                              learned_rules=learned_rules, as_of=as_of,
-                              period_label=period_label, file_names=names)
+        records[role], digests[role] = coverage.read_table_with_digest(path)
+    result = aging_from_records(records, pack, recon_totals=recon_totals,
+                                learned_rules=learned_rules, as_of=as_of,
+                                period_label=period_label, file_names=names)
+    return coverage.attach_digests(result, digests)
 
 
 def _read_table(path):
