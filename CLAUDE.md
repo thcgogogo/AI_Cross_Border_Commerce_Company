@@ -53,7 +53,7 @@ python scripts/reset_password.py you@example.com    # forgotten password (asks t
 
 # Server
 docker compose up -d                    # nginx → gunicorn app + scheduler worker + Postgres 16 + redis
-alembic upgrade head                    # Postgres schema; head = 0020_oss_drop_business
+alembic upgrade head                    # Postgres schema; head = 0023_operator_items
 ```
 
 There is **no configured linter/formatter**; match the surrounding style. `pytest` and
@@ -131,7 +131,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
 - **SQLite (default, zero-config):** `db.init_db` drops the retired SaaS-era tables and
   columns (`RETIRED_TABLES` / `RETIRED_COLUMNS`, rebuilding tables with Alembic batch
   ops), then `create_all`, then adds missing columns. Must run before the first insert.
-- **Postgres:** Alembic only (`migrations/versions/`, head `0020_oss_drop_business`).
+- **Postgres:** Alembic only (`migrations/versions/`, head `0023_operator_items`).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
