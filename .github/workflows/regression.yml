@@ -58,6 +58,7 @@ jobs:
         run: |
           python -I -B improvement/test_evaluator.py -v
           python -I -B improvement/test_lab.py -v
+          python -I -B improvement/test_autonomy.py -v
 
   paired-evaluation:
     name: paired evaluation (manual)

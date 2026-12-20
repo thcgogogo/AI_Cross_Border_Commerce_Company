@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "version": "1",
+  "owner": "Bruce Tang",
+  "constitution": "improvement/autonomy/CONSTITUTION.md",
+  "shadow_cycles_required": 20,
+  "recurring_enabled": false,
+  "required_approvals": [
+    "merge",
+    "deploy",
+    "baseline_promotion",
+    "protected_architecture_change",
+    "external_communications",
+    "marketplace_changes",
+    "advertising_spend",
+    "purchasing",
+    "financial_transactions",
+    "regulatory_submissions",
+    "live_model_evaluation",
+    "online_research_spend"
+  ],
+  "budgets": {
+    "per_cycle": {
+      "max_minutes": 30,
+      "max_model_calls": 0,
+      "max_tokens": 0,
+      "max_spend_cny": 0.0,
+      "max_external_searches": 0
+    },
+    "per_week": {
+      "max_model_calls": 0,
+      "max_tokens": 0,
+      "max_spend_cny": 0.0,
+      "max_external_searches": 0
+    }
+  },
+  "emergency_stop": {
+    "file": "improvement/.local/EMERGENCY_STOP",
+    "env": "TANGENT_AUTONOMY_STOP"
+  },
+  "knowledge": "improvement/knowledge/records.jsonl",
+  "report_dir": "improvement/reports",
+  "implementation_branch_prefix": "autonomy/",
+  "max_repair_attempts": 3,
+  "verdicts": [
+    "IMPROVED",
+    "NO_MEASURED_GAIN",
+    "REGRESSION",
+    "BLOCKED",
+    "INCONCLUSIVE"
+  ]
+}

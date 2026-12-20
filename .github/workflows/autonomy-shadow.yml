@@ -1,0 +1,65 @@
+name: autonomy-shadow
+
+# Manual-only. No schedule and no implementation on hostile PR code.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autonomy-shadow-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: read-only audit and report
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Autonomy policy tests
+        run: python -I -B improvement/test_autonomy.py -v
+      - name: Read-only audit
+        run: |
+          python -I -B improvement/autonomy_cli.py status
+          python -I -B improvement/autonomy_cli.py audit
+          python -I -B improvement/autonomy_cli.py report
+      - name: Upload weekly report
+        uses: actions/upload-artifact@v4
+        with:
+          name: autonomy-report
+          path: improvement/reports/
+          if-no-files-found: ignore
+
+  shadow-validation:
+    name: isolated shadow validation (self-hosted)
+    # Enable only after registering an isolated runner and setting the
+    # repository variable AUTONOMY_SELF_HOSTED=true.
+    if: vars.AUTONOMY_SELF_HOSTED == 'true'
+    runs-on: [self-hosted, linux, autonomy]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: One validation cycle in an isolated worktree
+        run: python -I -B improvement/autonomy_cli.py shadow-drills --count 1
+      - name: Show status
+        run: python -I -B improvement/autonomy_cli.py status

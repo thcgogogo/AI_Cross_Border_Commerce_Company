@@ -168,6 +168,19 @@ FUSION_WORKFLOW_MODELS=... .venv/bin/python -I -B improvement/live_eval.py \
 The wrapper writes `budget.json` with the approved ceiling and recorded spend.
 No live evaluation runs in CI, and no budget is granted by this repository.
 
+## Recursive improvement framework
+
+Stage 3 adds a bounded autonomy loop under [autonomy/](autonomy/): a project
+constitution and policy, read-only engineering audit, untrusted online-research
+collector, deterministic opportunity scoring, append-only project knowledge,
+isolated-worktree cycles, draft-PR payloads, budgets, an emergency stop and
+weekly reports. Recurring autonomous implementation remains disabled by
+policy; see [ARCHITECTURE.md](autonomy/ARCHITECTURE.md) for the runtime split
+between Codex automations, GitHub Actions and isolated self-hosted runners and
+for the 20-shadow-development-cycle gate. The `autonomy-shadow` GitHub Actions
+workflow is manual-only and additionally requires an explicitly provisioned
+self-hosted runner for shadow validation.
+
 ## Limits
 
 This local runner is for reviewed code. Separate processes and a Python socket
