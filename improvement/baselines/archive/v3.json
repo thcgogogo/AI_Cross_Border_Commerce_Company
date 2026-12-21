@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "v3",
+  "commit": "8e95d552d462eee6a4027e7b8e3d83d3832a2685",
+  "test_inventory_sha256": "1d6b3396fbe51be2b6c6850991683e5a2530b210b9d42bbf8c70588d2fd1b3d9",
+  "regression_test_count": 551,
+  "approved": true,
+  "approved_by": "Bruce Tang",
+  "approved_at": "2026-12-17",
+  "approval_note": "Stage 2 independent-evaluation hardening merged into main and promoted after three gated private-dataset cycles (312/312 each) and the full regression suites passed. Application code and the pinned 551-test inventory are unchanged since v2; v1 and v2 are archived."
+}
