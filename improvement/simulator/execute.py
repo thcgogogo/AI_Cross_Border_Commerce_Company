@@ -19,7 +19,9 @@ class Blocked(Exception):
 
 
 def snapshots():
-    repo = runner.HERE.parent
+    # The trusted runner may point at an isolated candidate worktree while this
+    # evaluator code stays in the reviewed checkout.
+    repo = Path(os.environ.get("TANGENT_EVAL_REPO") or runner.HERE.parent).resolve()
     base = runner.snapshot(repo, runner.BASE)
     current = runner.snapshot(repo, "WORKTREE")
     for name in runner.JUDGE:
