@@ -150,6 +150,23 @@ export const classifyCbFlag = (flagId, label) =>
 export const scheduleCb = (kind, formData) =>
   postForm(`/api/crossborder/${encodeURIComponent(kind)}/schedule`, formData);
 
+// ---- 今日 (the morning page: lasting items across uploads) ------------------------
+// `since` is this browser's previous visit (ISO time), for "自上次查看以来".
+export const getToday = (since) =>
+  getJSON(`/api/today${since ? "?since=" + encodeURIComponent(since) : ""}`);
+export const todayDecide = (itemId, action) =>
+  postJSON(`/api/today/items/${encodeURIComponent(itemId)}/decide`, { action });
+export const todaySnooze = (itemId, days) =>
+  postJSON(`/api/today/items/${encodeURIComponent(itemId)}/snooze`, { days });
+export const todayUndo = (itemId) =>
+  postJSON(`/api/today/items/${encodeURIComponent(itemId)}/undo`);
+export const todayHistory = (itemId) =>
+  getJSON(`/api/today/history?item=${encodeURIComponent(itemId)}`);
+export const todayConfirmHeld = (runId) =>
+  postJSON(`/api/today/held/${encodeURIComponent(runId)}/confirm`);
+export const todayRejectHeld = (runId) =>
+  postJSON(`/api/today/held/${encodeURIComponent(runId)}/reject`);
+
 // ---- Fusion chat (sign-in required) ---------------------------------------------
 export const getFusionModels = () => getJSON("/api/fusion/models");
 export const fusionChat = (payload) => postJSON("/api/fusion/chat", payload);

@@ -65,6 +65,8 @@ from agent_team import (  # noqa: E402
     market_intel_engine,
     metrics_store,
     onboarding,
+    operator_items,
+    operator_today,
     providers,
     security,
     settlement_templates,
@@ -571,6 +573,7 @@ def company_brain_page():
 @app.route("/cross-border/<tab>/<int:run_id>")
 @app.route("/schedule")
 @app.route("/brain")
+@app.route("/today")
 def spa_page(run_id=None, tab=None):
     """Serve the SPA shell for the redesigned customer pages.
 
@@ -3141,6 +3144,7 @@ def recon_classify(exc_id):
     updated = metrics_store.classify_settlement_exception(company_id, exc_id, label)
     if not updated:
         return jsonify({"error": "无权操作该异常，或异常不存在。"}), 404
+    _sync_lasting_item(company_id, "settlement_exceptions", exc_id, label)
     return jsonify({"ok": True, "exception": updated})
 
 
@@ -3343,6 +3347,7 @@ def ar_flag_classify(flag_id):
     updated = metrics_store.classify_ar_flag(company_id, flag_id, label)
     if not updated:
         return jsonify({"error": "无权操作该条目，或条目不存在。"}), 404
+    _sync_lasting_item(company_id, "ar_flags", flag_id, label)
     return jsonify({"ok": True, "flag": updated})
 
 
@@ -3683,7 +3688,125 @@ def crossborder_flag_classify(flag_id):
     updated = metrics_store.classify_crossborder_flag(company_id, flag_id, label)
     if not updated:
         return jsonify({"error": "无权操作该条目，或条目不存在。"}), 404
+    _sync_lasting_item(company_id, "crossborder_flags", flag_id, label)
     return jsonify({"ok": True, "flag": updated})
+
+
+# ---------------------------------------------------------------------------
+# 今日 — the morning page (daily operator step 3). Python assembles it from the lasting
+# items (operator_items) and the latest 现金位置 run, scoped to the account's company like
+# /api/recon/*. Actions reuse the worklist classify functions; nothing here sends or pays.
+# ---------------------------------------------------------------------------
+def _sync_lasting_item(company_id, table, row_id, label):
+    """A classify on an old worklist page also decides the lasting item that points at
+    the row, so the two views never disagree. Never fails the classify itself."""
+    try:
+        operator_items.decide_from_worklist(company_id, table, row_id, label)
+    except Exception:  # noqa: BLE001 — the classify itself already succeeded
+        app.logger.exception("lasting item sync failed for %s:%s", table, row_id)
+
+
+def _today_company():
+    """(company_id, None) for a signed-in account, else (None, error response)."""
+    customer, company_id = _brain_company()
+    if not customer:
+        return None, (jsonify({"error": "请先登录。"}), 401)
+    if not company_id:
+        return None, (jsonify({"error": "功能暂不可用。"}), 503)
+    return company_id, None
+
+
+@app.route("/api/today")
+def today_data():
+    """The whole morning page. `since` is the browser's previous visit (ISO time)."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify(operator_today.build(company_id, since=request.args.get("since")))
+
+
+@app.route("/api/today/items/<int:item_id>/decide", methods=["POST"])
+def today_decide(item_id):
+    """One of the item's actions. Classifies its newest worklist row with the old page's
+    label (learned rules keep working), then records the decision on the item."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    action = ((request.get_json(silent=True) or {}).get("action") or "").strip()
+    if not action:
+        return jsonify({"error": "请选择处理方式。"}), 400
+    try:
+        out = operator_today.act(company_id, item_id, action)
+    except operator_today.UnknownAction:
+        return jsonify({"error": "这个事项没有该处理方式。"}), 400
+    if out is None:
+        return jsonify({"error": "无权操作该事项，或事项不存在、已关闭。"}), 404
+    return jsonify({"ok": True, **out})
+
+
+@app.route("/api/today/items/<int:item_id>/snooze", methods=["POST"])
+def today_snooze(item_id):
+    """Hide an item for 3 or 7 days. It wakes early if its amount grows or a deadline
+    comes close."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    days = (request.get_json(silent=True) or {}).get("days")
+    if type(days) is not int or days not in operator_today.SNOOZE_DAYS:
+        return jsonify({"error": "暂缓天数只能选 3 天或 7 天。"}), 400
+    out = operator_items.snooze(company_id, item_id, days)
+    if out is None:
+        return jsonify({"error": "无权操作该事项，或事项不存在、已关闭、等待确认。"}), 404
+    return jsonify({"ok": True, "item": out})
+
+
+@app.route("/api/today/history")
+def today_history():
+    """?item=<id>: the item and its append-only history, oldest first."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    item_id = request.args.get("item", type=int)
+    item = operator_items.get_item(company_id, item_id) if item_id else None
+    if item is None:
+        return jsonify({"error": "无权查看该事项，或事项不存在。"}), 404
+    return jsonify({"item": item, "events": operator_items.item_history(company_id, item_id)})
+
+
+@app.route("/api/today/items/<int:item_id>/undo", methods=["POST"])
+def today_undo(item_id):
+    """Reverse a closure in one click: the item is open again."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    out = operator_items.undo_close(company_id, item_id)
+    if out is None:
+        return jsonify({"error": "无权操作该事项，或该事项没有被关闭。"}), 404
+    return jsonify({"ok": True, "item": out})
+
+
+@app.route("/api/today/held/<int:run_id>/confirm", methods=["POST"])
+def today_confirm_held(run_id):
+    """The seller confirms a held batch: every item still held by that upload closes."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    closed = operator_items.confirm_held(company_id, run_id)
+    if not closed:
+        return jsonify({"error": "这次上传没有等待确认的关闭。"}), 404
+    return jsonify({"ok": True, "closed": closed})
+
+
+@app.route("/api/today/held/<int:run_id>/reject", methods=["POST"])
+def today_reject_held(run_id):
+    """The seller rejects a held batch: every item goes back to the state it had."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    released = operator_items.reject_held(company_id, run_id)
+    if not released:
+        return jsonify({"error": "这次上传没有等待确认的关闭。"}), 404
+    return jsonify({"ok": True, "released": released})
 
 
 @app.route("/api/crossborder/<kind>/schedule", methods=["POST"])

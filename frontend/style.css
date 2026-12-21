@@ -1424,6 +1424,47 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .exc-actions .ghost-btn { padding: 5px 12px; font-size: 13px; }
 .exc-done { color: #1d9e75; font-size: 13px; font-weight: 600; }
 
+/* 今日 — the morning page (views/today.js) */
+.today .td-sec-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.today .td-sub-title { font-size: 14px; font-weight: 600; margin: 18px 0 2px; }
+.td-cash-main { display: flex; align-items: baseline; gap: 12px; margin: 8px 0 4px; }
+.td-cash-main b { font-size: 26px; font-weight: 600; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.td-cash-crunch { font-size: 14px; margin-bottom: 6px; }
+.td-crunch { color: var(--red); font-weight: 600; }
+.td-ok { color: var(--green); }
+.td-item { border: 1px solid var(--border, #e6e8ee); border-radius: 10px; padding: 12px; margin-top: 10px; }
+.td-item-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.td-src { font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 1px 9px; }
+.td-amt { font-weight: 700; font-variant-numeric: tabular-nums; }
+.td-cause { color: #b9770e; font-size: 13px; }
+.td-badges { margin-left: auto; display: flex; gap: 6px; }
+.td-badge { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 8px; background: var(--inset); color: var(--muted); }
+.td-badge-due { background: var(--red-soft); color: var(--red); }
+.td-badge-big { background: var(--amber-soft); color: #b9770e; }
+.td-badge-stale { background: var(--amber-soft); color: #b9770e; }
+.td-facts { margin: 4px 0 8px; }
+.td-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.td-actions .ghost-btn { width: auto; padding: 5px 12px; font-size: 13px; }
+.td-link { font-size: 13px; font-weight: 600; }
+.td-history { margin-top: 10px; border-top: 1px dashed var(--line-2); padding-top: 8px; }
+.td-hist-list { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.td-hist-list li { display: flex; gap: 10px; flex-wrap: wrap; padding: 3px 0; }
+.td-hist-at { color: var(--muted-2); font-variant-numeric: tabular-nums; min-width: 96px; }
+.td-hist-amt { font-variant-numeric: tabular-nums; }
+.td-change { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.td-change:first-of-type { border-top: none; }
+.td-change-kind { font-weight: 700; min-width: 64px; }
+.td-change-new .td-change-kind, .td-change-reopened .td-change-kind, .td-change-worse .td-change-kind { color: var(--red); }
+.td-change-resolved .td-change-kind { color: var(--green); }
+.td-change-note { flex-basis: 100%; }
+.td-held { border: 1px solid var(--amber-soft); background: #fffaf0; border-radius: 10px; padding: 12px; margin-top: 10px; }
+.td-held-list { margin: 6px 0 10px; padding-left: 18px; font-size: 13px; }
+.td-group { margin-top: 10px; }
+.td-group summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.td-sources { display: flex; flex-direction: column; gap: 4px; margin: 18px 4px 0; }
+.td-source.stale { color: #b9770e; }
+.today .empty .run-btn { display: block; text-decoration: none; }
+
 /* ===========================================================================
    工作流 hub (/workflow) — workflow_hub.js
    =========================================================================== */

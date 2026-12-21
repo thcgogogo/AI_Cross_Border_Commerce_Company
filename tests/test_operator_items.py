@@ -525,7 +525,7 @@ def test_a_source_past_eight_days_is_stale(fresh_db):
     cid = _company()
     run = _run(cid)
     operator_items.save_upload_coverage(cid, run, "threeflow", _range_cov(day(1), day(10)))
-    uploaded = datetime.utcnow().date()
+    uploaded = operator_items.business_today()      # the upload's date in APP_TIMEZONE
     fresh = operator_items.source_freshness(cid, today=uploaded + timedelta(days=8))
     stale = operator_items.source_freshness(cid, today=uploaded + timedelta(days=9))
     assert fresh == {"threeflow": {"latest_upload": uploaded.isoformat(), "stale": False}}
