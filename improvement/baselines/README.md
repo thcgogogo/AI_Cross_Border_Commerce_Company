@@ -5,20 +5,29 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 3 (active)
+## Version 4 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v3` |
-| Commit | `8e95d552d462eee6a4027e7b8e3d83d3832a2685` |
-| Regression tests | 551 |
-| Approval | Bruce Tang, 2026-12-17 |
+| Version | `v4` |
+| Commit | `778c61ac13acc065ce31a8139541a509cfb2d913` |
+| Regression tests | 573 |
+| Approval | Bruce Tang, 2026-12-21 |
 
-Version 3 promotes the merged Stage 2 independent-evaluation infrastructure:
-sealed datasets, replicated runs, mandatory confidence and performance/cost
-gates, workload and monitoring metrics, worker write isolation, and the
-budget-approved live-evaluation wrapper. Application code and the pinned
-551-test inventory are unchanged from v2.
+Version 4 promotes daily operator step 1 (merged as PR #2): every finance
+engine dates each exception and records what its input files cover, with
+migration `0023_operator_items`. The pinned inventory adds 22 tests
+(`tests/test_coverage.py`). The only edit to an existing test moves the
+migration-head pin in `tests/test_migration_0020.py` from 0022 to 0023; no
+test was removed or skipped. The protected architecture is unchanged.
+
+## Version 3 (archived)
+
+`archive/v3.json` records the Stage 2 promotion: sealed datasets, replicated
+runs, mandatory confidence and performance/cost gates, workload and monitoring
+metrics, worker write isolation, and the budget-approved live-evaluation
+wrapper. Its source commit is `8e95d552d462eee6a4027e7b8e3d83d3832a2685`
+(551 tests).
 
 ## Version 2 (archived)
 
