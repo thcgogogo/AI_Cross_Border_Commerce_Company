@@ -30,7 +30,7 @@ import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
-from . import crossborder_adapters
+from . import coverage, crossborder_adapters
 from . import settlement_templates as templates
 
 # Amount equality tolerance (the fen). Two amounts match within ±1 分 by default.
@@ -442,10 +442,14 @@ def _build_exceptions(l1, l3, in_transit_orders, unexplained_amount, tol):
 
     def _ex(layer, bucket, amount, cause, *, platform_ref="", bank_ref="",
             ledger_ref="", detail="", sources=()):
+        sources = list(sources)
         exc.append({
             "layer": layer, "bucket": bucket, "amount": _f2(amount), "cause": cause,
             "platform_ref": platform_ref, "bank_ref": bank_ref, "ledger_ref": ledger_ref,
-            "detail": detail, "sources": list(sources),
+            "detail": detail, "sources": sources,
+            # the transaction date that places this line in time (None for the L3
+            # residual, which aggregates many batches) — see coverage.py
+            "event_date": next((s["date"] for s in sources if s.get("date")), None),
         })
 
     transit_ids = {id(p) for p in in_transit_orders}
@@ -603,21 +607,32 @@ def reconcile_records(records_by_role, pack, *, learned_rules=None, period_label
                           names.get("bank", "银行流水"))
     ledger = normalize_rows(records_by_role.get("ledger"), "ledger", pack,
                             names.get("ledger", "账本"))
-    return reconcile(plat, bank, ledger, pack=pack, learned_rules=learned_rules,
-                     period_label=period_label, cross_border=cross_border)
+    result = reconcile(plat, bank, ledger, pack=pack, learned_rules=learned_rules,
+                       period_label=period_label, cross_border=cross_border)
+    # What each file covers. The platform row count is the RAW export line count (an
+    # adapter may fold several lines into one order), so a cut-off export is visible.
+    result["coverage"] = coverage.build(coverage.KIND_RANGE, [
+        coverage.role_coverage("platform", plat, ("event_time",),
+                               file=names.get("platform"),
+                               row_count=len(records_by_role.get("platform") or [])),
+        coverage.role_coverage("bank", bank, ("event_time",), file=names.get("bank")),
+        coverage.role_coverage("ledger", ledger, ("event_time",), file=names.get("ledger")),
+    ])
+    return result
 
 
 def run_settlement(files_by_role, pack, *, learned_rules=None, period_label=None):
     """Read each uploaded file (decrypting in memory) into raw records, then
     reconcile. `files_by_role` = {role: (path, display_name)}. Raises ValueError with
     a customer-facing Chinese message when a required source can't be read/recognized."""
-    records, names = {}, {}
+    records, names, digests = {}, {}, {}
     for role, spec in (files_by_role or {}).items():
         path, display = spec if isinstance(spec, (tuple, list)) else (spec, role)
         names[role] = display
-        records[role] = _read_table(path)
-    return reconcile_records(records, pack, learned_rules=learned_rules,
-                             period_label=period_label, file_names=names)
+        records[role], digests[role] = coverage.read_table_with_digest(path)
+    result = reconcile_records(records, pack, learned_rules=learned_rules,
+                               period_label=period_label, file_names=names)
+    return coverage.attach_digests(result, digests)
 
 
 def _read_table(path):

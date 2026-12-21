@@ -279,6 +279,8 @@ class CrossBorderRunner:
             if self.review_router is not None:
                 raise
             self.memory.log("ceo", f"结果保存时出现问题（{e}）。", type="info")
+        workflow_chassis.save_coverage(self.memory, self.company_id, self.run_id,
+                                       self.kind, result)
 
     def _finish_run(self, status):
         # record the run + render the branded PDF (the shared linear-workflow finish tail).

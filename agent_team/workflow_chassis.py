@@ -74,6 +74,20 @@ def finish_workflow_run(memory, company_id, run_id, status, *, cost_yuan=0.0,
                         period_label=period_label, period_prefix=period_prefix)
 
 
+def save_coverage(memory, company_id, run_id, source_kind, result):
+    """Record what this run's input files cover (operator_items.save_upload_coverage).
+    Additive bookkeeping for the daily operator: a failure is logged and never aborts
+    or fails the run."""
+    if not (company_id and run_id and result and result.get("coverage")):
+        return
+    try:
+        from . import operator_items
+        operator_items.save_upload_coverage(company_id, run_id, source_kind,
+                                            result["coverage"])
+    except Exception as e:  # noqa: BLE001 — never lose a finished run to bookkeeping
+        memory.log("ceo", f"文件覆盖范围未能记录（{type(e).__name__}）。", type="info")
+
+
 # ---------------------------------------------------------------------------
 # The ROUTE-level upload ingest — screen + save + encrypt the role files.
 # ---------------------------------------------------------------------------

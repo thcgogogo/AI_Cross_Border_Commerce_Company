@@ -928,3 +928,107 @@ class ExperienceUse(Base):
     principle_id = Column(Integer, ForeignKey("experience_principles.id"), primary_key=True)
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
     helpful = Column(Boolean, nullable=True)  # set only by an explicit applied-principle rating
+
+
+# ===========================================================================
+# Daily operator — lasting items across uploads (design doc: "Daily operator: lasting
+# items and the morning page"). The per-run worklists above stay the per-run detail;
+# these tables hold what lasts across runs. Step 1 writes upload_coverage only; the
+# ingest that fills operator_items / operator_item_events lands in step 2.
+# ===========================================================================
+
+# What an input file covers (coverage.KIND_*): a date range, or a complete list of
+# everything outstanding as of `as_of` (应收 lists every unpaid invoice).
+COVERAGE_RANGE = "range"
+COVERAGE_COMPLETE = "complete"
+COVERAGE_KINDS = (COVERAGE_RANGE, COVERAGE_COMPLETE)
+
+# Lifecycle of a lasting item (design doc, "Matching and lifecycle").
+ITEM_OPEN = "open"
+ITEM_SNOOZED = "snoozed"
+ITEM_DECIDED = "decided"
+ITEM_OUT_OF_WINDOW = "out_of_window"
+ITEM_HELD = "held"
+ITEM_CLOSED_BY_DATA = "closed_by_data"
+ITEM_STATES = (ITEM_OPEN, ITEM_SNOOZED, ITEM_DECIDED, ITEM_OUT_OF_WINDOW, ITEM_HELD,
+               ITEM_CLOSED_BY_DATA)
+
+ITEM_KEY_STRONG = "strong"   # identified by a reference (order / invoice / customer)
+ITEM_KEY_WEAK = "weak"       # an aggregate per cause; never closes one by one
+
+
+class UploadCoverage(Base):
+    """One input file of one engine run: the dates its rows actually span, its row
+    count and the SHA-256 of its plaintext bytes. Dates come from the parsed rows,
+    never from the period label. Replaced as a set when a run is re-saved."""
+    __tablename__ = "upload_coverage"
+    __table_args__ = (UniqueConstraint("run_id", "role", name="uq_upload_coverage_run_role"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    run_id = Column(Integer, ForeignKey("runs.id"), nullable=False, index=True)
+    source_kind = Column(String(32), nullable=False)   # settlement|ar|threeflow|rebate|invoice|vatexempt
+    coverage_kind = Column(String(16), nullable=False, default=COVERAGE_RANGE)
+    role = Column(String(32), nullable=False)          # the engine's file role
+    file_name = Column(String(255), nullable=True)
+    date_from = Column(Date, nullable=True)
+    date_to = Column(Date, nullable=True)
+    as_of = Column(Date, nullable=True)                # complete lists only
+    row_count = Column(Integer, nullable=False, default=0)
+    dated_rows = Column(Integer, nullable=False, default=0)
+    digest = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class OperatorItem(Base):
+    """One lasting money problem, kept across uploads: first/last seen, current amount,
+    state and the seller's decision. Amounts stay in their own currency and are never
+    summed across sources (one order can appear in 对账, 三流合一 and 退税 at once)."""
+    __tablename__ = "operator_items"
+    __table_args__ = (UniqueConstraint("company_id", "source_kind", "item_key",
+                                       name="uq_operator_item_key"),
+                      Index("ix_operator_items_company_state", "company_id", "state"))
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    account_id = Column(String(32), nullable=True, index=True)   # loose ref accounts.id
+    source_kind = Column(String(32), nullable=False)
+    item_key = Column(String(255), nullable=False)
+    key_strength = Column(String(8), nullable=False, default=ITEM_KEY_STRONG)
+    cause = Column(String(64), nullable=True)
+    ref = Column(String(128), nullable=True)
+    severity = Column(String(8), nullable=True)
+    event_date = Column(Date, nullable=True)
+    deadline = Column(Date, nullable=True)
+    amount_first = Column(Numeric(14, 2), nullable=False, default=0)
+    amount_now = Column(Numeric(14, 2), nullable=False, default=0)
+    currency = Column(String(8), nullable=True)
+    state = Column(String(16), nullable=False, default=ITEM_OPEN)
+    first_seen_run_id = Column(Integer, ForeignKey("runs.id"), nullable=True)
+    last_seen_run_id = Column(Integer, ForeignKey("runs.id"), nullable=True)
+    held_by_run_id = Column(Integer, ForeignKey("runs.id"), nullable=True)  # the held batch
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    closed_at = Column(DateTime, nullable=True)
+    last_covered_to = Column(Date, nullable=True)   # coverage end of the run that last saw it
+    snooze_until = Column(Date, nullable=True)
+    decision = Column(String(48), nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    latest_row_ref = Column(String(64), nullable=True)  # "<worklist table>:<row id>"
+
+
+class OperatorItemEvent(Base):
+    """Append-only history of a lasting item (new, seen, amount_changed, closed_by_data,
+    out_of_window, reopened, held, snoozed, decided). The first table of the action
+    ledger: every automatic closure names the run that caused it."""
+    __tablename__ = "operator_item_events"
+
+    id = Column(Integer, primary_key=True)
+    item_id = Column(Integer, ForeignKey("operator_items.id"), nullable=False, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    run_id = Column(Integer, ForeignKey("runs.id"), nullable=True)
+    at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    kind = Column(String(24), nullable=False)
+    amount = Column(Numeric(14, 2), nullable=True)
+    actor = Column(String(8), nullable=False, default="system")   # system | user
+    note = Column(Text, nullable=True)

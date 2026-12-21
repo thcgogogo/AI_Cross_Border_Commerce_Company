@@ -35,6 +35,7 @@ bridge / source_rows / facts_block) so it rides the existing report-writer + ver
 """
 from decimal import Decimal
 
+from . import coverage
 from .settlement_engine import (_amt_match, _clean, _f2, _fmt, _money,
                                 _parse_date)
 
@@ -286,15 +287,16 @@ def check_records(records_by_role, pack=None, *, period_label=None):
     pack = pack or DEFAULT_PACK
     normalized = {role: normalize_role(records_by_role.get(role), role, pack)
                   for role in _FIELDS}
-    return check(normalized, pack, period_label=period_label)
+    result = check(normalized, pack, period_label=period_label)
+    # Exceptions are keyed by 出口单号; company-level ones carry no ref (no date).
+    return coverage.finish_range_result(
+        result, normalized, role_order=(ROLE_EXPORTS, ROLE_COSTS),
+        ref_fields=("ref", "invoice_no"))
 
 
 def run_vatexempt(files_by_role, pack=None, *, period_label=None):
     """Read each uploaded file into raw records, then run the核验. `files_by_role` =
     {role: (path, display_name)}. Reuses settlement_engine's encrypted table reader."""
-    from .settlement_engine import _read_table
-    records = {}
-    for role, spec in (files_by_role or {}).items():
-        path = spec[0] if isinstance(spec, (tuple, list)) else spec
-        records[role] = _read_table(path)
-    return check_records(records, pack, period_label=period_label)
+    records, digests = coverage.read_files(files_by_role)
+    result = check_records(records, pack, period_label=period_label)
+    return coverage.attach_digests(result, digests)
