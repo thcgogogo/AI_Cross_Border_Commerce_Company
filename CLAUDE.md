@@ -135,6 +135,14 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
+- **Lasting items (daily operator, steps 1–2 of 5):** each finance engine dates its
+  exceptions and records what its files cover (`coverage.py` → `upload_coverage`).
+  After each save, `workflow_chassis.ingest_items` → `operator_items.ingest_run` turns the
+  run's exceptions into lasting `operator_items` with an append-only
+  `operator_item_events` history (对账, 应收, the four 跨境 engines, the 现金位置 crunch). An
+  item closes only when a later file covering its date lacks it (应收 and 现金位置 are
+  complete lists); suspicious closures are held for the seller. Thresholds are
+  `config.operator_*` env knobs. No page reads them yet (step 3 is `/today`).
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;

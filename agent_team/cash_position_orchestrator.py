@@ -302,6 +302,8 @@ class CashPositionOrchestrator:
             if getattr(self.llm, "fusion_enabled", False):
                 raise
             self.memory.log("ceo", f"现金位置结果保存时出现问题（{e}）。", type="info")
+        workflow_chassis.ingest_items(self.memory, self.company_id, self.run_id, "cash",
+                                      result, account_id=self.account_id)
 
     def _finish_run(self, status, result=None):
         workflow_chassis.finish_workflow_run(
