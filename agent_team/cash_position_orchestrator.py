@@ -126,17 +126,14 @@ class CashPositionOrchestrator:
             final = self._write_report(result)
             self.memory.set_sources(result.get("source_rows") or [], "ok")
             self._persist(result)
-            self.memory.set_final_report(final)
             self.memory.log("ceo", "现金位置与资金跑道报告已生成。", type="success")
-            self._finish_run(RUN_SUCCEEDED, result)
+            self._finish_run(RUN_SUCCEEDED, final=final)
         except ValueError as e:
-            self.memory.set_error(str(e))
             self.memory.log("ceo", f"现金位置未能完成：{e}", type="error")
-            self._finish_run(RUN_FAILED, None)
+            self._finish_run(RUN_FAILED, error=str(e))
         except Exception as e:
-            self.memory.set_error(f"{type(e).__name__}: {e}")
             self.memory.log("ceo", f"现金位置中断：{e}", type="error")
-            self._finish_run(RUN_FAILED, None)
+            self._finish_run(RUN_FAILED, error=f"{type(e).__name__}: {e}")
             raise
 
     # ----------------------------------------------------------------------
@@ -305,8 +302,9 @@ class CashPositionOrchestrator:
         workflow_chassis.ingest_items(self.memory, self.company_id, self.run_id, "cash",
                                       result, account_id=self.account_id)
 
-    def _finish_run(self, status, result=None):
+    def _finish_run(self, status, final=None, error=None):
         workflow_chassis.finish_workflow_run(
             self.memory, self.company_id, self.run_id, status,
+            final=final, error=error,
             cost_yuan=self._run_cost, report_title="现金位置与资金跑道",
             period_label=self.period_label, period_prefix="数据截至：")
