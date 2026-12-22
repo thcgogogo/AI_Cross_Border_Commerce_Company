@@ -78,17 +78,14 @@ class MarketIntelOrchestrator:
             # sources so the shared PDF renderer skips its own table (no double / no banner).
             self.memory.set_sources([], "ok")
             self._persist(p, final)
-            self.memory.set_final_report(final)
             self.memory.log("ceo", "跨境市场情报日报已生成。", type="success")
-            self._finish_run(RUN_SUCCEEDED)
+            self._finish_run(RUN_SUCCEEDED, final=final)
         except ValueError as e:
-            self.memory.set_error(str(e))
             self.memory.log("ceo", f"跨境市场情报日报未能完成：{e}", type="error")
-            self._finish_run(RUN_FAILED)
+            self._finish_run(RUN_FAILED, error=str(e))
         except Exception as e:
-            self.memory.set_error(f"{type(e).__name__}: {e}")
             self.memory.log("ceo", f"跨境市场情报日报中断：{e}", type="error")
-            self._finish_run(RUN_FAILED)
+            self._finish_run(RUN_FAILED, error=f"{type(e).__name__}: {e}")
             raise
 
     # ----------------------------------------------------------------------
@@ -222,9 +219,10 @@ class MarketIntelOrchestrator:
                 raise
             self.memory.log("ceo", f"跨境市场情报日报保存时出现问题（{e}）。", type="info")
 
-    def _finish_run(self, status):
+    def _finish_run(self, status, final=None, error=None):
         workflow_chassis.finish_workflow_run(
             self.memory, self.company_id, self.run_id, status,
+            final=final, error=error,
             cost_yuan=self._run_cost, report_title="跨境市场情报日报",
             period_label=self.period_label, period_prefix="覆盖周期：")
 

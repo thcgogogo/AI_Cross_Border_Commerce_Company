@@ -133,10 +133,14 @@ class SharedMemory:
             self._state["status"] = status
             self._save()
 
-    def set_final_report(self, text):
+    def set_final_report(self, text, done=True):
+        """Store the finished report and mark the job done. `done=False` stores the text
+        only: a workflow that still has to record its run or render the PDF does that
+        first, because a page reads the result as soon as it sees "done"."""
         with self._lock:
             self._state["final_report"] = text
-            self._state["status"] = "done"
+            if done:
+                self._state["status"] = "done"
             self._save()
 
     def set_error(self, message):

@@ -59,19 +59,42 @@ def render_workflow_pdf(memory, company_id, run_id, *, report_title,
         memory.log("ceo", f"PDF 生成已跳过（{e}）。", type="info")
 
 
-def finish_workflow_run(memory, company_id, run_id, status, *, cost_yuan=0.0,
-                        report_title, period_label=None, period_prefix="期间："):
-    """Record the run (status + ¥ cost) and render the branded PDF — the shared finish
-    tail of every linear workflow. Costs include received council and judge usage."""
+def close_run(memory, run_id, status, render_pdf, *, final=None, error=None, cost_yuan=0.0):
+    """Record the run (status + ¥ cost), render its PDF, and only then mark the job done
+    (`final`, the report text) or failed (`error`, the message). Every workflow and the
+    report team end here. Best-effort: a row or PDF that fails never fails the run.
+
+    The order matters: pages poll the job's status and read the result the moment it says
+    done, and the result routes find the report through the run row. So the drivers never
+    mark the job themselves."""
     if run_id:
+        if error is None:
+            # The PDF and the result routes read the text from memory.
+            memory.set_final_report(final, done=False)
         try:
             metrics_store.finish_run(run_id, status,
                                      total_cost_yuan=round(cost_yuan, 6),
                                      report_path=memory.job_id)
         except Exception:  # noqa: BLE001
             pass
-    render_workflow_pdf(memory, company_id, run_id, report_title=report_title,
-                        period_label=period_label, period_prefix=period_prefix)
+    if error is not None:
+        memory.set_error(error)
+        return
+    render_pdf()
+    memory.set_final_report(final)
+
+
+def finish_workflow_run(memory, company_id, run_id, status, *, final=None, error=None,
+                        cost_yuan=0.0, report_title, period_label=None,
+                        period_prefix="期间："):
+    """close_run with the linear workflows' branded PDF — the shared finish tail of every
+    linear workflow. Costs include received council and judge usage."""
+    close_run(memory, run_id, status,
+              lambda: render_workflow_pdf(memory, company_id, run_id,
+                                          report_title=report_title,
+                                          period_label=period_label,
+                                          period_prefix=period_prefix),
+              final=final, error=error, cost_yuan=cost_yuan)
 
 
 def save_coverage(memory, company_id, run_id, source_kind, result):

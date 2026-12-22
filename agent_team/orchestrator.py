@@ -19,7 +19,8 @@ import os
 import re
 from datetime import datetime
 
-from . import config, crypto, industry_packs, metrics_store, trends, verification
+from . import (config, crypto, industry_packs, metrics_store, trends, verification,
+               workflow_chassis)
 from .base_agent import Agent
 from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
@@ -191,13 +192,11 @@ class Orchestrator:
                             type="thinking")
             final = self._synthesize()
             final = self._apply_verification_trail(final)
-            self.memory.set_final_report(final)
             self.memory.log("ceo", "Final deliverable is ready.", type="success")
-            self._finish_run(RUN_SUCCEEDED)
+            self._finish_run(RUN_SUCCEEDED, final=final)
         except Exception as e:
-            self.memory.set_error(f"{type(e).__name__}: {e}")
             self.memory.log("ceo", f"The run stopped due to an error: {e}", type="error")
-            self._finish_run(RUN_FAILED)
+            self._finish_run(RUN_FAILED, error=f"{type(e).__name__}: {e}")
             raise
 
     # ----------------------------------------------------------------------
@@ -357,21 +356,11 @@ class Orchestrator:
             type="info",
         )
 
-    def _finish_run(self, status):
-        """Record this run's final status, ¥ cost, and report id in the brain,
-        then render the branded PDF. Both steps are best-effort — bookkeeping or
-        PDF trouble must never fail the run."""
-        if not self.run_id:
-            return
-        try:
-            metrics_store.finish_run(
-                self.run_id, status,
-                total_cost_yuan=round(self._run_cost, 6),
-                report_path=self.memory.job_id,
-            )
-        except Exception:
-            pass  # bookkeeping must never fail the run
-        self._render_report_pdf()
+    def _finish_run(self, status, final=None, error=None):
+        """Record this run's final status, ¥ cost, and report id in the brain, render
+        the branded PDF, then mark the job done or failed (workflow_chassis.close_run)."""
+        workflow_chassis.close_run(self.memory, self.run_id, status, self._render_report_pdf,
+                                   final=final, error=error, cost_yuan=self._run_cost)
 
     def _render_report_pdf(self):
         """Render the final report markdown into a branded, CJK-correct PDF at

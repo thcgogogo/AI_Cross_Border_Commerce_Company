@@ -255,17 +255,14 @@ class CrossBorderRunner:
             final = render_report(self.kind, result) + self._review(result)
             self.memory.set_sources(result.get("source_rows") or [], "ok")
             self._persist(result)
-            self.memory.set_final_report(final)        # flips memory status -> done
             self.memory.log("ceo", f"{cfg['report_title']}已生成。", type="success")
-            self._finish_run(RUN_SUCCEEDED)
+            self._finish_run(RUN_SUCCEEDED, final=final)
         except ValueError as e:
-            self.memory.set_error(str(e))
             self.memory.log("ceo", f"核验未能完成：{e}", type="error")
-            self._finish_run(RUN_FAILED)
+            self._finish_run(RUN_FAILED, error=str(e))
         except Exception as e:
-            self.memory.set_error(f"{type(e).__name__}: {e}")
             self.memory.log("ceo", f"核验中断：{e}", type="error")
-            self._finish_run(RUN_FAILED)
+            self._finish_run(RUN_FAILED, error=f"{type(e).__name__}: {e}")
             raise
 
     def _persist(self, result):
@@ -284,9 +281,10 @@ class CrossBorderRunner:
         workflow_chassis.ingest_items(self.memory, self.company_id, self.run_id,
                                       self.kind, result, account_id=self.account_id)
 
-    def _finish_run(self, status):
+    def _finish_run(self, status, final=None, error=None):
         # record the run + render the branded PDF (the shared linear-workflow finish tail).
         cfg = REGISTRY[self.kind]
         workflow_chassis.finish_workflow_run(
-            self.memory, self.company_id, self.run_id, status, cost_yuan=self._run_cost,
-            report_title=cfg["report_title"], period_label=self.period_label)
+            self.memory, self.company_id, self.run_id, status, final=final, error=error,
+            cost_yuan=self._run_cost, report_title=cfg["report_title"],
+            period_label=self.period_label)
