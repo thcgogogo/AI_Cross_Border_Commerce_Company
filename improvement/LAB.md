@@ -180,8 +180,12 @@ defects. Both are fixed, and all 18 pass:
 - `late_file`: an older file uploaded after newer ones listed a problem that the
   newer files already showed was fixed.
 
-The papers in these months arrive after fixed delays.
-[test_file_edges.py](../tests/test_file_edges.py) covers delays that vary.
+The papers in these months arrive after fixed delays, and the answer key accepts an
+order whose papers are still on their way whether it is listed or not. So the months
+did not show a third problem: every such order was listed at once. With 10 orders a
+day and payments after 1–14 days, that was about 75 open items in a month with nothing
+wrong. This is fixed too. [test_file_edges.py](../tests/test_file_edges.py) covers it,
+with delays that vary.
 
 ## Interpreting results
 

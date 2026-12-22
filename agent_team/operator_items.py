@@ -16,7 +16,9 @@ append-only `operator_item_events` history:
     file cut off part-way), ignore an older file uploaded after a newer one, and skip a
     file uploaded twice;
   - a paper whose order was placed before the orders file is not a missing order
-    (`_beyond_the_orders_file`);
+    (`_beyond_the_orders_file`), and an order whose papers may still be on their way is not
+    listed until they are later than usual, or until no later file can show them
+    (`_left_waiting`);
   - the seller's decide / snooze / confirm / reject / undo, and the ranking the morning
     page uses.
 
@@ -67,9 +69,9 @@ _WORKLISTS = {"settlement": (SettlementException, "settlement_exceptions"),
               "ar": (ARFlag, "ar_flags")}
 _WORKLISTS.update({k: (CrossBorderFlag, "crossborder_flags") for k in CROSSBORDER_KINDS})
 
-# How many earlier 三流合一 uploads are asked whether they held an order. More than one, so
-# a cut-off or wrong file among them does not lose the answer.
-_EARLIER_ORDER_FILES = 3
+# How many other 三流合一 uploads are asked about an order this one cannot judge. More than
+# one, so a cut-off or wrong file among them does not lose the answer.
+_EARLIER_FILES = 3
 
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0")
@@ -293,6 +295,8 @@ def _sightings(source_kind, exceptions, scope, row_refs):
                 "row_ref": row_refs[i] if i < len(row_refs) else None,
                 # 三流合一 only: set when the ref has no row in the orders file
                 "order": exc.get("order"), "orders_from": _date(exc.get("orders_from")),
+                # 三流合一 only: the kinds of paper missing, and whether they may still come
+                "missing": set(exc.get("missing") or ()), "waiting": bool(exc.get("waiting")),
             }
         else:
             cur["amount"] += amount
@@ -376,18 +380,35 @@ def _cutoff_flags(previous, coverage):
     return flags
 
 
-def _newer_windows(previous, source_kind, end, today):
-    """[(kind, start, end)] of the earlier uploads whose files reach past `end`: when there
-    is one, this run's files are older and were uploaded late. A window past `today` comes
-    from a mistyped date and proves nothing."""
+def _windows(previous, source_kind, today):
+    """[(end, run_id, kind, start)] of the earlier uploads, by the date their files reach.
+    A window past `today` comes from a mistyped date and proves nothing."""
     runs = {}
     for r in previous:
         runs.setdefault(r.run_id, []).append(r)
-    windows = [run_window(source_kind, {
-        "kind": rows[0].coverage_kind, "as_of": rows[0].as_of,
-        "files": [{"date_from": r.date_from, "date_to": r.date_to} for r in rows]})
-        for rows in runs.values()]
-    return [w for w in windows if end is not None and w[2] is not None and end < w[2] <= today]
+    windows = []
+    for run_id, rows in runs.items():
+        kind, start, end = run_window(source_kind, {
+            "kind": rows[0].coverage_kind, "as_of": rows[0].as_of,
+            "files": [{"date_from": r.date_from, "date_to": r.date_to} for r in rows]})
+        if end is not None and end <= today:
+            windows.append((end, run_id, kind, start))
+    return sorted(windows, key=lambda w: w[:2])
+
+
+def _crossborder_results(s, company_id, run_ids):
+    """The stored 跨境 engine results of these runs, oldest first."""
+    results = []
+    if run_ids:
+        for row in (s.query(CrossBorderReport)
+                    .filter(CrossBorderReport.company_id == company_id,
+                            CrossBorderReport.run_id.in_(run_ids))
+                    .order_by(CrossBorderReport.run_id.asc()).all()):
+            try:
+                results.append(json.loads(row.summary_json or "{}"))
+            except ValueError:
+                continue
+    return results
 
 
 def _earlier_orders(s, company_id, previous, orders_from):
@@ -402,19 +423,10 @@ def _earlier_orders(s, company_id, previous, orders_from):
     before = orders_from - timedelta(days=1)
     reach = sorted((-min(hi, before).toordinal(), lo, run_id)
                    for run_id, (lo, hi) in spans.items() if lo <= before)
-    run_ids = [run_id for _, _, run_id in reach[:_EARLIER_ORDER_FILES]]
     found = {}
-    if not run_ids:
-        return found
-    for row in (s.query(CrossBorderReport)
-                .filter(CrossBorderReport.company_id == company_id,
-                        CrossBorderReport.run_id.in_(run_ids))
-                .order_by(CrossBorderReport.run_id.asc()).all()):
-        try:
-            orders = json.loads(row.summary_json or "{}").get("orders") or []
-        except ValueError:
-            continue
-        found.update({o["ref"][:128]: _date(o["date"]) for o in orders})
+    for result in _crossborder_results(
+            s, company_id, [run_id for _, _, run_id in reach[:_EARLIER_FILES]]):
+        found.update({o["ref"][:128]: _date(o["date"]) for o in result.get("orders") or []})
     return found
 
 
@@ -442,6 +454,36 @@ def _beyond_the_orders_file(s, company_id, previous, sightings, items, start):
                     else sight["order"] == "maybe_earlier"):
                 beyond.add(key)
     return beyond
+
+
+def _papers_came(sight, others):
+    """Are the papers this order was waiting for in a file that starts after the order?
+    There the ref has no order row, and its 缺流 names the kinds of paper still missing."""
+    return any(o["ref"] == sight["ref"] and o["orders_from"] and not sight["missing"] & o["missing"]
+               for o in others)
+
+
+def _stored_sightings(s, company_id, run_ids):
+    """The 三流合一 sightings of these earlier runs, as [(key, sighting)]."""
+    return [pair for result in _crossborder_results(s, company_id, run_ids)
+            for pair in _sightings("threeflow", result.get("exceptions") or [], "", []).items()]
+
+
+def _left_waiting(s, company_id, windows, sightings, reach, start):
+    """{key: sighting} of orders an earlier upload left waiting for their papers and no
+    upload since has reached: no file will judge them, so they are raised now. Files that
+    overlap by more than the usual delay never leave any. It looks back a few uploads,
+    since one that looks cut off raises nothing."""
+    left, since = {}, list(sightings.values())
+    for _, run_id, _, earlier_start in reversed(
+            [w for w in windows if reach is not None and w[0] <= reach][-_EARLIER_FILES:]):
+        found = _stored_sightings(s, company_id, [run_id])
+        left.update((key, sight) for key, sight in found
+                    if sight["waiting"] and sight["event_date"] and start
+                    and sight["event_date"] < start and not _papers_came(sight, since))
+        since += [sight for _, sight in found]
+        start = min(filter(None, (start, earlier_start)), default=None)
+    return left
 
 
 # ---------------------------------------------------------------------------
@@ -561,8 +603,9 @@ def ingest_run(company_id, run_id, source_kind, result, *, account_id=None, scop
     twice. Returns an outcome dict: status (ingested | already_ingested | same_file |
     skipped) and counts: new, seen, changed, reopened, closed, held, out_of_window,
     unproven (problems outside the run's window or older than its orders file, not
-    created), older (what an older file uploaded late could not change or add), plus the
-    cut-off `flags` and `same_as_run`."""
+    created), waiting (orders whose papers may still be on their way, not created), older
+    (what an older file uploaded late could not change or add), plus the cut-off `flags`
+    and `same_as_run`."""
     if not company_id or not run_id or not result:
         return {"status": "skipped"}
     if source_kind not in ITEM_SOURCES:
@@ -596,7 +639,7 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
     out = {"status": "ingested", "source_kind": source_kind, "run_id": run_id,
            "window": [_iso(start), _iso(end)], "new": 0, "seen": 0, "changed": 0,
            "reopened": 0, "closed": 0, "held": 0, "out_of_window": 0, "unproven": 0,
-           "older": 0, "flags": [], "same_as_run": None}
+           "waiting": 0, "older": 0, "flags": [], "same_as_run": None}
     with db.session_scope() as s:
         if (s.query(OperatorItemEvent.id)
                 .filter_by(company_id=company_id, run_id=run_id).first()) is not None:
@@ -620,10 +663,44 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
         sightings = _sightings(source_kind, exceptions, scope,
                                _row_refs(s, company_id, run_id, source_kind, len(exceptions)))
         growth = config.operator_snooze_growth()
-        newer = _newer_windows(previous, source_kind, reach, today)
+        windows = _windows(previous, source_kind, today)
+        newer = [w for w in windows if reach is not None and w[0] > reach]
+        left = ({k: v for k, v in _left_waiting(s, company_id, windows, sightings, reach,
+                                                start).items() if k not in items}
+                if source_kind == "threeflow" and not newer and not flags else {})
         for key in _beyond_the_orders_file(s, company_id, previous, sightings, items, start):
             del sightings[key]
             out["unproven"] += 1
+        waiting = [k for k, v in sightings.items() if v["waiting"] and k not in items]
+        if waiting and newer:   # an old file: the papers may be in the files uploaded since
+            since = [sight for _, sight in _stored_sightings(
+                s, company_id, [w[1] for w in newer[:_EARLIER_FILES]])]
+            waiting = [k for k in waiting if _papers_came(sightings[k], since)]
+        for key in waiting:
+            del sightings[key]
+            out["older" if newer else "waiting"] += 1
+
+        def create(key, sight, *, too_old=None):
+            """A new item, open, or out of window when it is `too_old` (the reason)."""
+            item = OperatorItem(
+                company_id=company_id, account_id=account_id, source_kind=source_kind,
+                item_key=key, key_strength=sight["strength"], cause=sight["cause"],
+                ref=sight["ref"] or None, severity=sight["severity"],
+                event_date=sight["event_date"], deadline=sight["deadline"],
+                amount_first=sight["amount"], amount_now=sight["amount"],
+                currency=sight["currency"], state=ITEM_OUT_OF_WINDOW if too_old else ITEM_OPEN,
+                first_seen_run_id=run_id, last_seen_run_id=run_id,
+                first_seen_at=now, last_seen_at=now, last_covered_to=reach,
+                latest_row_ref=sight["row_ref"])
+            s.add(item)
+            s.flush()
+            items[key] = item
+            _event(s, item, EV_NEW, run_id=run_id, amount=sight["amount"], now=now)
+            out["new"] += 1
+            if too_old:
+                _event(s, item, EV_OUT, run_id=run_id, amount=item.amount_now, now=now,
+                       note=too_old)
+                out["out_of_window"] += 1
 
         for key, sight in sightings.items():
             weak = sight["strength"] == ITEM_KEY_WEAK
@@ -646,29 +723,13 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
                 continue
             if newer and (weak or d is None or any(
                     k == COVERAGE_COMPLETE or n_start <= d <= n_end
-                    for k, n_start, n_end in newer)):
+                    for n_end, _, k, n_start in newer)):
                 out["older"] += 1   # a newer file covers it and does not have it: solved
                 continue
-            item = OperatorItem(
-                company_id=company_id, account_id=account_id, source_kind=source_kind,
-                item_key=key, key_strength=sight["strength"], cause=sight["cause"],
-                ref=sight["ref"] or None, severity=sight["severity"],
-                event_date=sight["event_date"], deadline=sight["deadline"],
-                amount_first=sight["amount"], amount_now=sight["amount"],
-                currency=sight["currency"], state=ITEM_OPEN,
-                first_seen_run_id=run_id, last_seen_run_id=run_id,
-                first_seen_at=now, last_seen_at=now, last_covered_to=reach,
-                latest_row_ref=sight["row_ref"])
-            s.add(item)
-            s.flush()
-            items[key] = item
-            _event(s, item, EV_NEW, run_id=run_id, amount=sight["amount"], now=now)
-            out["new"] += 1
-            if newer:       # an old month uploaded late: older than the newer files reach
-                item.state = ITEM_OUT_OF_WINDOW
-                _event(s, item, EV_OUT, run_id=run_id, amount=item.amount_now, now=now,
-                       note="早于更新的文件的覆盖范围")
-                out["out_of_window"] += 1
+            # With newer files, an old month uploaded late: older than they reach.
+            create(key, sight, too_old="早于更新的文件的覆盖范围" if newer else None)
+        for key, sight in left.items():
+            create(key, sight, too_old="订单已早于本次文件的起始日期，仍未见到所缺单证")
 
         if end is None:
             return out
@@ -744,6 +805,8 @@ def describe(outcome):
               ("seen", "仍未解决"), ("closed", "已由数据确认解决"),
               ("out_of_window", "超出本次文件覆盖范围")) if outcome.get(k)]
     line = ("持续跟踪：" + "，".join(parts) + "。") if parts else ""
+    if outcome.get("waiting"):
+        line += f"另有 {outcome['waiting']} 笔订单的单证可能仍在路上，暂未列入。"
     if outcome.get("held"):
         line += (f"另有 {outcome['held']} 项看起来已解决，但本次上传可能不完整，"
                  "已暂缓关闭，等你确认。")

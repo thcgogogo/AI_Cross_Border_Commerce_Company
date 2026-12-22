@@ -144,7 +144,10 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   complete lists); suspicious closures are held for the seller. Files are cut by their
   own dates and arrive in any order, so a paper or payout whose order predates the file
   is not a problem (三流合一 `order` / `orders_from`, 对账 `更早订单到账`), and an older file
-  uploaded late creates nothing a newer one covers. Thresholds are
+  uploaded late creates nothing a newer one covers. An order whose papers may still be on
+  their way (三流合一 `waiting`: within the delay 95% of the file's orders took) is not listed
+  until it is later than that, or until the files leave it behind. 退税 `收汇缺失` has no
+  such wait yet. Thresholds are
   `config.operator_*` env knobs. The **今日** page (`/today`: `operator_today.build`,
   `/api/today*`, `views/today.js`) ranks them and acts on them with the same classify
   functions the old worklists use; a classify on an old worklist page decides the item too

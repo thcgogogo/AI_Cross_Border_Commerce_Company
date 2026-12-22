@@ -1,8 +1,9 @@
 """Platforms and banks cut each file by its own dates, and files arrive in any order.
 
 The first days of an export hold payouts and papers for orders placed before it, so a
-missing counterpart there is not a problem (对账 residual, 三流合一 缺流). An older file
-uploaded after newer ones says nothing about what the newer ones already cover.
+missing counterpart there is not a problem (对账 residual, 三流合一 缺流). The last days hold
+orders whose papers are still on their way. An older file uploaded after newer ones says
+nothing about what the newer ones already cover.
 Found by the Company Lab months `file_edges` and `late_file`; the delays here vary, which
 the Lab's do not. Hermetic: no network, no model calls.
 """
@@ -237,7 +238,141 @@ def test_no_orders_file_still_reports_every_missing_order(cid):
 
 
 # ---------------------------------------------------------------------------
-# 3. An older file uploaded after newer ones
+# 3. 三流合一: papers still on their way at the end of the files
+# ---------------------------------------------------------------------------
+def missing(result):
+    return {e["ref"]: e for e in result["exceptions"] if e["cause"] == "缺流"}
+
+
+def test_the_engine_says_which_papers_may_still_be_on_their_way():
+    orders = {f"T{n}": trade(n) for n in range(1, 31)}
+    orders["OVERDUE"] = trade(20, receipts=None)
+    orders["HALF"] = trade(29, invoices=None, receipts=9)     # the invoice is late, the money is not
+    found = missing(threeflow_engine.check_records(papers(orders, 1, 30)))
+    waiting = {ref for ref, e in found.items() if e.get("waiting")}
+    assert waiting == {"T29", "T30"} and set(found) == waiting | {"OVERDUE", "HALF"}
+    assert "可能仍在路上" in found["T30"]["detail"]
+    assert "可能仍在路上" not in found["OVERDUE"]["detail"]
+
+
+def test_one_very_late_payment_does_not_stretch_the_usual_delay():
+    orders = {f"T{n}": trade(n) for n in range(1, 31)}
+    orders["T2"] = trade(2, receipts=25)
+    orders["OVERDUE"] = trade(20, receipts=None)
+    found = missing(threeflow_engine.check_records(papers(orders, 1, 30)))
+    assert not found["OVERDUE"].get("waiting") and found["T30"]["waiting"]
+
+
+def test_one_very_late_payment_among_few_orders_does_not_either():
+    orders = {f"T{n}": trade(n) for n in range(1, 31, 4)}     # eight orders
+    orders["T5"] = trade(5, receipts=24)
+    orders["OVERDUE"] = trade(20, receipts=None)
+    found = missing(threeflow_engine.check_records(papers(orders, 1, 30)))
+    assert not found["OVERDUE"].get("waiting") and found["T29"]["waiting"]
+
+
+def test_payments_that_stop_altogether_are_noticed():
+    """The payments file then ends early, which must not read as "not due yet"."""
+    orders = {f"T{n}": trade(n, receipts=2 if n <= 10 else None) for n in range(1, 31)}
+    found = missing(threeflow_engine.check_records(papers(orders, 1, 30)))
+    assert {ref for ref, e in found.items() if not e.get("waiting")} == \
+        {f"T{n}" for n in range(11, 29)}
+
+
+def test_days_without_orders_still_count():
+    orders = {f"T{n}": trade(n) for n in range(1, 21)}        # no sales after day 20
+    orders["OVERDUE"] = trade(20, receipts=None)
+    found = missing(threeflow_engine.check_records(papers(orders, 1, 30)))
+    assert set(found) == {"OVERDUE"} and not found["OVERDUE"].get("waiting")
+
+
+def test_a_kind_of_paper_that_was_not_uploaded_is_not_on_its_way():
+    files = papers({f"T{n}": trade(n, 0, 0, 0) for n in range(1, 11)}, 1, 10)
+    files["receipts"] = []
+    found = missing(threeflow_engine.check_records(files))
+    assert len(found) == 10 and not any(e.get("waiting") for e in found.values())
+
+
+@pytest.mark.parametrize("every", (1, 7))
+def test_a_busy_clean_month_neither_lists_nor_asks(cid, every):
+    """Three orders a day, money after 1-14 days. Only an order later than nearly all the
+    others may show up; none pile up behind the mass-closure question."""
+    r = random.Random(5)
+    orders = {f"T{n}.{i}": trade(n, r.randint(0, 3), r.randint(0, 3), r.randint(1, 14))
+              for n in range(-60, 61) for i in range(3)}
+    for end in range(1, 31, every):
+        out = upload(cid, orders, end)
+        states = [it["state"] for it in items(cid).values()]
+        assert states.count("open") <= 3 and "held" not in states, end
+        assert out["waiting"] >= 5
+        assert "可能仍在路上" in operator_items.describe(out)
+
+
+@pytest.mark.parametrize("every", (1, 7))
+def test_a_paper_that_never_comes_is_listed_once_it_is_later_than_usual(cid, every):
+    orders = {f"T{n}": trade(n) for n in range(-60, 61)}      # money after two days
+    orders["NEVER"] = trade(8, receipts=None)
+    for end in range(1, 31, every):
+        upload(cid, orders, end)
+        it = items(cid).get(("NEVER", "缺流"))
+        assert (it is not None) == (end >= 10), end
+        assert it is None or (it["state"], it["event_date"]) == ("open", iso(8))
+
+
+def test_a_listed_problem_stays_listed_when_payments_slow_down(cid):
+    orders = {f"T{n}": trade(n) for n in range(-60, 61)}
+    orders["NEVER"] = trade(8, receipts=None)
+    upload(cid, orders, 10)
+    assert items(cid)["NEVER", "缺流"]["state"] == "open"
+    slow = {ref: dict(o, receipts=o["day"] + 12) if ref != "NEVER" else o
+            for ref, o in orders.items()}
+    upload(cid, slow, 11)
+    assert items(cid)["NEVER", "缺流"]["state"] == "open"
+
+
+def test_an_order_that_leaves_the_files_while_waiting_is_not_lost(cid):
+    """Monthly files that do not overlap: the next one starts after the order."""
+    orders = {f"T{n}": trade(n) for n in range(1, 61)}        # T29, T30 are paid next month
+    orders["NEVER"] = trade(29, receipts=None)
+    assert upload(cid, orders, 30, start=1)["waiting"] == 3
+    assert items(cid) == {}
+    upload(cid, orders, 60, start=31)
+    never = items(cid)["NEVER", "缺流"]
+    assert (never["state"], never["event_date"]) == ("out_of_window", iso(29))
+    assert set(items(cid)) == {("NEVER", "缺流")}
+    upload(cid, orders, 62, start=33)                         # and it is raised only once
+    assert len(operator_items.item_history(cid, never["id"])) == 2
+
+
+def test_a_cut_off_file_in_between_does_not_lose_it_either(cid):
+    orders = {f"T{n}": trade(n) for n in range(1, 61)}
+    orders["NEVER"] = trade(29, receipts=None)
+    upload(cid, orders, 30, start=1)
+    few = {ref: o for ref, o in orders.items() if o["day"] in (30, 31, 57)}
+    assert upload(cid, few, 59, start=30)["flags"]
+    assert items(cid) == {}                                   # that file proves nothing
+    upload(cid, orders, 59, start=30)
+    assert {k: it["state"] for k, it in items(cid).items()} == {("NEVER", "缺流"): "out_of_window"}
+
+
+def test_an_order_whose_papers_an_overlapping_file_showed_is_not_raised_later(cid):
+    orders = {f"T{n}": trade(n) for n in range(1, 91)}
+    for start in (1, 15, 45):       # T29 and T30 wait in the first file, not in the second
+        upload(cid, orders, start + 29, start=start)
+    assert items(cid) == {}
+
+
+def test_a_late_old_file_does_not_wait(cid):
+    orders = {f"T{n}": trade(n) for n in range(1, 61)}
+    orders["NEVER"] = trade(29, receipts=None)
+    upload(cid, orders, 60, start=31)
+    upload(cid, orders, 30, start=1)                          # nothing later will judge it
+    # T29 and T30 have their papers in the newer file
+    assert {k: it["state"] for k, it in items(cid).items()} == {("NEVER", "缺流"): "out_of_window"}
+
+
+# ---------------------------------------------------------------------------
+# 4. An older file uploaded after newer ones
 # ---------------------------------------------------------------------------
 def ranged(refs, start, end, role="orders"):
     return {"exceptions": [{"ref": r, "cause": "缺流", "severity": "高", "amount": 100,
