@@ -13,7 +13,8 @@ Deterministic checks:
   1. 进项不足      Σ理论退税额 > Σ进项税额 → 可退税额 is input-VAT-constrained (退税额受限).
   2. 收汇缺失      an export whose `ref` has no settled 收汇/结汇 receipt — 收汇 is a
                    precondition for 退税; if no receipts file is supplied at all, ONE
-                   summary-level note is emitted instead of per-export spam.
+                   summary-level note is emitted instead of per-export spam. An export
+                   whose payment is not due yet is marked `waiting` (`_mark_not_due_yet`).
   3. 退税率缺失    an export row with no 退税率 fell back to the pack default rate.
   4. 进项税额为0   an input invoice carrying a 税率 but a 税额 of 0 (data-quality flag).
 
@@ -339,6 +340,24 @@ def _build_provenance(summary, bridge, *, input_from_upstream=False,
     return rows, facts
 
 
+def _mark_not_due_yet(result, normalized):
+    """Mark a 收汇缺失 as `waiting` while its payment could still arrive, at the delay from
+    customs to settlement measured in these files (coverage.may_still_arrive). An export
+    without a 订单号 never waits: no receipt can be matched to it. operator_items decides
+    what to list from the mark; the figures are unchanged."""
+    exports, receipts = normalized[ROLE_EXPORTS], normalized[ROLE_RECEIPTS]
+    placed, delays = coverage.follow_orders(
+        result, exports, {ROLE_RECEIPTS: [r for r in receipts if r["settled"] > _ZERO]})
+    newest = coverage.newest_date(*normalized.values())
+    for e in result["exceptions"]:
+        if e["cause"] != "收汇缺失" or e["ref"] not in placed:
+            continue
+        e["missing"] = [ROLE_RECEIPTS]
+        if coverage.may_still_arrive(placed[e["ref"]], newest, delays, e["missing"]):
+            e["waiting"] = True
+            e["detail"] += "。按本次文件中的常见时长，收汇可能仍在路上"
+
+
 def check_records(records_by_role, pack=None, *, period_label=None, context=None):
     """Normalize raw per-role records, then estimate the rebate. The testable seam:
     `records_by_role` = {role: [raw row dicts keyed by the source's headers]}."""
@@ -347,10 +366,12 @@ def check_records(records_by_role, pack=None, *, period_label=None, context=None
                   for role in _FIELDS}
     result = check(normalized, pack, period_label=period_label, context=context)
     # Exceptions are keyed by 订单号, 报关单号 or 发票号; the customs date wins.
-    return coverage.finish_range_result(
+    coverage.finish_range_result(
         result, normalized,
         role_order=(ROLE_EXPORTS, ROLE_INPUT_INVOICES, ROLE_RECEIPTS),
         ref_fields=("ref", "customs_no", "invoice_no"))
+    _mark_not_due_yet(result, normalized)
+    return result
 
 
 def run_rebate(files_by_role, pack=None, *, period_label=None, context=None):

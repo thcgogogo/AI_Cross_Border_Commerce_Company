@@ -26,6 +26,7 @@ from datetime import date, datetime
 KIND_RANGE = "range"
 KIND_COMPLETE = "complete"
 KINDS = (KIND_RANGE, KIND_COMPLETE)
+USUAL_SHARE = 0.95      # a paper is late once this share of its kind arrived in time
 
 
 def iso(d):
@@ -122,6 +123,53 @@ def finish_range_result(result, normalized, *, role_order, ref_fields,
     result["coverage"] = build(KIND_RANGE, [
         role_coverage(role, normalized.get(role), (date_field,)) for role in role_order])
     return result
+
+
+def follow_orders(result, orders, papers_by_role):
+    """Measure how papers follow their order in one upload (三流合一: customs, invoice,
+    receipt; 退税: the settled receipt of an export). Returns ({ref: order date},
+    {role: {ref: [days after the order, …]}}).
+
+    Also stores what a later upload needs to judge an order that has left the files:
+    `result["orders"]`, the dated orders, and `result["arrived"]`, {ref: [roles]} of the
+    papers whose order is not in these files."""
+    placed, refs, delays, arrived = {}, set(), {}, {}
+    for o in orders:
+        if o.get("ref"):
+            refs.add(o["ref"])
+            if o.get("date"):
+                placed.setdefault(o["ref"], o["date"])
+    for role, rows in papers_by_role.items():
+        for row in rows or []:
+            ref, d = row.get("ref"), row.get("date")
+            if ref and ref not in refs:
+                roles = arrived.setdefault(ref, [])
+                if role not in roles:
+                    roles.append(role)
+            elif d and ref in placed:
+                delays.setdefault(role, {}).setdefault(ref, []).append((d - placed[ref]).days)
+    result["orders"] = [{"ref": ref, "date": iso(d)} for ref, d in placed.items()]
+    result["arrived"] = arrived
+    return placed, delays
+
+
+def newest_date(*row_lists):
+    """The latest row date of a whole upload, or None. Waiting is counted up to it: when
+    payments stop altogether their own file stops too, and that must not read as early."""
+    return max((r["date"] for rows in row_lists for r in rows or [] if r.get("date")),
+               default=None)
+
+
+def may_still_arrive(ordered, newest, delays, roles):
+    """Could each of these kinds of paper still arrive for an order of that date, at the
+    usual delay for its kind? That is what USUAL_SHARE of the orders took, rounded down, so
+    that one very late or mistyped payment does not hide a missing one for weeks. A kind
+    that no order in the files has yet is missing, not on its way."""
+    for role in roles:
+        firsts = sorted(min(days) for days in delays.get(role, {}).values())
+        if not firsts or (newest - ordered).days >= firsts[int(USUAL_SHARE * (len(firsts) - 1))]:
+            return False
+    return True
 
 
 def read_files(files_by_role):

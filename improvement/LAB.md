@@ -184,8 +184,9 @@ The papers in these months arrive after fixed delays, and the answer key accepts
 order whose papers are still on their way whether it is listed or not. So the months
 did not show a third problem: every such order was listed at once. With 10 orders a
 day and payments after 1–14 days, that was about 75 open items in a month with nothing
-wrong. This is fixed too. [test_file_edges.py](../tests/test_file_edges.py) covers it,
-with delays that vary.
+wrong. This is fixed too, and so is the same problem with payments in 退税, which has
+no operator months. [test_file_edges.py](../tests/test_file_edges.py) covers both, with
+delays that vary.
 
 ## Interpreting results
 
