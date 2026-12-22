@@ -51,8 +51,10 @@ const goalLabel = (goal) => {
   return t ? t.label : "经营周报";
 };
 
-// 今日晨报 is set up on the 今日 page; here it can be paused or deleted like any job.
+// 今日晨报 and 自动收取文件 are set up on the 今日 page; here they can be paused or deleted
+// like any job.
 export const isDigest = (job) => job.engine_kind === "today_digest";
+export const isPickup = (job) => job.engine_kind === "file_pickup";
 const jobTypeLabel = (job) => (isDigest(job) ? "今日页摘要" : goalLabel(job.goal_template));
 
 const channelLabel = (c) => ({ email: "邮箱", wechat: "企业微信", service_account: "服务号" }[c] || c);
@@ -203,10 +205,13 @@ async function renderEditors(body, ctx) {
   function jobRowHTML(j) {
     const chans = (j.delivery_channels || []).map(channelLabel).join(" + ") || "未设置渠道";
     const next = j.next_run_at ? `<span class="sch-job-next">下次：${esc(fmtNextRun(j.next_run_at))}</span>` : `<span class="muted">已暂停</span>`;
+    const sub = isPickup(j)
+      ? `每 5 分钟看一次文件夹 · 只算数字，不发送 · ${j.active ? `<a href="/today" data-nav>在今日页查看</a>` : next}`
+      : `${esc(cronLabel(j.cron_expr))} · ${esc(jobTypeLabel(j))} · ${esc(chans)} · ${next}`;
     return `<div class="sch-job" data-id="${esc(j.id)}">
         <div class="sch-job-main">
           <div class="sch-job-name">${esc(j.name_cn)}</div>
-          <div class="sch-job-sub">${esc(cronLabel(j.cron_expr))} · ${esc(jobTypeLabel(j))} · ${esc(chans)} · ${next}</div>
+          <div class="sch-job-sub">${sub}</div>
         </div>
         <div class="sch-job-acts">
           <label class="toggle" title="${j.active ? "已启用" : "已暂停"}">

@@ -169,6 +169,10 @@ export const todayRejectHeld = (runId) =>
 // 今日晨报: the seller's setting {enabled, time, channels, next_run_at, last_deliveries, …}.
 export const getTodayDigest = () => getJSON("/api/today/digest");
 export const saveTodayDigest = (payload) => postJSON("/api/today/digest", payload);
+// 自动收取文件: {enabled, folder, checking, waiting, problems, recent, …}.
+export const getTodayPickup = () => getJSON("/api/today/pickup");
+export const saveTodayPickup = (enabled) => postJSON("/api/today/pickup", { enabled });
+export const checkTodayPickup = () => postJSON("/api/today/pickup/check");
 
 // ---- Fusion chat (sign-in required) ---------------------------------------------
 export const getFusionModels = () => getJSON("/api/fusion/models");

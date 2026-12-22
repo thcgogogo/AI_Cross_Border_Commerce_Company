@@ -36,7 +36,7 @@ function extLink(href, label, cls = "") {
 
 function navActions() {
   // Logged-in members skip 登录 — they get a direct way into the workspace.
-  if (state.account) return `<a class="lp-pill" href="/workflow" data-nav>进入工作台&nbsp;→</a>`;
+  if (state.account) return `<a class="lp-pill" href="/today" data-nav>进入工作台&nbsp;→</a>`;
   return `<button type="button" class="lp-login" id="lpLogin">登录</button>
         <a class="lp-pill" href="/fusion" data-nav>开始使用</a>`;
 }

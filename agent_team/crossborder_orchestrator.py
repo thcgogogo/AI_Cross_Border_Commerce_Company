@@ -179,7 +179,7 @@ class CrossBorderRunner:
     """Compute, optionally prioritize exceptions, render and persist one report."""
 
     def __init__(self, memory, kind, files_by_role, *, period_label=None,
-                 company_id=None, run_id=None, account_id=None):
+                 company_id=None, run_id=None, account_id=None, facts_only=False):
         self.memory = memory
         self.kind = kind
         self.files_by_role = files_by_role or {}
@@ -189,7 +189,7 @@ class CrossBorderRunner:
         self.account_id = account_id
         self._run_cost = 0.0
         self.review_router = None
-        if workflow_enabled(kind):
+        if workflow_enabled(kind) and not facts_only:
             self.review_router = workflow_router(kind, company_id, run_id, memory=memory,
                                                  cost_listener=self._tally)
         self.memory.set_company_id(company_id)
