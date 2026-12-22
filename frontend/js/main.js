@@ -278,7 +278,7 @@ async function boot() {
       // entry) takes the member into the product; a re-auth (session expired on a
       // protected page) re-renders in place so they keep their spot.
       const fromPublic = location.pathname === "/" || location.pathname === "/login";
-      if (fromPublic) navigate("/workflow", { replace: true });
+      if (fromPublic) navigate("/today", { replace: true });
       else render();
       const wantsDemo = new URLSearchParams(location.search).get("onboarding") === "demo";
       if (wantsDemo) onboarding.openOnboarding({ demo: true });

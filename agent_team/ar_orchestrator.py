@@ -42,7 +42,8 @@ DUNNING_HEADER = (
 class AROrchestrator:
     def __init__(self, memory, files_by_role, *, format_key=None, period_label=None,
                  llm=None, cost_listener=None,
-                 company_id=None, run_id=None, account_id=None):
+                 company_id=None, run_id=None, account_id=None, facts_only=False,
+                 saved_on=None):
         self.memory = memory
         self.files_by_role = files_by_role or {}
         self.format_key = format_key
@@ -52,6 +53,8 @@ class AROrchestrator:
         self.account_id = account_id
         self._run_cost = 0.0
         self._pack = None
+        self.facts_only = facts_only  # 自动收取文件: the engine's figures, no model at all
+        self.saved_on = saved_on    # the day the invoice list was saved, or None
 
         def _tally(model, input_tokens, output_tokens):
             try:
@@ -61,7 +64,9 @@ class AROrchestrator:
             if cost_listener:
                 cost_listener(model, input_tokens, output_tokens)
 
-        if llm is not None:
+        if facts_only:
+            self.llm = None
+        elif llm is not None:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
@@ -81,7 +86,8 @@ class AROrchestrator:
             final = self._write_report(result)
             self.memory.set_sources(result.get("source_rows") or [], "ok")
             self._persist(result)
-            self._draft_dunning(result)                 # best-effort 催收 tail (no send)
+            if not self.facts_only:
+                self._draft_dunning(result)             # best-effort 催收 tail (no send)
             self.memory.set_final_report(final)
             self.memory.log("ceo", "应收账款账龄报告已生成。", type="success")
             self._finish_run(RUN_SUCCEEDED, result)
@@ -127,7 +133,7 @@ class AROrchestrator:
         self.memory.log("ceo", "应收引擎正在核销回款、计算账龄并分级…", type="thinking")
         result = ar_aging_engine.run_ar_aging(
             self.files_by_role, pack, recon_totals=recon_totals, learned_rules=learned,
-            period_label=self.period_label)
+            period_label=self.period_label, saved_on=self.saved_on)
         s = result.get("summary", {})
         self.memory.log(
             "ceo",
@@ -141,7 +147,18 @@ class AROrchestrator:
         return result
 
     # ----------------------------------------------------------------------
+    @staticmethod
+    def _bridge_banner(result):
+        bridge = result.get("bridge", {})
+        if bridge.get("ok", True):
+            return ""
+        return (f"## ⚠️ 应收核算未平\n\n本期『应收账款总额』与『已核销 + 未结』相差 "
+                f"¥{bridge.get('imbalance', 0):,.2f}，请人工复核数据源。\n\n")
+
     def _write_report(self, result):
+        if self.facts_only:
+            return (self._bridge_banner(result) + self._fallback_body(result)
+                    + "\n\n" + workflow_chassis.FACTS_ONLY_NOTE)
         cfg = config.ar_writer()
         user = self._writer_prompt(result)
         if getattr(self.llm, "fusion_enabled", False):
@@ -156,12 +173,7 @@ class AROrchestrator:
             self.memory.log("ceo", f"报告撰写改用系统结果直接生成（{e}）。", type="info")
             prose = self._fallback_body(result)
 
-        bridge = result.get("bridge", {})
-        banner = ""
-        if not bridge.get("ok", True):
-            banner = (f"## ⚠️ 应收核算未平\n\n本期『应收账款总额』与『已核销 + 未结』相差 "
-                      f"¥{bridge.get('imbalance', 0):,.2f}，请人工复核数据源。\n\n")
-
+        banner = self._bridge_banner(result)
         warning = ""
         try:
             audit = verification.audit_report_result(

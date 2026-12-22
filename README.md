@@ -105,6 +105,7 @@ Everything is optional except one model key. The full list with comments is in
 | `SIGNUP_ALLOWED_EMAILS` | Who may sign up after the owner |
 | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, … | Email delivery of scheduled reports |
 | `MI_ENABLED=1`, `MI_SEARCH_API_KEY` | Turn on the daily 市场情报 report (博查 web search) |
+| `PICKUP_DIR` | Where the 今日 page's 自动收取文件 looks for your exports (default: `data/pickup`) |
 | `FERNET_KEYS` | Encrypt uploads, PDFs and Fusion chats at rest |
 | `PHONE_VERIFICATION=1` | SMS codes for sign-up and password reset (off by default) |
 

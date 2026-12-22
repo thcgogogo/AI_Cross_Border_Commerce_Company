@@ -191,18 +191,20 @@ def get_or_create_company(account_email, company_name=None, industry=None):
         return company.id
 
 
-def create_run(company_id, goal_text, kind=RUN_KIND_REPORT):
+def create_run(company_id, goal_text, kind=RUN_KIND_REPORT, report_path=None):
     """Open a runs row (status=running) and return its id, or None if no company.
 
     `kind` separates report runs from the 历史数据导入 back-fill (kind="import"),
-    which must not show up as dead rows in 历史报告 (Phase 6 B1)."""
+    which must not show up as dead rows in 历史报告 (Phase 6 B1). `report_path` (the job id,
+    normally stored when the run finishes) can be given now, so an interrupted run still
+    says which job it was."""
     if not company_id:
         return None
     if kind not in RUN_KINDS:
         kind = RUN_KIND_REPORT
     with db.session_scope() as s:
         run = Run(company_id=company_id, goal_text=goal_text or "", status="running",
-                  kind=kind)
+                  kind=kind, report_path=report_path)
         s.add(run)
         s.flush()
         return run.id

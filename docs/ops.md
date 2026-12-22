@@ -21,7 +21,7 @@ client →│  nginx  │ →   │ app (gunicorn) │ →   │ postgres:16│
 - **app** — serves the website + API; runs `alembic upgrade head` on start
   (`RUN_MIGRATIONS=1`). It is the *only* migrator.
 - **scheduler** — a separate process running the 定时任务 cron engine (weekly reports, the
-  今日晨报, the daily 市场情报 collection, the 现金位置 cadence, the nightly attachment
+  今日晨报, 自动收取文件, the daily 市场情报 collection, the 现金位置 cadence, the nightly attachment
   clean-up). On start it logs the jobs it loaded, by id. It writes a liveness heartbeat
   every minute and guards every job with a Postgres advisory lock, so a job can never
   fire twice even during a rolling deploy.
@@ -73,6 +73,31 @@ a `443` server block + certs to `nginx.conf`.
 > and workflow-writer calls run on DeepSeek. On a reused data volume, clear stale
 > Claude entries in `memory_store/model_overrides.json` so the preset governs (a saved
 > per-agent choice wins over it).
+
+### 自动收取文件 in Docker (optional)
+
+The folder shown on the 今日 page is inside the container. To drop exports into a folder
+on the host instead, mount one into **both** `app` and `scheduler`. Create
+`docker-compose.override.yml`:
+
+```yaml
+services:
+  app:
+    environment: {PICKUP_DIR: /app/pickup}
+    volumes: ["./pickup:/app/pickup"]
+  scheduler:
+    environment: {PICKUP_DIR: /app/pickup}
+    volumes: ["./pickup:/app/pickup"]
+```
+
+```bash
+mkdir -p pickup && sudo chown 10001 pickup   # the containers run as uid 10001
+docker compose up -d
+```
+
+Turn it on on the 今日 page, then put files in `pickup/<the number shown there>/`. The app
+only reads them; it needs write access just once, to create that numbered folder. The files
+must be readable by uid 10001.
 
 ### Upgrading an existing install
 

@@ -189,6 +189,13 @@ def data_path(env_name, default_rel):
     return os.path.abspath(_env(env_name) or os.path.join(PROJECT_ROOT, default_rel))
 
 
+def pickup_dir():
+    """Where 自动收取文件 keeps each account's folder (<this>/<company id>/): $PICKUP_DIR,
+    else DATA_DIR/pickup."""
+    return (os.path.abspath(os.path.expanduser(_env("PICKUP_DIR")))
+            if _env("PICKUP_DIR") else os.path.join(data_path("DATA_DIR", "data"), "pickup"))
+
+
 def database_url():
     """The SQLAlchemy URL for the company-brain DB, or None to use the local
     SQLite default (db.py falls back when this is None). Set DATABASE_URL to a
