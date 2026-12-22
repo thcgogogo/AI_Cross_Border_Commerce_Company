@@ -19,6 +19,9 @@ append-only `operator_item_events` history:
     (`_beyond_the_orders_file`), and an order whose papers may still be on their way is not
     listed until they are later than usual, or until no later file can show them
     (`_left_waiting`);
+  - an order whose missing papers turn up after it has left the files is closed by them
+    (`_papers_came`), and an upload without the file that would show a 退税 problem never
+    closes it (`_shown`);
   - the seller's decide / snooze / confirm / reject / undo, and the ranking the morning
     page uses.
 
@@ -33,7 +36,7 @@ from decimal import Decimal, InvalidOperation
 
 from sqlalchemy.exc import IntegrityError
 
-from . import config, db
+from . import config, db, rebate_engine
 from .models import (COVERAGE_COMPLETE, COVERAGE_KINDS, COVERAGE_RANGE, ITEM_CLOSED_BY_DATA,
                      ITEM_DECIDED, ITEM_HELD, ITEM_KEY_STRONG, ITEM_KEY_WEAK, ITEM_OPEN,
                      ITEM_OUT_OF_WINDOW, ITEM_SNOOZED, ITEM_STATES, ARFlag, CashPositionReport,
@@ -303,6 +306,8 @@ def _sightings(source_kind, exceptions, scope, row_refs):
             cur["count"] += 1
             if event_date and (cur["event_date"] is None or event_date < cur["event_date"]):
                 cur["event_date"] = event_date
+            if deadline and (cur["deadline"] is None or deadline < cur["deadline"]):
+                cur["deadline"] = deadline
     return out
 
 
@@ -459,6 +464,12 @@ def _beyond_the_orders_file(s, company_id, previous, sightings, items, start):
     return beyond
 
 
+def _shown(source_kind, item, roles):
+    """Could an upload with these files show this problem at all? 退税 runs without its 收汇
+    file, and then no export is listed as unpaid, which does not mean it was paid."""
+    return source_kind != "rebate" or rebate_engine.SHOWN_BY.get(item.cause, set()) <= roles
+
+
 def _held(result):
     """What one 三流合一 or 退税 upload held: ({ref: date} of its orders or exports,
     {ref: kinds of paper} that came for orders its files do not have)."""
@@ -492,6 +503,31 @@ def _left_waiting(s, company_id, source_kind, result, windows, reach):
                 and not _answered(sight, since))
             since.append(_held(stored))
     return left
+
+
+def _papers_came(s, company_id, source_kind, previous, result, items):
+    """Those of `items` whose missing papers are in this upload, although their order is too
+    old to be in it. What an item was missing is read from the upload that last listed it
+    (or, for an order left waiting, one of the few before that)."""
+    papers = _held(result)[1]
+    earlier = sorted({r.run_id for r in previous})
+    listed, came = {}, []
+    for item in items:
+        if item.ref not in papers:
+            continue
+        seen = [r for r in earlier if r <= (item.last_seen_run_id or 0)]
+        for run_id in reversed(seen[-1 - _EARLIER_FILES:]):
+            if run_id not in listed:
+                listed[run_id] = {}
+                for stored in _crossborder_results(s, company_id, [run_id]):
+                    listed[run_id] = _sightings(source_kind, stored.get("exceptions") or [],
+                                                "", [])
+            sight = listed[run_id].get(item.item_key)
+            if sight is not None:
+                if sight["missing"] and sight["missing"] <= papers[item.ref]:
+                    came.append(item)
+                break
+    return came
 
 
 # ---------------------------------------------------------------------------
@@ -685,6 +721,9 @@ def _ingest(company_id, run_id, source_kind, result, exceptions, coverage, *, ac
             since = [_held(r) for r in _crossborder_results(
                 s, company_id, [w[1] for w in newer[:_EARLIER_FILES]])]
             waiting = [k for k in waiting if _answered(sightings[k], since)]
+        else:                   # a deadline near the end of the files does not wait
+            waiting = [k for k in waiting
+                       if not is_due(source_kind, sightings[k]["deadline"], reach or today)]
         for key in waiting:
             del sightings[key]
             out["older" if newer else "waiting"] += 1
@@ -740,8 +779,18 @@ def _ingest(company_id, run_id, source_kind, result, exceptions, coverage, *, ac
         for key, sight in left.items():
             create(key, sight, too_old="已早于本次文件的起始日期，仍未见到所缺的单证或收汇")
 
+        if source_kind in CROSSBORDER_KINDS:
+            for item in _papers_came(s, company_id, source_kind, previous, result, [
+                    it for it in items.values()
+                    if it.item_key not in sightings and it.state != ITEM_CLOSED_BY_DATA
+                    and _speaks_after(it, reach, run_id)]):
+                _close(s, item, run_id=run_id, end=reach, now=now,
+                       note=f"第 {run_id} 次上传的文件里已有所缺的单证或收汇")
+                out["closed"] += 1
+
         if end is None:
             return out
+        roles = {f.get("role") for f in coverage.get("files") or []}
         candidates, leaving = [], []
         for item in items.values():
             if (item.item_key in sightings or item.state == ITEM_CLOSED_BY_DATA
@@ -756,7 +805,8 @@ def _ingest(company_id, run_id, source_kind, result, exceptions, coverage, *, ac
             if d is None or start is None:
                 continue        # cannot be placed in time: only the seller closes it
             if start <= d <= end:
-                candidates.append(item)
+                if _shown(source_kind, item, roles):
+                    candidates.append(item)
             elif d < start and item.state == ITEM_OPEN and not flags:
                 leaving.append(item)
 
@@ -849,8 +899,9 @@ def decide(company_id, item_id, decision, *, now=None):
 
 def snooze(company_id, item_id, days, *, today=None, now=None):
     """Hide an item for `days` (1-30). It wakes when the date passes, its amount grows by
-    more than operator_snooze_growth(), or its deadline comes within
-    operator_deadline_days()."""
+    more than operator_snooze_growth(), or, if it would sleep past its deadline, once that
+    is within operator_deadline_days(). Snoozed when the deadline is that close already, it
+    sleeps until the day before it at most (the deadline itself on the last day)."""
     days = int(days)
     if not 1 <= days <= 30:
         raise ValueError("snooze days must be between 1 and 30")
@@ -859,7 +910,11 @@ def snooze(company_id, item_id, days, *, today=None, now=None):
         item = _owned(s, company_id, item_id)
         if item is None or item.state in (ITEM_CLOSED_BY_DATA, ITEM_HELD):
             return None
-        item.state, item.snooze_until = ITEM_SNOOZED, today + timedelta(days=days)
+        until, deadline = today + timedelta(days=days), _deadline(item)
+        if deadline and today < deadline <= today + timedelta(
+                days=config.operator_deadline_days()):
+            until = min(until, max(deadline - timedelta(days=1), today + timedelta(days=1)))
+        item.state, item.snooze_until = ITEM_SNOOZED, until
         _event(s, item, EV_SNOOZED, amount=item.amount_now, actor="user", now=now,
                note=f"至 {item.snooze_until.isoformat()}")
         return _item_dict(item)
@@ -878,8 +933,9 @@ def wake_due(company_id, *, today=None, now=None):
                      .filter_by(company_id=company_id, state=ITEM_SNOOZED).all()):
             if item.snooze_until is not None and item.snooze_until <= today:
                 note = "暂缓到期"
-            elif item.deadline is not None and today <= item.deadline <= soon:
-                note = f"截止日期 {item.deadline.isoformat()} 临近"
+            elif (deadline := _deadline(item)) and today < deadline <= soon \
+                    and (item.snooze_until or date.max) > deadline:
+                note = f"截止日期 {deadline.isoformat()} 临近"
             else:
                 continue
             item.state, item.snooze_until = ITEM_OPEN, None
@@ -1030,12 +1086,21 @@ def _f(value):
     return float(value) if value is not None else None
 
 
+def _deadline(item):
+    """The item's deadline. A 退税 payment listed before deadlines were recorded gets it from
+    its export date: once out of the files no upload would ever add it."""
+    if item.deadline is None and item.source_kind == "rebate" \
+            and item.cause == rebate_engine.CAUSE_UNPAID:
+        return rebate_engine.payment_deadline(item.event_date)
+    return item.deadline
+
+
 def _item_dict(it):
     return {
         "id": it.id, "source_kind": it.source_kind, "item_key": it.item_key,
         "key_strength": it.key_strength, "cause": it.cause or "", "ref": it.ref or "",
         "severity": it.severity or "", "event_date": _iso(it.event_date),
-        "deadline": _iso(it.deadline), "amount_first": _f(it.amount_first),
+        "deadline": _iso(_deadline(it)), "amount_first": _f(it.amount_first),
         "amount_now": _f(it.amount_now), "currency": it.currency, "state": it.state,
         "first_seen_run_id": it.first_seen_run_id, "last_seen_run_id": it.last_seen_run_id,
         "held_by_run_id": it.held_by_run_id,
@@ -1102,18 +1167,34 @@ def source_freshness(company_id, *, today=None):
             for k, v in latest.items()}
 
 
+def is_due(source_kind, deadline, today):
+    """Is this deadline close enough to act on, or already past?"""
+    deadline = _date(deadline)
+    days = (config.operator_tax_deadline_days() if source_kind == "rebate"
+            else config.operator_deadline_days())
+    return deadline is not None and deadline <= today + timedelta(days=days)
+
+
+def due_now(item, today):
+    """`is_due` for a listed item. One older than the files reach counts only if it was listed
+    before its deadline: an old month uploaded later cannot tell how that deadline ended."""
+    if not is_due(item["source_kind"], item["deadline"], today):
+        return False
+    return item["state"] != ITEM_OUT_OF_WINDOW or _business_date(
+        datetime.fromisoformat(item["first_seen_at"])) <= _date(item["deadline"])
+
+
 def rank_items(items, *, today=None, threshold=None, deadline_days=None, fx_to_cny=None):
     """Order item dicts for the morning page: tier, then money at stake, then age.
 
-    Tier 1: a deadline or cash crunch within deadline_days, or already past.
+    Tier 1: a deadline or cash crunch within deadline_days (by default as `is_due` says
+    for its source), or already past.
     Tier 2: at least `threshold` in CNY. Tier 3: everything else.
     Money is converted to CNY for ordering only (fx_to_cny: currency -> rate; a currency
     without a rate counts at face value). Never sums amounts across items or sources.
     Returns new dicts with `tier` and `rank` added."""
     today = today or business_today()
     threshold = config.operator_amount_threshold() if threshold is None else threshold
-    days = config.operator_deadline_days() if deadline_days is None else deadline_days
-    soon = today + timedelta(days=days)
     rates = {str(k).upper(): float(v) for k, v in (fx_to_cny or {}).items()}
 
     def at_stake(it):
@@ -1122,7 +1203,8 @@ def rank_items(items, *, today=None, threshold=None, deadline_days=None, fx_to_c
 
     def tier(it):
         deadline = _date(it.get("deadline"))
-        if deadline is not None and deadline <= soon:
+        if (is_due(it.get("source_kind"), deadline, today) if deadline_days is None
+                else deadline and deadline <= today + timedelta(days=deadline_days)):
             return 1
         return 2 if at_stake(it) >= threshold else 3
 

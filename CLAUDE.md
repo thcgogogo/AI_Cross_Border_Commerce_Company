@@ -148,6 +148,12 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   their way (`waiting` on 三流合一 缺流 and 退税 收汇缺失: within the delay 95% of the file's
   orders took, `coverage.may_still_arrive`) is not listed until it is later than that, or
   until the files leave it behind (judged by the `orders` / `arrived` each result stores).
+  Papers that arrive after their order has left the files close its item
+  (`_papers_came`); a 退税 upload without the file that would show a problem closes nothing
+  (`rebate_engine.SHOWN_BY`). An unpaid 退税 export carries the 收汇 deadline, 30 April of
+  the next year (`rebate_engine.payment_deadline`, with its legal sources), and is raised
+  again `config.operator_tax_deadline_days` (30) ahead even when no file reaches it any
+  more (`operator_items.due_now`).
   Thresholds are
   `config.operator_*` env knobs. The **今日** page (`/today`: `operator_today.build`,
   `/api/today*`, `views/today.js`) ranks them and acts on them with the same classify

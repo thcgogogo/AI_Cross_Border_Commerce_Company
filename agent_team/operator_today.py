@@ -6,7 +6,8 @@ Python assembles the whole page from the lasting items (`operator_items`) and th
 现金位置 run; no model is called. The page has five parts:
 
   - cash line: available now, the next crunch and its shortfall, and the date of the data;
-  - act on these: up to TOP_N open items, ranked by tier, money at stake, then age;
+  - act on these: up to TOP_N open items, ranked by tier, money at stake, then age. An
+    item older than the files reach comes back here when its deadline is near;
   - since last time: new, worse, reopened and resolved items since the seller last looked;
   - needs a look: closures held for the seller, and items older than the files reach;
   - everything else, grouped by source.
@@ -34,6 +35,14 @@ SOURCE_LABELS = {
     "rebate": "退税", "invoice": "发票审核", "vatexempt": "无票免税",
 }
 SOURCE_ORDER = tuple(SOURCE_LABELS)
+
+# What a source's deadline is, on the page and in the 晨报 ("截止" for the others).
+DEADLINE_LABELS = {"ar": "到期日", "rebate": "收汇截止"}
+# What a 退税 deadline means, shown once it is near and once it has passed.
+_REBATE_NOTES = (
+    "截止日前仍未收汇，已退的税款要缴回。合同约定更晚收汇、或符合「视同收汇」的除外，请与会计确认。",
+    "已过收汇截止日，已退的税款要缴回；收汇后，可在报关出口之日起 36 个月内再申报。"
+    "合同约定更晚收汇、或符合「视同收汇」的除外，请与会计确认。")
 
 # The seller's choices per source: (action key, worklist label, button text). The label is
 # exactly what the old worklist page's classify sends, so learned rules keep working.
@@ -93,14 +102,18 @@ def _link(item):
 
 
 def _view(item, freshness, today):
-    """An item as the page shows it: its facts plus label, staleness, whether its
-    deadline has passed, actions and link."""
+    """An item as the page shows it: its facts plus label, staleness, what its deadline is
+    and whether it has passed, actions and link."""
     kind = item["source_kind"]
     deadline = item.get("deadline")
+    past = bool(deadline and deadline < today.isoformat())
+    due = operator_items.due_now(item, today)
     return dict(item,
                 source_label=SOURCE_LABELS.get(kind, kind),
                 stale=bool((freshness.get(kind) or {}).get("stale")),
-                past_deadline=bool(deadline and deadline < today.isoformat()),
+                past_deadline=past, due=due,
+                deadline_label=DEADLINE_LABELS.get(kind, "截止"),
+                deadline_note=_REBATE_NOTES[past] if kind == "rebate" and due else "",
                 actions=[{"key": k, "label": text} for k, _, text in ACTIONS.get(kind, ())],
                 link=_link(item))
 
@@ -158,7 +171,11 @@ def build(company_id, *, since=None, today=None, now=None):
     for v in views.values():
         by_state.setdefault(v["state"], []).append(v)
 
-    ranked = operator_items.rank_items(by_state.get(ITEM_OPEN, []), today=today, fx_to_cny=fx)
+    # No later file will speak about an item older than the files reach, so its deadline does.
+    beyond = by_state.get(ITEM_OUT_OF_WINDOW, [])
+    ranked = operator_items.rank_items(
+        by_state.get(ITEM_OPEN, []) + [v for v in beyond if v["due"]],
+        today=today, fx_to_cny=fx)
     act_on, rest = ranked[:TOP_N], ranked[TOP_N:]
 
     since_last = [dict(c, item=views[c["item_id"]])
@@ -188,7 +205,7 @@ def build(company_id, *, since=None, today=None, now=None):
         "act_on": act_on,
         "since_last": since_last,
         "needs_look": {"held": held,
-                       "out_of_window": by_state.get(ITEM_OUT_OF_WINDOW, [])},
+                       "out_of_window": [v for v in beyond if not v["due"]]},
         "everything_else": everything_else,
         "sources": [{"source_kind": k, "source_label": SOURCE_LABELS.get(k, k),
                      "open_count": counts.get(k, 0),

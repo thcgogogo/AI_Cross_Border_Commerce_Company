@@ -1607,3 +1607,10 @@ def operator_snooze_growth():
 def operator_deadline_days():
     """A deadline (or cash crunch) within this many days puts an item in tier 1."""
     return _env_int("OPERATOR_DEADLINE_DAYS", 7) or 7
+
+
+def operator_tax_deadline_days():
+    """The same for the 退税 payment deadline (30 April). Longer, because a buyer abroad has
+    to pay and the bank has to settle first, and because the last filing period before it
+    usually ends in the middle of April."""
+    return _env_int("OPERATOR_TAX_DEADLINE_DAYS", 30) or 30
