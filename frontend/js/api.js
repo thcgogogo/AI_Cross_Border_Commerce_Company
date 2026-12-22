@@ -166,6 +166,9 @@ export const todayConfirmHeld = (runId) =>
   postJSON(`/api/today/held/${encodeURIComponent(runId)}/confirm`);
 export const todayRejectHeld = (runId) =>
   postJSON(`/api/today/held/${encodeURIComponent(runId)}/reject`);
+// 今日晨报: the seller's setting {enabled, time, channels, next_run_at, last_deliveries, …}.
+export const getTodayDigest = () => getJSON("/api/today/digest");
+export const saveTodayDigest = (payload) => postJSON("/api/today/digest", payload);
 
 // ---- Fusion chat (sign-in required) ---------------------------------------------
 export const getFusionModels = () => getJSON("/api/fusion/models");

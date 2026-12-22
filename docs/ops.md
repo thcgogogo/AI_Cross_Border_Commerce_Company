@@ -20,8 +20,9 @@ client →│  nginx  │ →   │ app (gunicorn) │ →   │ postgres:16│
 
 - **app** — serves the website + API; runs `alembic upgrade head` on start
   (`RUN_MIGRATIONS=1`). It is the *only* migrator.
-- **scheduler** — a separate process running the 定时任务 cron engine (weekly reports,
-  the daily 市场情报 collection, the 现金位置 cadence). It writes a liveness heartbeat
+- **scheduler** — a separate process running the 定时任务 cron engine (weekly reports, the
+  今日晨报, the daily 市场情报 collection, the 现金位置 cadence, the nightly attachment
+  clean-up). On start it logs the jobs it loaded, by id. It writes a liveness heartbeat
   every minute and guards every job with a Postgres advisory lock, so a job can never
   fire twice even during a rolling deploy.
 - **postgres** — data lives in the named volume `pgdata` (survives `docker compose
@@ -205,6 +206,13 @@ Then log in, start a report on the sample data and confirm it finishes and rende
 Stopping the scheduler (`docker compose stop scheduler`) should flip
 `scheduler_stale` to `true` within about two minutes while the site stays up;
 `docker compose start scheduler` brings it back.
+
+To see that the built-in jobs are loaded, look for `sys-market-intel-daily`,
+`sys-cash-position-cadence` and `sys-fusion-attachments-prune-nightly` in the start line:
+
+```bash
+docker compose logs scheduler | grep running
+```
 
 ---
 

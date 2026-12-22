@@ -135,7 +135,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
-- **Lasting items (daily operator, steps 1–3 of 5):** each finance engine dates its
+- **Lasting items (daily operator, steps 1–4 of 5):** each finance engine dates its
   exceptions and records what its files cover (`coverage.py` → `upload_coverage`).
   After each save, `workflow_chassis.ingest_items` → `operator_items.ingest_run` turns the
   run's exceptions into lasting `operator_items` with an append-only
@@ -146,6 +146,10 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   `/api/today*`, `views/today.js`) ranks them and acts on them with the same classify
   functions the old worklists use; a classify on an old worklist page decides the item too
   (`operator_items.decide_from_worklist`). Its dates follow `APP_TIMEZONE`.
+  **今日晨报** (`operator_digest`, `/api/today/digest`) sends the same facts by email or
+  企业微信 each morning: one `scheduled_jobs` row per account with
+  `engine_kind="today_digest"`, off by default, no run and no model call, at most once per
+  fire and channel (`delivery.deliver_digest`), nothing on a quiet morning.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
@@ -166,7 +170,8 @@ the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-sele
 ### Other modules
 `industry_packs.py` + `templates_industry/*/pack.yaml` (per-industry KPI/section packs) ·
 `pdf_report.py` (branded CJK PDF) · `delivery.py` + `scheduler.py` (email / 企业微信 webhook,
-cron in Asia/Shanghai; root `scheduler.py` is the separate worker for docker) ·
+cron in Asia/Shanghai; root `scheduler.py` is the separate worker for docker; add a built-in
+job in `app.register_system_jobs`, which both processes call) ·
 `deliverables.py` + `file_tools.py` (generate / parse files) · `workspace.py` (approved
 folders: a 定时任务's pinned files must be the account's uploads or inside `TANGENT_WORKSPACE_ROOTS`) · `onboarding.py` (the 6-step
 wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `sms.py`.

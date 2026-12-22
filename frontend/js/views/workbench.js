@@ -10,7 +10,7 @@ import { state } from "../state.js";
 import { esc, fmtNum, pageHead, skeleton, statusPillHTML } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
 import { openOnboarding } from "./onboarding.js";
-import { cronLabel } from "./schedule.js";
+import { cronLabel, isDigest } from "./schedule.js";
 
 function reportTitle(goalText) {
   const templates = (state.meta && state.meta.report_goal_templates) || [];
@@ -100,8 +100,9 @@ export function mount(el, ctx) {
     const box = $("wbNext");
     if (!box || !box.isConnected) return;
 
+    // The next REPORT: the daily 今日晨报 is not one, and would always come first.
     const upcoming = jobs
-      .filter((j) => j.active && j.next_run_at && !isNaN(new Date(j.next_run_at)))
+      .filter((j) => !isDigest(j) && j.active && j.next_run_at && !isNaN(new Date(j.next_run_at)))
       .sort((a, b) => new Date(a.next_run_at) - new Date(b.next_run_at))[0];
 
     if (upcoming) {
@@ -121,7 +122,7 @@ export function mount(el, ctx) {
       timer = setInterval(tick, 1000);
     } else {
       box.innerHTML = `${cardTitle("⏰", "下次送达")}
-        <p class="muted">还没有定时任务。两步设置「每周一 08:00」，之后报告自己到。</p>
+        <p class="muted">还没有定时报告。两步设置「每周一 08:00」，之后报告自己到。</p>
         <div class="wb-card-cta"><button type="button" class="ghost-btn" data-go="/schedule">去开启每周自动送达</button></div>`;
     }
   }

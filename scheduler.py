@@ -9,6 +9,8 @@ web app (gunicorn). This entrypoint:
   * runs the SAME ReportScheduler used in dev, whose every fire goes through the
     normal run pipeline (app._execute_scheduled_job), so a scheduled run is
     recorded (with its model cost) exactly like an interactive one;
+  * registers the SAME built-in jobs as the web app (app.register_system_jobs: the daily
+    市场情报 collection and the 现金位置 cadence), plus the attachment clean-up;
   * stamps a liveness heartbeat once a minute (read by GET /healthz); and
   * re-syncs its job set from the DB once a minute (the web process edits jobs;
     this worker polls to pick those edits up, since its in-process reload() never
@@ -16,10 +18,11 @@ web app (gunicorn). This entrypoint:
 
 Double-fire safety has TWO guards:
   1. APScheduler itself (coalesce + max_instances=1) WITHIN this process; and
-  2. a Postgres SESSION-LEVEL ADVISORY LOCK keyed on the job id around every fire,
-     so even two scheduler processes (e.g. during a rolling deploy) can never run
-     the same job at the same instant. On SQLite (local dev) there are no advisory
-     locks and only one process, so the wrapper is a transparent pass-through.
+  2. a Postgres SESSION-LEVEL ADVISORY LOCK keyed on the job around every fire (saved
+     and built-in jobs alike), so even two scheduler processes (e.g. during a rolling
+     deploy) can never run the same job at the same instant. On SQLite (local dev)
+     there are no advisory locks and only one process, so the wrapper is a transparent
+     pass-through.
 
 Run it with:  python scheduler.py
 (In docker-compose this is the `scheduler` service; the web app sets RUN_SCHEDULER=0
@@ -62,10 +65,10 @@ def _is_postgres():
         return False
 
 
-def _advisory_key(job_id):
-    """A stable signed 64-bit int for pg_try_advisory_lock(bigint), derived from
-    the job id so it is well-defined whatever the id's runtime type."""
-    digest = hashlib.sha256(f"scheduled_job:{job_id}".encode()).digest()
+def _advisory_key(name):
+    """A stable signed 64-bit int for pg_try_advisory_lock(bigint), derived from the
+    lock's name ("scheduled_job:<id>" or "system_job:<name>")."""
+    digest = hashlib.sha256(name.encode()).digest()
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
@@ -91,37 +94,62 @@ def _wait_for_schema():
     return False
 
 
-def _make_locked_executor(real_executor):
-    """Wrap the pipeline executor in a Postgres session-level advisory lock so the
-    same job can never run twice concurrently across processes. On SQLite there is
-    no advisory lock (single process), so this is a transparent pass-through."""
-    def _run(job):
-        job_id = job.get("id")
-        if not _is_postgres():
-            return real_executor(job)
-        key = _advisory_key(job_id)
+def _run_locked(name, func):
+    """Call func() under a Postgres session-level advisory lock named `name`, so the
+    same job can never run twice concurrently across processes; skip it when another
+    process holds the lock. On SQLite there is no advisory lock (single process), so
+    this is a transparent pass-through."""
+    if not _is_postgres():
+        return func()
+    key = _advisory_key(name)
+    try:
+        conn = db.engine.connect()
+    except Exception as e:
+        _log(f"{name}: could not open lock connection "
+             f"({type(e).__name__}); skipping this fire.")
+        return None
+    try:
+        got = bool(conn.execute(
+            text("SELECT pg_try_advisory_lock(:k)"), {"k": key}).scalar())
+        if not got:
+            # Another scheduler process already holds this job's lock — skip,
+            # rather than risk a double fire / double bill.
+            _log(f"{name}: lock held by another scheduler; skipping.")
+            return None
         try:
-            conn = db.engine.connect()
-        except Exception as e:
-            _log(f"job {job_id}: could not open lock connection "
-                 f"({type(e).__name__}); skipping this fire.")
-            return
-        try:
-            got = bool(conn.execute(
-                text("SELECT pg_try_advisory_lock(:k)"), {"k": key}).scalar())
-            if not got:
-                # Another scheduler process already holds this job's lock — skip,
-                # rather than risk a double fire / double bill.
-                _log(f"job {job_id}: lock held by another scheduler; skipping.")
-                return
-            try:
-                real_executor(job)
-            finally:
-                conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
-                conn.commit()
+            return func()
         finally:
-            conn.close()
-    return _run
+            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def _make_locked_executor(real_executor):
+    """The pipeline executor for saved 定时任务, one lock per job id."""
+    return lambda job: _run_locked(f"scheduled_job:{job.get('id')}",
+                                   lambda: real_executor(job))
+
+
+def _locked_system_job(name, func):
+    """A built-in job under its own lock."""
+    return lambda: _run_locked(f"system_job:{name}", func)
+
+
+def build_scheduler():
+    """The worker's scheduler, configured but not started: the saved 定时任务 through the
+    normal pipeline, the web app's built-in jobs, and the attachment clean-up."""
+    # Import the app LAZILY: this boots the full app module (DB init, pack validation,
+    # legacy import), which is why main() waits for the schema first.
+    from app import _execute_scheduled_job, register_system_jobs
+
+    scheduler = ReportScheduler(_make_locked_executor(_execute_scheduled_job))
+    register_system_jobs(scheduler, wrap=_locked_system_job)
+    # Retention: hard-delete soft-deleted Fusion attachments + their encrypted blobs.
+    name = "fusion-attachments-prune-nightly"
+    scheduler.add_system_job(
+        name, _locked_system_job(name, fusion_attachments.prune), "30 4 * * *")
+    return scheduler
 
 
 def _install_signal_handlers():
@@ -138,17 +166,10 @@ def main():
     if not _wait_for_schema():
         sys.exit(1)
 
-    # Import the pipeline executor LAZILY: this boots the full app module (DB init,
-    # pack validation, legacy import), which is why we wait for the schema first.
-    from app import _execute_scheduled_job
-
-    scheduler = ReportScheduler(_make_locked_executor(_execute_scheduled_job))
-    # Retention: hard-delete soft-deleted Fusion attachments + their encrypted blobs.
-    scheduler.add_system_job("fusion-attachments-prune-nightly",
-                             fusion_attachments.prune, "30 4 * * *")
+    scheduler = build_scheduler()
     scheduler.start()
-    _log(f"running ({len(scheduler.job_ids())} active job(s) loaded); "
-         f"heartbeat every {HEARTBEAT_INTERVAL_SECS}s.")
+    _log(f"running ({len(scheduler.job_ids())} active job(s) loaded: "
+         f"{', '.join(scheduler.job_ids())}); heartbeat every {HEARTBEAT_INTERVAL_SECS}s.")
 
     # Stamp once immediately so /healthz turns green without waiting a full minute.
     metrics_store.write_scheduler_heartbeat()
