@@ -610,7 +610,7 @@ def test_an_unchanged_receivables_list_saved_on_a_later_day_shows_what_fell_due(
     shop.touch("inv.csv", 60)                                       # saved again the same day
     shop.touch("pay.csv", 60)
     assert shop.check() == fp.STATUS_NOTHING and shop.waiting() == []
-    tomorrow = date.today() + timedelta(days=1)
+    tomorrow = TODAY + timedelta(days=1)
     shop.monkeypatch.setattr(operator_items, "business_today", lambda: tomorrow)
     assert shop.check() == fp.STATUS_NOTHING                        # not saved again: unknown
     shop.touch("inv.csv", -DAY)
@@ -628,7 +628,7 @@ def test_the_date_of_a_receivables_list(shop):
             ar_orchestrator.ar_templates.load_pack(None), saved_on=saved_on)
         return result["coverage"]["as_of"]
 
-    day = date.today()
+    day = TODAY
     typo = [{**unpaid(1)[0], "发票号": "X", "开票日期": iso(-300)}]
     assert as_of(None) == iso(9) and as_of(None, typo) == iso(-300)     # as it always was
     assert as_of(day) == iso(0) and as_of(day, typo) == iso(0)
@@ -646,7 +646,7 @@ def test_a_hand_upload_says_when_its_list_was_saved(shop):
             data["invoices_saved_on"] = sent
         assert client.post("/api/ar/run", data=data,
                            content_type="multipart/form-data").status_code == 200
-    assert seen == [date.today() - timedelta(days=3), date.today(), None, None]
+    assert seen == [TODAY - timedelta(days=3), TODAY, None, None]
 
 
 def test_the_customer_list_is_reused_from_day_to_day(shop):
