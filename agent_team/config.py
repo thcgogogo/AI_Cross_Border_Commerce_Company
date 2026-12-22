@@ -1111,6 +1111,18 @@ def current_date_str():
     return now.strftime("%Y-%m-%d")
 
 
+def app_timezone():
+    """The business timezone (APP_TIMEZONE, default Asia/Shanghai) as a ZoneInfo, or None
+    when the system has no timezone data for it. The daily operator's "today", snooze
+    dates and upload dates use it, so a server running in UTC still follows the seller's
+    day."""
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(_env("APP_TIMEZONE") or "Asia/Shanghai")
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------------------
 # 对账 / 平台结算核对 — the settlement-reconciliation writer.
 # A DELIBERATELY lean, single-agent flow: the deterministic settlement_engine does
@@ -1537,3 +1549,54 @@ def effective_model(agent_id):
             return domestic_web_search_model()
         return (a or {}).get("model", model)   # the agent's own default is search-capable
     return model
+
+
+# ---------------------------------------------------------------------------
+# Daily operator — lasting items (design doc "Daily operator: lasting items and the
+# morning page", Safeguards). Starting values; each is an env knob so a seller can tune
+# it without a code change.
+# ---------------------------------------------------------------------------
+def _env_float(name, default):
+    """A non-negative float env var, or `default` if unset/blank/non-numeric."""
+    try:
+        value = float(_env(name))
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 0 and value == value else default
+
+
+def operator_hold_fraction():
+    """A run that would close at least this share of a source's unclosed items (and at
+    least operator_hold_min() of them) holds every closure for the seller to confirm."""
+    return _env_float("OPERATOR_HOLD_FRACTION", 0.5)
+
+
+def operator_hold_min():
+    """The item count below which a mass closure is never held (OPERATOR_HOLD_MIN)."""
+    return _env_int("OPERATOR_HOLD_MIN", 5) or 5
+
+
+def operator_cutoff_ratio():
+    """A file with fewer rows than this share of the previous file of the same role
+    (overlapping dates) is treated as cut off: its run's closures are held."""
+    return _env_float("OPERATOR_CUTOFF_RATIO", 0.5)
+
+
+def operator_stale_days():
+    """A source whose latest upload is older than this many days is marked stale."""
+    return _env_int("OPERATOR_STALE_DAYS", 8) or 8
+
+
+def operator_amount_threshold():
+    """Items at or above this amount (CNY, for ranking only) reach tier 2."""
+    return _env_float("OPERATOR_AMOUNT_THRESHOLD", 5000.0)
+
+
+def operator_snooze_growth():
+    """A snoozed item wakes when its amount grows by more than this share."""
+    return _env_float("OPERATOR_SNOOZE_GROWTH", 0.10)
+
+
+def operator_deadline_days():
+    """A deadline (or cash crunch) within this many days puts an item in tier 1."""
+    return _env_int("OPERATOR_DEADLINE_DAYS", 7) or 7

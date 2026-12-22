@@ -65,7 +65,7 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
 - **`app.py`** (~4900 lines, ~127 routes) — the whole Flask web layer: SPA page routes,
   the `/api/*` JSON API (auth, runs + `/api/status`, `/api/company-brain/*`,
   `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
-  `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`), the help pages and
+  `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`), the help pages and
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
@@ -135,6 +135,17 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
+- **Lasting items (daily operator, steps 1–3 of 5):** each finance engine dates its
+  exceptions and records what its files cover (`coverage.py` → `upload_coverage`).
+  After each save, `workflow_chassis.ingest_items` → `operator_items.ingest_run` turns the
+  run's exceptions into lasting `operator_items` with an append-only
+  `operator_item_events` history (对账, 应收, the four 跨境 engines, the 现金位置 crunch). An
+  item closes only when a later file covering its date lacks it (应收 and 现金位置 are
+  complete lists); suspicious closures are held for the seller. Thresholds are
+  `config.operator_*` env knobs. The **今日** page (`/today`: `operator_today.build`,
+  `/api/today*`, `views/today.js`) ranks them and acts on them with the same classify
+  functions the old worklists use; a classify on an old worklist page decides the item too
+  (`operator_items.decide_from_worklist`). Its dates follow `APP_TIMEZONE`.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;

@@ -88,6 +88,25 @@ def save_coverage(memory, company_id, run_id, source_kind, result):
         memory.log("ceo", f"文件覆盖范围未能记录（{type(e).__name__}）。", type="info")
 
 
+def ingest_items(memory, company_id, run_id, source_kind, result, *, account_id=None):
+    """Turn this run's exceptions into lasting items (operator_items.ingest_run), after
+    the worklist and coverage are saved. Additive like save_coverage: a failure is
+    logged and never aborts or fails the run. Returns the outcome dict, or None."""
+    if not (company_id and run_id and result):
+        return None
+    try:
+        from . import operator_items
+        outcome = operator_items.ingest_run(company_id, run_id, source_kind, result,
+                                            account_id=account_id)
+    except Exception as e:  # noqa: BLE001 — never lose a finished run to bookkeeping
+        memory.log("ceo", f"持续跟踪事项未能更新（{type(e).__name__}）。", type="info")
+        return None
+    line = operator_items.describe(outcome)
+    if line:
+        memory.log("ceo", line, type="info")
+    return outcome
+
+
 # ---------------------------------------------------------------------------
 # The ROUTE-level upload ingest — screen + save + encrypt the role files.
 # ---------------------------------------------------------------------------

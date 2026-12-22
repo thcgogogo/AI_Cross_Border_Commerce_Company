@@ -336,6 +336,8 @@ class AROrchestrator:
                 raise
             self.memory.log("ceo", f"应收结果保存时出现问题（{e}）。", type="info")
         workflow_chassis.save_coverage(self.memory, self.company_id, self.run_id, "ar", result)
+        workflow_chassis.ingest_items(self.memory, self.company_id, self.run_id, "ar", result,
+                                      account_id=self.account_id)
 
     def _finish_run(self, status, result=None):
         # record the run + render the branded PDF (the shared linear-workflow finish tail).
