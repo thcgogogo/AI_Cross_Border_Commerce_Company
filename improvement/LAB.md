@@ -113,8 +113,9 @@ verdict, evidence and affected workflow before diagnosing a runner problem.
 | Invoice audit | 13 | Deduplication, validity, tax amounts, exceptions and rate figures |
 | Export rebate | 13 | Configured estimates, caps, settlement evidence and upstream invoices |
 | VAT exemption | 12 | Registration, cost documents, eligibility and configured estimates |
+| Daily operator month | 18 | Thirty days of uploads: repeats, misses, closures, amounts and the first five |
 
-The 156 cases include 46 standard, 71 exception and 39 recovery cases.
+The 174 cases include 51 standard, 78 exception and 45 recovery cases.
 Smoke runs cover one standard case per workflow. The pilot covers settlement.
 Individual workflow scopes use self-contained fixtures. In the full run a
 day 60 chain shares one company and reporting period across settlement,
@@ -132,6 +133,52 @@ Workers use separate temporary SQLite databases, synthetic accounts, no
 provider secrets, disabled learning and a Python network guard. A simulated
 transport exercises the existing workflow configuration. The original pinned
 regression suite separately exercises private learning with synthetic consent.
+
+## The daily operator month
+
+One `operator` case is a whole month for one seller. Every day (or week) the
+seller exports the previous 30 days of 对账 and 三流合一 data and the full list
+of unpaid 应收 invoices. The worker writes those files, runs them through the
+real engines and the lasting-item ingest, makes the seller's clicks through the
+real routes, and records what `/api/today` shows at the end of each day.
+[month.py](simulator/month.py) plants the problems. It knows when each one
+starts, changes and is fixed, so its answer key never looks at application
+output, and a second calculation over the emitted files must agree with it.
+
+```sh
+.venv/bin/python -I -B improvement/lab.py --db /tmp/lab-month.sqlite run --scope operator
+```
+
+| Check | Fails when |
+| --- | --- |
+| `duplicates` | One problem is listed more than once |
+| `missed` | A real problem was never listed |
+| `wrong_closures` | A problem disappears while it is still unsolved |
+| `left_open` | A problem is still listed after a file proved it fixed |
+| `false_alarms` | Something is listed that is not a problem |
+| `wrong_amounts` | An amount differs from the newest file |
+| `top_five` | The five to act on first, or their order, are wrong |
+| `history` | An item's history counts more or fewer exports than showed it |
+
+Closures the seller is asked to confirm are accepted until the confirming click.
+Where files cannot settle a question (papers that may still be on their way, a
+problem on the first day of the range, the day of a cut-off file), either
+answer is accepted.
+
+A revision without the morning page is scored on its old worklists, where each
+upload adds its rows again. Baseline `v4` therefore fails every case, and a
+candidate that passes all 18 is a measurable gain. The 0.90 confidence gate
+needs 35 passes, so use `--replicates 2`.
+
+**Open findings (December 22, 2026).** The current code passes 16 of 18. Until
+these two are fixed, `full` and `operator` runs end `INCONCLUSIVE`:
+
+- `file_edges`: platforms and banks cut each file by its own dates, so the first
+  days of an export hold receipts and payouts for orders placed before it. 三流合一
+  lists those as missing papers and 对账 as an unexplained gap. After 30 clean
+  days, 31 of the 35 listed items are not problems.
+- `late_file`: an older file uploaded after newer ones lists a problem that the
+  newer files already showed was fixed. The next upload removes it.
 
 ## Interpreting results
 

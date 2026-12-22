@@ -10,7 +10,7 @@ const flowName=x=>({
  report:tr("Business report","经营报告"),settlement:tr("Settlement","结算核对"),ar:tr("Receivables","应收账款"),
  cash:tr("Cash position","现金位置"),market_intel:tr("Market intel","市场情报"),import:tr("Data import","历史导入"),
  threeflow:tr("Trade matching","三流合一"),rebate:tr("Export rebate","出口退税"),invoice:tr("Invoice audit","发票审核"),
- vatexempt:tr("VAT exemption","无票免税")
+ vatexempt:tr("VAT exemption","无票免税"),operator:tr("Daily operator month","每日事项（30 天）")
 }[x]||x);
 const issueLabel=(x)=>({
  "ar.future":tr("Aging date moved forward","账龄日期提前"),
@@ -36,7 +36,7 @@ const flows=()=>Object.keys(index.targets||{});
 const grouped=flow=>data.rows.filter(r=>r.flow===flow);
 const stateCount=(rows,s)=>rows.filter(r=>r.state===s).length;
 const heading=(name,more="")=>`<div class="heading spread"><h2>${name}</h2>${more}</div>`;
-const view=(x)=>esc(typeof x==="string"? x:JSON.stringify(x));
+const view=(x)=>Array.isArray(x)&&x.length&&x.every(v=>typeof v==="string")?x.map(esc).join("<br>"):esc(typeof x==="string"? x:JSON.stringify(x));
 const api=async(path,post)=>{
  const response=await fetch("/api/runs"+path,post?{method:"POST",headers:{"Content-Type":"application/json","X-Lab":index.token},body:JSON.stringify(post)}:{signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||"Unavailable · "+response.status);
@@ -167,7 +167,7 @@ function form(){
  const choice=(name,label,choices,initial)=>`<label>${label}<select name="${name}">${choices.map(([v,t])=>option(v,t,initial)).join("")}</select></label>`;
  show(tr("New simulation","新建模拟"),`<p class="muted">${tr("The same documents run against both versions in disposable offline environments.","两个版本在隔离的离线环境中运行相同单据。")}</p>
  <form id="config">
- ${choice("scope",tr("Scenario suite","场景套件"),[["full",tr("All 156 scenarios","全部 156 个场景")],["smoke",tr("10 workflow checks","10 个工作流快速检查")],["pilot",tr("24 settlement cases","24 个结算场景")],...flows().filter(f=>f!=="settlement").map(x=>[x,flowName(x)])],"full")}
+ ${choice("scope",tr("Scenario suite","场景套件"),[["full",tr(`All ${index.suites.full} scenarios`,`全部 ${index.suites.full} 个场景`)],["smoke",tr(`${index.suites.smoke} workflow checks`,`${index.suites.smoke} 个工作流快速检查`)],["pilot",tr(`${index.suites.pilot} settlement cases`,`${index.suites.pilot} 个结算场景`)],...flows().filter(f=>f!=="settlement").map(x=>[x,flowName(x)])],"full")}
  ${choice("profile",tr("Company","公司"),[["all",tr("Rotate five profiles","轮换五家公司")],...Object.entries(index.profiles).map(([k,v])=>[k,v[0]])],"all")}
  ${choice("mode",tr("Workflow configuration","工作流配置"),[["fusion","Fusion"],["standard",tr("Standard","标准")]],"fusion")}
  <label>${tr("Reproduction seed","重现种子")}<input type="number" name="seed" min="0" max="2147483647" required value="42"></label>

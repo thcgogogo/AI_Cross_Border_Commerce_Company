@@ -10,6 +10,8 @@ import time
 import traceback
 
 ALLOWED_WRITE_ROOTS = ()
+# Item history lines that say "this export showed the problem".
+SIGHTINGS = ("new", "seen", "amount_changed", "cause_changed", "reopened")
 
 
 def _is_write(mode, flags):
@@ -66,6 +68,32 @@ def attachment(key, rows, fmt):
         writer.writerows(rows)
         stream = io.BytesIO(buffer.getvalue().encode())
     return stream, key + "." + fmt
+
+
+def export_rows(files, upload):
+    """{role: rows} of one seller export: the rows that exist on the day it is made and
+    whose own date is in its range. Columns starting with "_" belong to the fixture and
+    never reach a file. A cut-off export loses rows of its main file."""
+    result = {}
+    for sheet, rows in files.items():
+        source, role = sheet.split(".")
+        if source != upload["source"]:
+            continue
+        picked = [
+            {k: v for k, v in row.items() if not k.startswith("_")}
+            for row in rows
+            if row["_seller"] == upload["rows_of"]
+            and row["_from"] <= upload["exported"] <= row["_until"]
+            and (not row["_date"] or upload["start"] <= row["_date"] <= upload["exported"])
+        ]
+        if role in ("platform", "invoices") and source != "threeflow":
+            if upload["cut"] == "first":
+                picked = picked[: len(picked) // 5]
+            elif upload["cut"] == "some":
+                picked = picked[::5]
+        if picked:
+            result[role] = picked
+    return result
 
 
 class FixtureProvider:
@@ -403,6 +431,122 @@ def inspect(req):
     return observed
 
 
+def save_upload(cid, req, upload):
+    """One upload through the real engine, worklist, coverage and, where the revision has
+    it, the lasting-item ingest: the steps a workflow run takes after its files arrive."""
+    from agent_team import (ar_aging_engine, ar_templates, operator_items, settlement_engine,
+                            settlement_templates, threeflow_engine)
+
+    source, day = upload["source"], upload["on"]
+    files = {}
+    for role, rows in export_rows(req["files"], upload).items():
+        path = os.path.join(os.environ["TMPDIR"], f"{source}-{role}.csv")
+        with open(path, "wb") as out:
+            out.write(attachment(role, rows, "csv")[0].getvalue())
+        files[role] = (path, role + ".csv")
+    run_id = ms.create_run(cid, f"{source} {day}", kind="recon")
+    if source == "settlement":
+        result = settlement_engine.run_settlement(files, settlement_templates.load_pack("generic"))
+        ms.save_settlement_report(cid, run_id, result, platform=result["summary"].get("platform"))
+    elif source == "ar":
+        result = ar_aging_engine.run_ar_aging(
+            files, ar_templates.load_pack("generic"), as_of=upload["exported"])
+        ms.save_ar_report(cid, run_id, result)
+    else:
+        result = threeflow_engine.run_threeflow(files)
+        ms.save_crossborder_report(cid, run_id, source, result)
+    operator_items.save_upload_coverage(cid, run_id, source, result["coverage"])
+    if hasattr(operator_items, "ingest_run"):
+        for _ in range(2 if upload["twice"] else 1):
+            operator_items.ingest_run(cid, run_id, source, result,
+                                      now=datetime.datetime.fromisoformat(day + "T09:00:00"))
+    return len(result["exceptions"])
+
+
+def seller_page(client, cid):
+    """What the seller is told today: [source, ref, cause, state, amount, copies] for every
+    listed problem, and the ones to act on first. A revision without the morning page
+    leaves the seller with its worklists, where each upload adds its rows again."""
+    response = client.get("/api/today")
+    if response.status_code == 200:
+        page = response.get_json()
+        items = (page["act_on"] + page["needs_look"]["out_of_window"]
+                 + [i for group in page["everything_else"] for i in group["items"]]
+                 + [i for batch in page["needs_look"]["held"] for i in batch["items"]])
+        rows = [(i["source_kind"], i["ref"], i["cause"], i["state"], i["amount_now"], i["id"])
+                for i in items]
+        top = [[i["source_kind"], i["ref"], i["cause"]] for i in page["act_on"]]
+    else:
+        every = dict(status="open", limit=100000)
+        rows = [("settlement", r["platform_ref"] or r["bank_ref"] or r["ledger_ref"], r["cause"],
+                 "open", r["amount"], r["id"]) for r in ms.list_settlement_exceptions(cid, **every)]
+        rows += [("ar", r["invoice_ref"] or r["customer_ref"], r["cause"], "open", r["amount"],
+                  r["id"]) for r in ms.list_ar_flags(cid, **every)]
+        rows += [(r["engine_kind"], r["ref"], r["cause"], "open", r["amount"], r["id"])
+                 for r in ms.list_crossborder_flags(cid, **every)]
+        top = []
+    listed = {}
+    for source, ref, cause, state, amount, _ in rows:
+        entry = listed.setdefault((source, ref or "", cause, state), [0, 0])
+        entry[0], entry[1] = amount, entry[1] + 1       # the newest amount, the number of copies
+    ids = {(source, ref or "", cause): i for source, ref, cause, _, _, i in rows}
+    return response.status_code, {"list": [[*k, *v] for k, v in listed.items()], "top": top}, ids
+
+
+def month(req):
+    """Thirty days in one account per seller: the uploads, the seller's clicks, and the
+    page at the end of each day."""
+    global current
+    from agent_team import operator_items
+
+    if req["fault"] == "anonymous":
+        return {"http": app.app.test_client().get("/api/today").status_code}
+    operator_items.business_today = SimulatedDate.today
+    sellers = [client_for(f"{req['company']}-{req['period']}-{n}")
+               for n in range(1 + max(u["seller"] for u in req["uploads"]))]
+    first = datetime.date.fromisoformat(min(u["on"] for u in req["uploads"]))
+    days, uploads, problems = [], 0, 0
+    for offset in range((datetime.date.fromisoformat(req["at"]) - first).days + 1):
+        day = (first + datetime.timedelta(days=offset)).isoformat()
+        current = dict(req, at=day)
+        for upload in req["uploads"]:
+            if upload["on"] == day:
+                problems += save_upload(sellers[upload["seller"]][1], req, upload)
+                uploads += 1
+        for click in req["clicks"]:
+            if click["on"] == day:
+                client, cid = sellers[click["seller"]]
+                status, _, ids = seller_page(client, cid)
+                if status != 200:
+                    continue
+                target = next((i for key, i in ids.items()
+                               if key[:2] == (click["source"], click["ref"])), None)
+                if click["action"] == "confirm":
+                    for batch in client.get("/api/today").get_json()["needs_look"]["held"]:
+                        client.post(f"/api/today/held/{batch['run_id']}/confirm")
+                elif click["action"] == "snooze":
+                    client.post(f"/api/today/items/{target}/snooze", json={"days": click["days"]})
+                else:
+                    client.post(f"/api/today/items/{target}/decide", json={"action": click["action"]})
+        pages = [seller_page(*seller) for seller in sellers]
+        days.append({"day": day, "pages": [page for _, page, _ in pages]})
+    own = next(iter(pages[0][2].values()), 0)
+    history = [[[*key[:3], sum(e["kind"] in SIGHTINGS and bool(e["run_id"]) for e in (
+        client.get(f"/api/today/history?item={i}").get_json() or {}).get("events", []))]
+        for key, i in ids.items()] for (client, _), (_, _, ids) in zip(sellers, pages)]
+    stranger, _ = client_for("other")
+    return {
+        "http": pages[0][0],
+        "job_state": "done",
+        "days": days,
+        "history": history,
+        "uploads": uploads,
+        "problem_rows": problems,
+        "denied": stranger.get(f"/api/today/history?item={own}").status_code == 404,
+        "operator_review_items": sum(row[5] for page in days[-1]["pages"] for row in page["list"]),
+    }
+
+
 def volume(count):
     """Measure the documented order handoff limit separately from HTTP scenario counts."""
     from agent_team import settlement_engine, settlement_templates
@@ -454,7 +598,10 @@ if __name__ == "__main__":
     for line in sys.stdin:
         try:
             request = json.loads(line)
-            answer = volume(request["volume"]) if "volume" in request else inspect(request)
+            if "volume" in request:
+                answer = volume(request["volume"])
+            else:
+                answer = month(request) if request["flow"] == "operator" else inspect(request)
         except Exception as exc:
             traceback.print_exc()
             answer = {"worker_error": type(exc).__name__}

@@ -135,7 +135,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
-- **Lasting items (daily operator, steps 1–4 of 5):** each finance engine dates its
+- **Lasting items (daily operator):** each finance engine dates its
   exceptions and records what its files cover (`coverage.py` → `upload_coverage`).
   After each save, `workflow_chassis.ingest_items` → `operator_items.ingest_run` turns the
   run's exceptions into lasting `operator_items` with an append-only
@@ -150,6 +150,9 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   企业微信 each morning: one `scheduled_jobs` row per account with
   `engine_kind="today_digest"`, off by default, no run and no model call, at most once per
   fire and channel (`delivery.deliver_digest`), nothing on a quiet morning.
+  The Company Lab scores the items and the page over simulated 30-day months
+  (`improvement/simulator/month.py`, `lab.py run --scope operator`); `improvement/LAB.md`
+  lists the months that fail today.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;

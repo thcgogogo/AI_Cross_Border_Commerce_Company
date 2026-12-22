@@ -55,7 +55,10 @@ def create_app(store, port):
 
     @app.get("/api/runs")
     def index():
-        return jsonify(runs=store.index(), token=token, profiles=PROFILES, targets=scenarios.TARGETS)
+        cases = [flow for flow, _, _ in scenarios.catalogue()]
+        suites = dict(full=len(cases), smoke=len(set(cases)), pilot=cases.count("settlement"))
+        return jsonify(runs=store.index(), token=token, profiles=PROFILES, targets=scenarios.TARGETS,
+                       suites=suites)
 
     @app.get("/api/runs/<key>")
     def report(key):
