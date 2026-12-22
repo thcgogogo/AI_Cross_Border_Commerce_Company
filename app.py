@@ -65,6 +65,7 @@ from agent_team import (  # noqa: E402
     market_intel_engine,
     metrics_store,
     onboarding,
+    operator_digest,
     operator_items,
     operator_today,
     providers,
@@ -1114,10 +1115,21 @@ def _execute_scheduled_job(job, llm=None):
         return result
     recipient_email = customer.get("email")
 
+    engine_kind = (job.get("engine_kind") or "").strip()
+    # 今日晨报: no run and no model call, only the morning page's facts sent to the seller.
+    if engine_kind == operator_digest.JOB_KIND:
+        try:
+            status = operator_digest.send(job, recipient_email=recipient_email)
+        except Exception:
+            app.logger.exception("morning digest failed for job %s", job_id)
+            status = RUN_FAILED
+        metrics_store.mark_job_run(job_id, status)
+        result.update(ran=status != operator_digest.STATUS_NOTHING, status=status)
+        return result
+
     # 跨境财务 auto-delivery: a job targeting an evidence engine (threeflow/rebate/invoice/
     # vatexempt) runs THAT engine on its role-keyed source files and delivers the read-only
     # report on the same rails. (AR 催收 is NOT a cross-border kind and never auto-sends.)
-    engine_kind = (job.get("engine_kind") or "").strip()
     if crossborder_orchestrator.is_kind(engine_kind):
         headless_job_id = "sched-%s-%s" % (job_id, uuid.uuid4().hex[:8])
         memory = SharedMemory(headless_job_id, owner_account_id=customer["id"], store_dir=MEMORY_DIR, goal=goal,
@@ -1238,16 +1250,27 @@ def _execute_scheduled_job(job, llm=None):
 # (in __main__ via _start_scheduler) so importing app.py for tests never spins up a
 # background thread. Routes that change jobs call SCHEDULER.reload() to re-sync.
 SCHEDULER = ReportScheduler(_execute_scheduled_job)
-# 跨境市场情报日报 — collect ONCE then fan out a per-customer report every morning at 08:00
-# (Asia/Shanghai). Inert until MI_ENABLED (the job itself checks config.mi_enabled()).
-SCHEDULER.add_system_job("market-intel-daily",
-                         _run_market_intel_daily, config.mi_collection_cron())
 
-# 现金位置/资金跑道 — recompute + deliver the forward cash position on each opted-in account's
-# cadence (weekly→Mondays, daily→every day). The job itself applies per-account cadence + the
-# cash_position feature gate; ON by default (reads the brain, no external backend).
-SCHEDULER.add_system_job("cash-position-cadence",
-                         _run_cash_position_cadence, config.cash_position_cron())
+
+def register_system_jobs(scheduler, wrap=None):
+    """Add the built-in jobs that are not 定时任务 rows. The in-process scheduler below and
+    the Docker worker (root scheduler.py) both call this, so a job added here runs in both.
+    `wrap(name, func)` lets the worker put its cross-process lock around each one."""
+    wrap = wrap or (lambda name, func: func)
+    jobs = (
+        # 跨境市场情报日报 — collect ONCE then fan out a per-customer report every morning at
+        # 08:00 (Asia/Shanghai). Inert until MI_ENABLED (the job checks config.mi_enabled()).
+        ("market-intel-daily", _run_market_intel_daily, config.mi_collection_cron()),
+        # 现金位置/资金跑道 — recompute + deliver the forward cash position on each opted-in
+        # account's cadence (weekly→Mondays, daily→every day); the job applies the cadence and
+        # the cash_position feature gate. ON by default (reads the brain, no external backend).
+        ("cash-position-cadence", _run_cash_position_cadence, config.cash_position_cron()),
+    )
+    for name, func, cron in jobs:
+        scheduler.add_system_job(name, wrap(name, func), cron)
+
+
+register_system_jobs(SCHEDULER)
 
 
 def _start_scheduler():
@@ -2134,10 +2157,18 @@ def _clean_channels(raw):
         return []
     out = []
     for c in raw:
-        c = (c or "").strip().lower()
+        c = c.strip().lower() if isinstance(c, str) else ""
         if c in _ALLOWED_CHANNELS and c not in out:
             out.append(c)
     return out
+
+
+def _clean_engine_kind(raw):
+    """What a 定时任务 runs: a 跨境财务 evidence engine or the 今日晨报. Anything else is
+    None, the report team."""
+    kind = (raw or "").strip()
+    known = crossborder_orchestrator.is_kind(kind) or kind == operator_digest.JOB_KIND
+    return kind if known else None
 
 
 # The scheduler runs Asia/Shanghai (agent_team.scheduler.DEFAULT_TIMEZONE) — the
@@ -2220,11 +2251,6 @@ def scheduled_jobs():
     if not _valid_cron(cron_expr):
         return jsonify({"error": "频率无效（cron 表达式无法解析）。"}), 400
     source_mode = data.get("source_mode") or SOURCE_LATEST_UPLOAD
-    # engine_kind targets a 跨境财务 evidence engine (else "" = the report team). Only
-    # the report-style kinds auto-deliver; an unknown kind is dropped to the default.
-    engine_kind = (data.get("engine_kind") or "").strip()
-    if engine_kind and not crossborder_orchestrator.is_kind(engine_kind):
-        engine_kind = ""
     if _fixed_paths_rejected(data.get("fixed_file_paths") or [], company_id):
         return jsonify({"error": _FIXED_PATH_ERROR}), 400
     job_id = metrics_store.create_scheduled_job(
@@ -2235,7 +2261,7 @@ def scheduled_jobs():
         fixed_file_paths=data.get("fixed_file_paths") or [],
         delivery_channels=_clean_channels(data.get("delivery_channels")),
         active=bool(data.get("active", True)),
-        engine_kind=engine_kind,
+        engine_kind=_clean_engine_kind(data.get("engine_kind")),
     )
     SCHEDULER.reload()
     return jsonify({"jobs": _jobs_payload(company_id, customer),
@@ -2255,8 +2281,7 @@ def scheduled_jobs_update():
         "source_mode", "fixed_file_paths", "delivery_channels",
         "active", "engine_kind") if k in data}
     if "engine_kind" in fields:
-        ek = (fields["engine_kind"] or "").strip()
-        fields["engine_kind"] = ek if crossborder_orchestrator.is_kind(ek) else None
+        fields["engine_kind"] = _clean_engine_kind(fields["engine_kind"])
     if "cron_expr" in fields and not _valid_cron((fields.get("cron_expr") or "").strip()):
         return jsonify({"error": "频率无效（cron 表达式无法解析）。"}), 400
     if "fixed_file_paths" in fields and _fixed_paths_rejected(
@@ -3807,6 +3832,56 @@ def today_reject_held(run_id):
     if not released:
         return jsonify({"error": "这次上传没有等待确认的关闭。"}), 404
     return jsonify({"ok": True, "released": released})
+
+
+def _digest_payload(company_id, customer):
+    """The 今日晨报 setting as the page shows it. Says only whether each channel is
+    configured, never the SMTP host or the webhook address."""
+    job = operator_digest.get_job(company_id)
+    latest = {}      # the newest attempt per channel
+    for d in (metrics_store.list_deliveries(job_id=job["id"], limit=20) if job else []):
+        latest.setdefault(d["channel"], d)
+    return {
+        "enabled": bool(job and job["active"]),
+        "time": (operator_digest.job_time(job) if job else operator_digest.DEFAULT_TIME),
+        "channels": (job["delivery_channels"] if job else ["email"]),
+        "next_run_at": _job_next_run_at(job) if job else None,
+        "last_deliveries": list(latest.values()),
+        "last_run_at": (job or {}).get("last_run_at"),
+        "nothing_last_run": (job or {}).get("last_status") == operator_digest.STATUS_NOTHING,
+        "email": customer.get("email") or "",
+        "email_ready": delivery.email_settings_from_env() is not None,
+        "wechat_ready": bool(metrics_store.get_branding(company_id).get("wechat_webhook")),
+    }
+
+
+@app.route("/api/today/digest", methods=["GET", "POST"])
+def today_digest():
+    """The seller's 今日晨报 setting. POST {enabled, time: "HH:MM", channels} turns it on,
+    changes it or pauses it; it is off until the seller turns it on."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    customer = _current_customer()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        enabled = data.get("enabled")
+        if not isinstance(enabled, bool):
+            return jsonify({"error": "请选择开启或关闭晨报。"}), 400
+        if operator_digest.parse_time(data.get("time")) is None:
+            return jsonify({"error": "请填写发送时间，例如 08:30。"}), 400
+        channels = [c for c in _clean_channels(data.get("channels"))
+                    if c in operator_digest.CHANNELS]
+        if enabled and not channels:
+            return jsonify({"error": "请至少选择一个送达渠道。"}), 400
+        if (enabled and "wechat" in channels
+                and not metrics_store.get_branding(company_id).get("wechat_webhook")):
+            return jsonify({"error": "请先在「定时与送达」保存企业微信群机器人地址。"}), 400
+        if enabled or operator_digest.get_job(company_id):
+            operator_digest.save_job(company_id, enabled=enabled, time=data["time"],
+                                     channels=channels)
+            SCHEDULER.reload()
+    return jsonify(_digest_payload(company_id, customer))
 
 
 @app.route("/api/crossborder/<kind>/schedule", methods=["POST"])

@@ -8,7 +8,8 @@
 //   - 自上次查看以来: new / worse / reopened / resolved since this browser's last visit;
 //   - 需要你看一眼: closures held for the seller (confirm / reject) and items older
 //     than the latest files reach;
-//   - 其他事项: the rest, collapsed, grouped by source.
+//   - 其他事项: the rest, collapsed, grouped by source;
+//   - 今日晨报: the seller's setting for the same facts by email or 企业微信 each morning.
 // An action calls the same classify the old worklist pages use, so the two views stay in
 // step. Nothing here sends a reminder or moves money: 催收 is only a link to its page.
 // No amount is ever added across sources.
@@ -16,6 +17,7 @@
 import * as api from "../api.js";
 import { state } from "../state.js";
 import { esc, cny, skeleton } from "../components.js";
+import { fmtNextRun } from "./schedule.js";
 
 // "自上次查看以来" starts at this browser's previous visit. Opens within VISIT_GAP_MS of
 // each other count as one visit, so a refresh keeps the same list.
@@ -67,7 +69,8 @@ const day = (iso) => (iso ? String(iso).slice(0, 10) : "");
 
 // Server times are naive UTC; show them in the seller's local time.
 function utc(iso) {
-  return new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z");
+  const t = String(iso).replace(" ", "T");
+  return new Date(/[zZ]|[+-]\d\d:\d\d$/.test(t) ? t : t + "Z");
 }
 
 function when(iso) {
@@ -259,6 +262,48 @@ function emptyHTML() {
     </div>`;
 }
 
+// ---- 今日晨报 ----------------------------------------------------------------------
+const CHANNEL_LABELS = { email: "邮箱", wechat: "企业微信群" };
+
+function digestStatusHTML(d) {
+  const out = [];
+  if (d.enabled && d.next_run_at) out.push(`下次发送：${esc(fmtNextRun(d.next_run_at))}（北京时间）`);
+  if (d.nothing_last_run && d.last_run_at) {
+    out.push(`${esc(when(d.last_run_at))} 没有需要处理的事项或变化，未发送`);
+  } else {
+    for (const s of d.last_deliveries || []) {
+      const result = s.status === "sent" ? "已发送"
+        : s.status === "unknown" ? esc(s.error) : `发送失败：${esc(s.error)}`;
+      out.push(`上次（${esc(CHANNEL_LABELS[s.channel] || s.channel)}，${esc(when(s.created_at))}）：${result}`);
+    }
+  }
+  return out.map((t) => `<div>${t}</div>`).join("");
+}
+
+function digestHTML(d) {
+  const on = (c) => ((d.channels || []).includes(c) ? "checked" : "");
+  return `<section class="card td-digest">
+      <div class="td-sec-title">今日晨报</div>
+      <p class="muted">每天早上把这一页的要点发给你：现金、最该处理的几件事、数据带来的变化。没有需要处理的事项或变化时不发送。</p>
+      <div class="td-digest-row">
+        <label class="toggle" title="开启或关闭晨报"><input type="checkbox" id="tdDigestOn" aria-label="开启今日晨报" ${d.enabled ? "checked" : ""}><span class="tknob"></span></label>
+        <label for="tdDigestTime">每天</label>
+        <input id="tdDigestTime" class="field-input" type="time" value="${esc(d.time || "08:30")}">
+        <span class="muted">北京时间</span>
+      </div>
+      <div class="td-digest-row">
+        <label class="ob-check"><input type="checkbox" id="tdDigestEmail" ${on("email")}> 邮箱 ${esc(d.email)}</label>
+        <label class="ob-check"><input type="checkbox" id="tdDigestWechat" ${on("wechat")} ${d.wechat_ready || on("wechat") ? "" : "disabled"}> 企业微信群机器人</label>
+      </div>
+      ${d.email_ready ? "" : `<p class="muted">这个站点还没有配置发信服务（.env 里的 SMTP_*），邮件暂时发不出去。</p>`}
+      ${d.wechat_ready ? "" : `<p class="muted">要发到企业微信，请先在<a href="/schedule" data-nav>定时与送达</a>保存群机器人地址。</p>`}
+      <div class="td-actions"><button type="button" class="ghost-btn td-digest-save">保存</button></div>
+      <p class="td-msg form-error" hidden></p>
+      <p class="sch-ok" hidden></p>
+      <div class="muted td-digest-status">${digestStatusHTML(d)}</div>
+    </section>`;
+}
+
 // ---- history ----------------------------------------------------------------------
 function historyHTML(events, currency) {
   if (!events.length) return `<p class="muted">暂无记录。</p>`;
@@ -287,8 +332,10 @@ export async function mount(el) {
         <p class="muted">今天最该处理的几件事。所有事项和金额都来自你上传的文件，排序由程序计算，不经过模型。</p>
       </header>
       <div id="tdBody"><div class="card">${skeleton({ title: true, lines: 5 })}</div></div>
+      <div id="tdDigest"></div>
     </div>`;
   const body = el.querySelector("#tdBody");
+  const digest = el.querySelector("#tdDigest");
   let alive = true;
   let data = null;
 
@@ -308,6 +355,34 @@ export async function mount(el) {
       + needsLookHTML(data.needs_look || {}, sd)
       + restHTML(data.everything_else || [], sd)
       + sourcesHTML(data.sources || []);
+  }
+
+  // Kept outside #tdBody: an action reloads the items without losing an unsaved setting.
+  async function loadDigest() {
+    try {
+      const d = await api.getTodayDigest();
+      if (alive) digest.innerHTML = digestHTML(d);
+    } catch (e) { /* the page works without the setting; the next visit retries */ }
+  }
+
+  async function saveDigest(btn) {
+    const card = btn.closest(".td-digest");
+    const channels = [["#tdDigestEmail", "email"], ["#tdDigestWechat", "wechat"]]
+      .filter(([sel]) => card.querySelector(sel).checked).map(([, c]) => c);
+    btn.disabled = true;
+    try {
+      const d = await api.saveTodayDigest({
+        enabled: card.querySelector("#tdDigestOn").checked,
+        time: card.querySelector("#tdDigestTime").value, channels });
+      if (!alive) return;
+      digest.innerHTML = digestHTML(d);
+      const ok = digest.querySelector(".sch-ok");
+      ok.hidden = false;
+      ok.textContent = d.enabled ? "已保存，晨报已开启。" : "已保存，晨报已关闭。";
+    } catch (err) {
+      btn.disabled = false;
+      showError(card, err);
+    }
   }
 
   function showError(row, err) {
@@ -333,7 +408,9 @@ export async function mount(el) {
     const item = btn.closest("[data-id]");
     const held = btn.closest(".td-held");
     const id = item && item.dataset.id;
-    if (btn.classList.contains("td-decide") && id) {
+    if (btn.classList.contains("td-digest-save")) {
+      await saveDigest(btn);
+    } else if (btn.classList.contains("td-decide") && id) {
       await run(btn, item, () => api.todayDecide(id, btn.dataset.action));
     } else if (btn.classList.contains("td-snooze") && id) {
       await run(btn, item, () => api.todaySnooze(id, Number(btn.dataset.days)));
@@ -358,5 +435,7 @@ export async function mount(el) {
   });
 
   await load();
+  // Nothing to put in a digest yet: the empty page only points at the first upload.
+  if (alive && data && data.has_data) await loadDigest();
   return () => { alive = false; };
 }

@@ -216,6 +216,45 @@ def _deliver_wechat(company_id, company_name, blurb, download_url, view_url=None
     return send_wechat_webhook(webhook, "\n".join(lines))
 
 
+def _attempt(ch, send, *, job_id=None, run_id=None):
+    """Send over one channel and log it. The deliveries row is written as unconfirmed
+    BEFORE the transport is called, so a crash or a lost acknowledgement stays visible."""
+    attempt = metrics_store.record_delivery(ch or "system", DELIVERY_FAILED,
+        job_id=job_id, run_id=run_id, error=metrics_store.DELIVERY_UNCONFIRMED)
+    ok, err = send(ch)
+    if isinstance(err, DeliveryUncertain):
+        status, err = "unknown", metrics_store.DELIVERY_UNCONFIRMED
+    else:
+        status = DELIVERY_SENT if ok else DELIVERY_FAILED
+        metrics_store.finish_delivery(attempt, status, err)
+    return json.dumps({"channel": ch, "ok": ok, "status": status, "error": err})
+
+
+def _send_each_once(channels, scope, send, *, job_id=None, run_id=None, log=None):
+    """`send(channel) -> (ok, error)` over each distinct channel, at most once per
+    `scope` + channel: a replay returns the recorded result instead of sending again.
+    Returns a list of per-channel result dicts; never raises."""
+    results = []
+    for ch in dict.fromkeys((v or "").strip().lower() for v in (channels or [])):
+        try:
+            saved = fusion_tools.execute_once(
+                (*scope, ch), 0, {"channel": ch},
+                lambda: _attempt(ch, send, job_id=job_id, run_id=run_id))
+            result = json.loads(saved)
+        except Exception:
+            # A pending claim or a lost acknowledgement can never authorize another send.
+            result = {"channel": ch, "ok": False, "status": "unknown",
+                      "error": metrics_store.DELIVERY_UNCONFIRMED}
+        if log:
+            try:
+                log("交付[%s]：%s" % (ch or "system",
+                                     "成功" if result["ok"] else result["error"]))
+            except Exception:
+                pass
+        results.append(result)
+    return results
+
+
 def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
                    company_name, recipient_email=None, job_id=None,
                    download_url=None, log=None, occurrence=None):
@@ -231,47 +270,38 @@ def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
     blurb = _summary_blurb(report_markdown)
 
     def send(ch):
-        attempt = metrics_store.record_delivery(ch or "system", DELIVERY_FAILED,
-            job_id=job_id, run_id=run_id, error=metrics_store.DELIVERY_UNCONFIRMED)
         if ch == "email":
-            ok, err = _deliver_email(company_name, blurb, pdf_path,
-                                     recipient_email, download_url,
-                                     view_url=view_url)
-        elif ch == "wechat":
-            ok, err = _deliver_wechat(company_id, company_name, blurb,
-                                      download_url, view_url=view_url)
-        elif ch in ("service_account", "service-account", "fwh"):
-            ok, err = send_service_account_template(company_id, {})
-        else:
-            ok, err = False, "未知交付渠道：%s" % (ch or "(空)")
+            return _deliver_email(company_name, blurb, pdf_path,
+                                  recipient_email, download_url,
+                                  view_url=view_url)
+        if ch == "wechat":
+            return _deliver_wechat(company_id, company_name, blurb,
+                                   download_url, view_url=view_url)
+        if ch in ("service_account", "service-account", "fwh"):
+            return send_service_account_template(company_id, {})
+        return False, "未知交付渠道：%s" % (ch or "(空)")
 
-        if isinstance(err, DeliveryUncertain):
-            status, err = "unknown", metrics_store.DELIVERY_UNCONFIRMED
-        else:
-            status = DELIVERY_SENT if ok else DELIVERY_FAILED
-            metrics_store.finish_delivery(attempt, status, err)
-        return json.dumps({"channel": ch, "ok": ok, "status": status, "error": err})
-
-    results = []
     run = metrics_store.get_run(run_id)
     if not run or run["company_id"] != company_id:
         return [{"channel": ch, "ok": False, "status": DELIVERY_FAILED,
                  "error": "未找到本账户的报告。"} for ch in (channels or [])]
     key = ("schedule", job_id, occurrence) if occurrence else ("run", run_id)
-    for ch in dict.fromkeys((v or "").strip().lower() for v in (channels or [])):
-        scope = ("report_delivery", company_id, key, ch)
-        try:
-            saved = fusion_tools.execute_once(scope, 0, {"channel": ch}, lambda: send(ch))
-            result = json.loads(saved)
-        except Exception:
-            # A pending claim or a lost acknowledgement can never authorize another send.
-            result = {"channel": ch, "ok": False, "status": "unknown",
-                      "error": metrics_store.DELIVERY_UNCONFIRMED}
-        if log:
-            try:
-                log("交付[%s]：%s" % (ch or "system",
-                                     "成功" if result["ok"] else result["error"]))
-            except Exception:
-                pass
-        results.append(result)
-    return results
+    return _send_each_once(channels, ("report_delivery", company_id, key), send,
+                           job_id=job_id, run_id=run_id, log=log)
+
+
+def deliver_digest(*, company_id, job_id, occurrence, channels, subject, text,
+                   markdown, recipient_email=None):
+    """Send the 今日晨报 (no run, no attachment) over each channel, at most once per
+    company, `occurrence` (the scheduled fire) and channel. Logs one deliveries row per
+    channel against the job. Best-effort like deliver_report."""
+    def send(ch):
+        if ch == "email":
+            return send_email(recipient_email, subject, text)
+        if ch == "wechat":
+            return send_wechat_webhook(
+                metrics_store.get_branding(company_id).get("wechat_webhook"), markdown)
+        return False, "未知交付渠道：%s" % (ch or "(空)")
+
+    return _send_each_once(channels, ("today_digest", company_id, occurrence), send,
+                           job_id=job_id)
