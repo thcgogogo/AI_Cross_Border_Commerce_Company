@@ -58,6 +58,7 @@ from agent_team import (  # noqa: E402
     db,
     deliverables,
     delivery,
+    file_pickup,
     fusion_attachments,
     fusion_runtime,
     helpdocs,
@@ -777,14 +778,15 @@ def _run_recon(memory, files_by_role, platform_key=None, period_label=None,
 
 
 def _run_ar(memory, files_by_role, format_key=None, period_label=None,
-            company_id=None, run_id=None, account_id=None):
+            company_id=None, run_id=None, account_id=None, saved_on=None):
     """Background target for an 应收账款 run — the AR sibling of _run_recon. Produces
     the aging report (auto-deliverable) + 催收 drafts that are NEVER auto-sent (human
     approve-then-send only)."""
     try:
         AROrchestrator(
             memory, files_by_role, format_key=format_key, period_label=period_label,
-            company_id=company_id, run_id=run_id, account_id=account_id).run()
+            company_id=company_id, run_id=run_id, account_id=account_id,
+            saved_on=saved_on).run()
     except Exception as e:
         if memory.snapshot().get("status") != "error":
             memory.set_error(f"{type(e).__name__}: {e}")
@@ -1125,6 +1127,16 @@ def _execute_scheduled_job(job, llm=None):
             status = RUN_FAILED
         metrics_store.mark_job_run(job_id, status)
         result.update(ran=status != operator_digest.STATUS_NOTHING, status=status)
+        return result
+
+    # 自动收取文件: look in the seller's folder. Its runs are figures only, with no model call.
+    if engine_kind == file_pickup.JOB_KIND:
+        try:
+            status = file_pickup.check(company_id, customer["id"])      # stamps the job row
+        except Exception:
+            app.logger.exception("file pickup failed for job %s", job_id)
+            status = RUN_FAILED
+        result.update(ran=status in (RUN_SUCCEEDED, RUN_FAILED), status=status)
         return result
 
     # 跨境财务 auto-delivery: a job targeting an evidence engine (threeflow/rebate/invoice/
@@ -2164,10 +2176,11 @@ def _clean_channels(raw):
 
 
 def _clean_engine_kind(raw):
-    """What a 定时任务 runs: a 跨境财务 evidence engine or the 今日晨报. Anything else is
-    None, the report team."""
+    """What a 定时任务 runs: a 跨境财务 evidence engine, the 今日晨报 or 自动收取文件. Anything
+    else is None, the report team."""
     kind = (raw or "").strip()
-    known = crossborder_orchestrator.is_kind(kind) or kind == operator_digest.JOB_KIND
+    known = (crossborder_orchestrator.is_kind(kind)
+             or kind in (operator_digest.JOB_KIND, file_pickup.JOB_KIND))
     return kind if known else None
 
 
@@ -3240,6 +3253,11 @@ def ar_run():
 
     format_key = (request.form.get("format_key") or "").strip()
     period_label = (request.form.get("period") or "").strip()
+    try:        # the day the invoice list was saved on the seller's computer
+        saved_on = datetime.strptime(request.form.get("invoices_saved_on") or "", "%Y-%m-%d")
+        saved_on = min(saved_on.date(), operator_items.business_today())
+    except ValueError:
+        saved_on = None
 
     role_files = []
     for role, field, required in _AR_ROLE_FIELDS:
@@ -3279,7 +3297,7 @@ def ar_run():
     thread = threading.Thread(
         target=_run_ar,
         kwargs=dict(memory=memory, files_by_role=files_by_role, format_key=format_key,
-                    period_label=period_label,
+                    period_label=period_label, saved_on=saved_on,
                     company_id=company_id, run_id=run_id, account_id=customer["id"]),
         daemon=True)
     thread.start()
@@ -3882,6 +3900,50 @@ def today_digest():
                                      channels=channels)
             SCHEDULER.reload()
     return jsonify(_digest_payload(company_id, customer))
+
+
+def _start_pickup_check(company_id, account_id):
+    """Look in the folder now, in the background: files dropped in a moment ago are given
+    time to finish. Does nothing when a check is already running."""
+    def _go():
+        try:
+            file_pickup.check(company_id, account_id, patient=True)
+        except Exception:
+            app.logger.exception("file pickup failed for company %s", company_id)
+
+    threading.Thread(target=_go, daemon=True).start()
+
+
+@app.route("/api/today/pickup", methods=["GET", "POST"])
+def today_pickup():
+    """The seller's 自动收取文件 setting and what the last check saw. POST {enabled} turns it
+    on or off; it is off until the seller turns it on."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    if request.method == "POST":
+        enabled = (request.get_json(silent=True) or {}).get("enabled")
+        if not isinstance(enabled, bool):
+            return jsonify({"error": "请选择开启或关闭自动收取。"}), 400
+        try:
+            file_pickup.save_job(company_id, enabled=enabled)
+        except OSError:
+            return jsonify({"error": "文件夹无法创建，请检查磁盘空间和 PICKUP_DIR 的写入权限。"}), 500
+        SCHEDULER.reload()
+    return jsonify(file_pickup.payload(company_id))
+
+
+@app.route("/api/today/pickup/check", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
+def today_pickup_check():
+    """立即检查: look in the folder now instead of at the next five minutes."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    if not (file_pickup.get_job(company_id) or {}).get("active"):
+        return jsonify({"error": "请先开启自动收取。"}), 400
+    _start_pickup_check(company_id, _current_customer()["id"])
+    return jsonify({**file_pickup.payload(company_id), "checking": True})
 
 
 @app.route("/api/crossborder/<kind>/schedule", methods=["POST"])

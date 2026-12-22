@@ -339,14 +339,17 @@ def _previous_coverage(s, company_id, run_id, source_kind, scope):
 
 
 def _same_file_run(previous, coverage):
-    """The latest earlier run whose files have exactly this run's digests, else None."""
+    """The latest earlier run whose files have exactly this run's digests, else None. A
+    complete list saved again on a later day is not the same: by then more may be due."""
     files = [f for f in (coverage or {}).get("files") or [] if f.get("role")]
     mine = {f["role"]: f.get("digest") for f in files}
     if not mine or not all(mine.values()):
         return None
+    as_of = _date(coverage.get("as_of"))
     by_run = {}
     for r in previous:
-        by_run.setdefault(r.run_id, {})[r.role] = r.digest
+        if not (as_of and r.as_of and r.as_of < as_of):
+            by_run.setdefault(r.run_id, {})[r.role] = r.digest
     for rid in sorted(by_run, reverse=True):
         if by_run[rid] == mine:
             return rid

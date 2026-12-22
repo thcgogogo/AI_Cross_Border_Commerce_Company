@@ -36,7 +36,7 @@ RECON_HEADER = (
 class SettlementOrchestrator:
     def __init__(self, memory, files_by_role, *, platform_key=None, period_label=None,
                  llm=None, cost_listener=None,
-                 company_id=None, run_id=None, account_id=None):
+                 company_id=None, run_id=None, account_id=None, facts_only=False):
         self.memory = memory
         self.files_by_role = files_by_role or {}
         self.platform_key = platform_key
@@ -46,6 +46,7 @@ class SettlementOrchestrator:
         self.account_id = account_id
         self._run_cost = 0.0
         self._pack = None  # the resolved+overridden pack, cached by _reconcile
+        self.facts_only = facts_only  # 自动收取文件: the engine's figures, no model at all
 
         def _tally(model, input_tokens, output_tokens):
             try:
@@ -55,7 +56,9 @@ class SettlementOrchestrator:
             if cost_listener:
                 cost_listener(model, input_tokens, output_tokens)
 
-        if llm is not None:
+        if facts_only:
+            self.llm = None
+        elif llm is not None:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
@@ -130,7 +133,12 @@ class SettlementOrchestrator:
     # ----------------------------------------------------------------------
     def _write_report(self, result):
         """Review source-bound exceptions or use the legacy writer and numeric audit.
-        Both paths keep the engine's bridge banner and deterministic fallback."""
+        Both paths keep the engine's bridge banner and deterministic fallback. A facts-only
+        run is that deterministic body and nothing else."""
+        if self.facts_only:
+            result["review"] = {"outcome": "facts_only", "verification": "not_needed"}
+            return (self._bridge_banner(result) + self._fallback_body(result)
+                    + "\n\n" + workflow_chassis.FACTS_ONLY_NOTE)
         if getattr(self.llm, "fusion_enabled", False):
             return self._bridge_banner(result) + self._council_report(result)
         cfg = config.settlement_writer()

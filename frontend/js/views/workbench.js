@@ -10,7 +10,7 @@ import { state } from "../state.js";
 import { esc, fmtNum, pageHead, skeleton, statusPillHTML } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
 import { openOnboarding } from "./onboarding.js";
-import { cronLabel, isDigest } from "./schedule.js";
+import { cronLabel, isDigest, isPickup } from "./schedule.js";
 
 function reportTitle(goalText) {
   const templates = (state.meta && state.meta.report_goal_templates) || [];
@@ -102,7 +102,7 @@ export function mount(el, ctx) {
 
     // The next REPORT: the daily 今日晨报 is not one, and would always come first.
     const upcoming = jobs
-      .filter((j) => !isDigest(j) && j.active && j.next_run_at && !isNaN(new Date(j.next_run_at)))
+      .filter((j) => !isDigest(j) && !isPickup(j) && j.active && j.next_run_at && !isNaN(new Date(j.next_run_at)))
       .sort((a, b) => new Date(a.next_run_at) - new Date(b.next_run_at))[0];
 
     if (upcoming) {

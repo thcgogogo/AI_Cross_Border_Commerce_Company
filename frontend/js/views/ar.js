@@ -115,6 +115,10 @@ async function mountForm(el, ctx) {
     fd.append("format_key", $("afFormat").value || "");
     fd.append("period", ($("afPeriod").value || "").trim());
     fd.append("invoices_file", invFile);
+    // The list says what was unpaid the day it was saved; the file's own dates may be older.
+    const saved = new Date(invFile.lastModified);
+    fd.append("invoices_saved_on", [saved.getFullYear(), saved.getMonth() + 1, saved.getDate()]
+      .map((n) => String(n).padStart(2, "0")).join("-"));
     fd.append("payments_file", payFile);
     if (cusFile) fd.append("customers_file", cusFile);
 

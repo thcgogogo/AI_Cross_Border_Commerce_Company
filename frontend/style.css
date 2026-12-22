@@ -1468,6 +1468,10 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .td-digest-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; font-size: 14px; }
 .td-digest-row .field-input { width: auto; margin-top: 0; }
 .td-digest-status { margin-top: 8px; }
+.td-digest-row .ghost-btn { width: auto; padding: 5px 12px; font-size: 13px; }
+.td-pick-folder { font-size: 13px; margin: 0 0 10px; }
+.td-pick-folder code { user-select: all; -webkit-user-select: all; word-break: break-all; background: var(--inset); border-radius: 6px; padding: 2px 8px; }
+.td-pick-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 
 /* ===========================================================================
    工作流 hub (/workflow) — workflow_hub.js

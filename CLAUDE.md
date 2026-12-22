@@ -25,7 +25,7 @@ Two surfaces, both sign-in required:
   退税, 无票免税, and its lead tab **现金位置/资金跑道**); and the daily **跨境市场情报** report
   (`/markets`).
 
-`/` is the project's landing page. The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
+`/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
 
 ## Commands
@@ -157,6 +157,16 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   企业微信 each morning: one `scheduled_jobs` row per account with
   `engine_kind="today_digest"`, off by default, no run and no model call, at most once per
   fire and channel (`delivery.deliver_digest`), nothing on a quiet morning.
+  **自动收取文件** (`file_pickup`, `/api/today/pickup`) watches one folder per account
+  (`config.pickup_dir()/<company id>`), off by default: one `scheduled_jobs` row with
+  `engine_kind="file_pickup"`, every 5 minutes. It recognises exports by the columns each
+  engine needs, runs them with `facts_only=True` (no router, no 催收 drafts) and holds back
+  rather than guess: files of a run cover the same days, a file the last run used is waited
+  for, two shops in one role stop that workflow. Never twice: used files are known by their
+  `upload_coverage` digest, tried combinations by `runs.report_path` (a fixed `pickup-…` job
+  id). It only ever reads the seller's files. An 应收 list counts for the day its file was
+  saved (`saved_on`, which the upload form also sends), so an unchanged list of a later day
+  is a new one.
   The Company Lab scores the items and the page over simulated 30-day months
   (`improvement/simulator/month.py`, `lab.py run --scope operator`; see `improvement/LAB.md`).
 

@@ -344,7 +344,7 @@ def _bucket_for_dpd(dpd, boundaries):
     return labels[3]
 
 
-def _infer_as_of(invoices, payments):
+def _infer_as_of(invoices, payments, saved_on=None):
     # Only event dates count: when the invoice was issued and when cash moved.
     # A due date is a future commitment, not evidence of the evaluation date —
     # including it would let a single future-dated invoice push "as of" forward
@@ -356,6 +356,11 @@ def _infer_as_of(invoices, payments):
     for p in payments:
         if p.get("pay_date"):
             dates.append(p["pay_date"])
+    if saved_on:
+        # The list says what was unpaid the day it was saved, also after days without an
+        # invoice or a payment. A later date inside still counts (some tools stamp every
+        # file 1980), but not one in the future: that is a typing mistake.
+        dates = [d for d in dates if d <= date.today()] + [saved_on]
     return max(dates) if dates else date.today()
 
 
@@ -363,7 +368,7 @@ def _infer_as_of(invoices, payments):
 # The aging core (pure — operates on normalized lists)
 # ---------------------------------------------------------------------------
 def compute_aging(invoices, payments, customers, *, pack, recon_totals=None,
-                  learned_rules=None, as_of=None, period_label=None):
+                  learned_rules=None, as_of=None, period_label=None, saved_on=None):
     """Compute the AR aging result. Pure: no DB, no LLM, no file IO. Returns the engine
     output dict (see module docstring + the keys assembled at the end)."""
     invoices = list(invoices or [])
@@ -384,7 +389,7 @@ def compute_aging(invoices, payments, customers, *, pack, recon_totals=None,
 
     _derive_due_dates(invoices, cust_master, default_terms)
     as_of = _parse_date(as_of) if isinstance(as_of, str) else as_of
-    as_of = as_of or _infer_as_of(invoices, payments)
+    as_of = as_of or _infer_as_of(invoices, payments, saved_on)
 
     applications, _open_invoices, unapplied = apply_payments(invoices, payments, tol=tol)
 
@@ -741,7 +746,7 @@ def _build_provenance(name, open_all, n_open, bucket_amounts, labels, overdue_to
 # Record + file tiers (mirror settlement_engine's seams)
 # ---------------------------------------------------------------------------
 def aging_from_records(records_by_role, pack, *, recon_totals=None, learned_rules=None,
-                       as_of=None, period_label=None, file_names=None):
+                       as_of=None, period_label=None, file_names=None, saved_on=None):
     """Normalize raw record dicts for each role, then compute. The testable seam:
     records_by_role = {"invoices": [...], "payments": [...], "customers": [...]}."""
     names = file_names or {}
@@ -753,7 +758,7 @@ def aging_from_records(records_by_role, pack, *, recon_totals=None, learned_rule
                           names.get("customers", "客户主数据"))
     result = compute_aging(inv, pay, cust, pack=pack, recon_totals=recon_totals,
                            learned_rules=learned_rules, as_of=as_of,
-                           period_label=period_label)
+                           period_label=period_label, saved_on=saved_on)
     # 应收 exports list every unpaid invoice whatever its age, so the run covers every
     # invoice up to its as-of date (a COMPLETE list, not a date range).
     result["coverage"] = coverage.build(coverage.KIND_COMPLETE, [
@@ -766,9 +771,10 @@ def aging_from_records(records_by_role, pack, *, recon_totals=None, learned_rule
 
 
 def run_ar_aging(files_by_role, pack, *, recon_totals=None, learned_rules=None,
-                 as_of=None, period_label=None):
+                 as_of=None, period_label=None, saved_on=None):
     """Read each uploaded file (decrypting in memory) into raw records, then compute.
-    files_by_role = {role: (path, display_name)}. Raises ValueError with a
+    files_by_role = {role: (path, display_name)}. `saved_on`: the day the invoice list was
+    saved, when known. Raises ValueError with a
     customer-facing Chinese message when a source can't be read."""
     records, names, digests = {}, {}, {}
     for role, spec in (files_by_role or {}).items():
@@ -777,7 +783,8 @@ def run_ar_aging(files_by_role, pack, *, recon_totals=None, learned_rules=None,
         records[role], digests[role] = coverage.read_table_with_digest(path)
     result = aging_from_records(records, pack, recon_totals=recon_totals,
                                 learned_rules=learned_rules, as_of=as_of,
-                                period_label=period_label, file_names=names)
+                                period_label=period_label, file_names=names,
+                                saved_on=saved_on)
     return coverage.attach_digests(result, digests)
 
 
