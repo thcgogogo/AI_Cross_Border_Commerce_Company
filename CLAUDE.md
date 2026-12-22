@@ -141,7 +141,10 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   run's exceptions into lasting `operator_items` with an append-only
   `operator_item_events` history (对账, 应收, the four 跨境 engines, the 现金位置 crunch). An
   item closes only when a later file covering its date lacks it (应收 and 现金位置 are
-  complete lists); suspicious closures are held for the seller. Thresholds are
+  complete lists); suspicious closures are held for the seller. Files are cut by their
+  own dates and arrive in any order, so a paper or payout whose order predates the file
+  is not a problem (三流合一 `order` / `orders_from`, 对账 `更早订单到账`), and an older file
+  uploaded late creates nothing a newer one covers. Thresholds are
   `config.operator_*` env knobs. The **今日** page (`/today`: `operator_today.build`,
   `/api/today*`, `views/today.js`) ranks them and acts on them with the same classify
   functions the old worklists use; a classify on an old worklist page decides the item too
@@ -151,8 +154,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   `engine_kind="today_digest"`, off by default, no run and no model call, at most once per
   fire and channel (`delivery.deliver_digest`), nothing on a quiet morning.
   The Company Lab scores the items and the page over simulated 30-day months
-  (`improvement/simulator/month.py`, `lab.py run --scope operator`); `improvement/LAB.md`
-  lists the months that fail today.
+  (`improvement/simulator/month.py`, `lab.py run --scope operator`; see `improvement/LAB.md`).
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;

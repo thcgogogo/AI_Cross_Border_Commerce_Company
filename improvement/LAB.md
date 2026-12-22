@@ -170,15 +170,18 @@ upload adds its rows again. Baseline `v4` therefore fails every case, and a
 candidate that passes all 18 is a measurable gain. The 0.90 confidence gate
 needs 35 passes, so use `--replicates 2`.
 
-**Open findings (December 22, 2026).** The current code passes 16 of 18. Until
-these two are fixed, `full` and `operator` runs end `INCONCLUSIVE`:
+**Findings (December 22, 2026).** The first runs passed 16 of 18 and found two
+defects. Both are fixed, and all 18 pass:
 
 - `file_edges`: platforms and banks cut each file by its own dates, so the first
   days of an export hold receipts and payouts for orders placed before it. 三流合一
-  lists those as missing papers and 对账 as an unexplained gap. After 30 clean
-  days, 31 of the 35 listed items are not problems.
-- `late_file`: an older file uploaded after newer ones lists a problem that the
-  newer files already showed was fixed. The next upload removes it.
+  listed those as missing papers and 对账 as an unexplained gap. In a month with
+  two planted problems, 31 of the 35 listed items were not problems.
+- `late_file`: an older file uploaded after newer ones listed a problem that the
+  newer files already showed was fixed.
+
+The papers in these months arrive after fixed delays.
+[test_file_edges.py](../tests/test_file_edges.py) covers delays that vary.
 
 ## Interpreting results
 

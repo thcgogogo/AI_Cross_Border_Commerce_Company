@@ -242,14 +242,20 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
     fx_spread = _money(cb.get("fx_spread"))
     in_transit = in_transit_lag + reserve_amount
 
-    # Residual the boss cares about: platform-settled money that did NOT arrive and
-    # isn't legitimately in transit (lag) or held in reserve. Independent (NOT a plug).
-    unexplained_amount = settled - arrived - in_transit - withdraw_diff
-
     # --- L1 订单匹配 (账本 ↔ 平台) ---
     l1 = _match_orders(ledger, success + refunds, tol)
     # --- L3 银行匹配 (平台结算批次 ↔ 银行到账, many-to-one) ---
-    l3 = _match_batches(success, in_transit_orders, bank, lag, tol)
+    # The mirror of in-transit, at the other end of the files: a bank credit dated before
+    # the first order here could be paid out (first order + lag) and matching none of
+    # them pays an order placed before the platform file. It is not a gap.
+    first_order = min((p["event_time"] for p in platform if p.get("event_time")), default=None)
+    l3 = _match_batches(success, in_transit_orders, bank, lag, tol,
+                        first_payout=_add_days(first_order, lag) if first_order else None)
+    earlier = sum((b.get("net_amount") or _ZERO for b in l3["earlier_bank"]), _ZERO)
+
+    # Residual the boss cares about: platform-settled money that did NOT arrive and
+    # isn't legitimately in transit (lag) or held in reserve. Independent (NOT a plug).
+    unexplained_amount = settled - (arrived - earlier) - in_transit - withdraw_diff
 
     # --- Exception worklist (the non-blocking actionable items) ---
     exceptions = _build_exceptions(l1, l3, in_transit_orders, unexplained_amount, tol)
@@ -288,6 +294,8 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
         "period_label": period_label,
         "platform": pack.get("_key"),
     }
+    if earlier:     # only then: 实收 − (到账 − 更早订单到账) − 在途 = 未解释差异
+        summary["更早订单到账"] = bridge["更早订单到账"] = _f2(earlier)
 
     # --- Provenance source rows (5-key, computed_by=recon_engine) + writer facts ---
     name = (pack.get("display_name_cn") or pack.get("_key") or "结算平台")
@@ -297,7 +305,8 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
         unexplained_amount, unexplained_count, lag,
         platform_file=_first_file(platform), bank_file=_first_file(bank),
         reserve=reserve_amount, n_reserve=reserve_count, fx_spread=fx_spread,
-        currency_in=cb.get("currency_in"), fx_rate=cb.get("fx_rate"))
+        currency_in=cb.get("currency_in"), fx_rate=cb.get("fx_rate"),
+        earlier=earlier, n_earlier=len(l3["earlier_bank"]), first_order=first_order)
 
     # A compact per-order list (success orders only), persisted in the result blob for
     # DOWNSTREAM 跨境财务 sub-tabs to read (三流合一 imports the 订单 leg from here so the
@@ -379,10 +388,16 @@ def _match_orders(ledger, platform_orders, tol):
     }
 
 
-def _match_batches(success, in_transit_orders, bank, lag, tol):
+def _match_batches(success, in_transit_orders, bank, lag, tol, first_payout=None):
     """L3: settle non-in-transit success orders into batches (by batch_no else settle
     date) and match each batch to ONE bank credit by amount (many-to-one). Returns
-    matched/unmatched batches + unmatched bank credits + counts."""
+    matched/unmatched batches + unmatched bank credits + counts. Unmatched credits dated
+    before `first_payout` pay orders older than the platform file: `earlier_bank`."""
+    def is_early(credit):
+        return bool(first_payout and credit.get("event_time")
+                    and credit["event_time"] < first_payout
+                    and (credit.get("net_amount") or _ZERO) > _ZERO)
+
     transit_ids = {id(p) for p in in_transit_orders}
     settleable = [p for p in success if id(p) not in transit_ids]
     batches = {}
@@ -393,7 +408,9 @@ def _match_batches(success, in_transit_orders, bank, lag, tol):
         batches[key]["amount"] += p["_net_settle"]
         batches[key]["orders"].append(p)
 
-    bank_lines = list(bank)
+    # Credits that can belong to these orders are tried first, so equal daily amounts do
+    # not hand an older order's payout to a batch in this file.
+    bank_lines = sorted(bank, key=is_early)
     used = set()
     matched, unmatched_batches = [], []
     for b in batches.values():
@@ -409,10 +426,12 @@ def _match_batches(success, in_transit_orders, bank, lag, tol):
             matched.append((b, bank_lines[hit]))
         else:
             unmatched_batches.append(b)
-    unmatched_bank = [bk for j, bk in enumerate(bank_lines) if j not in used]
+    left = [bk for j, bk in enumerate(bank_lines) if j not in used]
+    unmatched_bank = [bk for bk in left if not is_early(bk)]
     return {
         "matched": matched, "unmatched_batches": unmatched_batches,
         "unmatched_bank": unmatched_bank,
+        "earlier_bank": [bk for bk in left if is_early(bk)],
         "counts": {
             "已匹配": len(matched), "单边挂账本方": len(unmatched_batches),
             "单边挂账对方": len(unmatched_bank),
@@ -545,11 +564,13 @@ def _build_provenance(platform_name, gross, n_success, settled, fee_total,
                       unexplained_amount, unexplained_count, lag,
                       platform_file, bank_file,
                       *, reserve=_ZERO, n_reserve=0, fx_spread=_ZERO,
-                      currency_in=None, fx_rate=None):
+                      currency_in=None, fx_rate=None,
+                      earlier=_ZERO, n_earlier=0, first_order=None):
     """Return (source_rows, facts). source_rows are verification.py-shaped 5-key
     dicts the orchestrator renders into the 数据来源与核验 table; facts are the
     `human_cn`-with-【N】 lines the writer must reproduce verbatim. The reserve / FX
-    facts are appended only for a cross-border run (both 0 otherwise)."""
+    facts are appended only for a cross-border run (both 0 otherwise), the earlier-orders
+    fact only when the bank file holds such payouts."""
     rows, facts = [], []
     anchor = [0]
 
@@ -576,10 +597,15 @@ def _build_provenance(platform_name, gross, n_success, settled, fee_total,
     if fx_spread:
         add("汇兑点差(FX)", fx_spread, f"按汇率 {fx_rate} 折算的汇兑点差成本")
     add("银行实际到账", arrived, f"{n_bank} 笔银行到账求和", source=bank_file)
+    if earlier:
+        add("其中更早订单的到账", earlier,
+            f"{n_earlier} 笔，对应 {first_order.isoformat()} 之前的订单，不在本次结算单内，不计入差异",
+            source=bank_file)
     # The amount is the bank-arrival gap (实收 − 到账 − 在途); the worklist count is a
     # SEPARATE figure (it also includes order-level 单边/部分匹配 items), so the fact must
     # NOT imply the count composes the amount.
-    add("未解释差异", unexplained_amount, "平台应结与银行到账的差额（在途已扣除）")
+    add("未解释差异", unexplained_amount,
+        "平台应结与银行到账的差额（在途" + ("与更早订单的到账" if earlier else "") + "已扣除）")
     return rows, facts
 
 

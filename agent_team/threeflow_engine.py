@@ -306,6 +306,53 @@ def _build_provenance(summary, bridge, *, orders_imported=0):
     return rows, facts
 
 
+ORDER_ABSENT = "absent"                 # the orders file reaches this order's date: it is missing
+ORDER_MAYBE_EARLIER = "maybe_earlier"   # placed before the orders file starts, for all we know
+
+
+def _place_missing_orders(result, normalized, orders):
+    """Say what a missing order proves. Each file is cut by its own dates, so its first
+    days hold papers of orders placed before the orders file, and those are not missing.
+
+    An exception whose ref has no order row gets `order`: ORDER_ABSENT when one of its
+    papers is dated so long after the file's first order that, at the longest delay seen
+    here for that kind of paper, its order would be in the file; else ORDER_MAYBE_EARLIER.
+    It also gets `orders_from` (the file's first order date) and is dated by its earliest
+    paper. `result["orders"]` lists the dated orders, so that a later upload can tell an
+    order that left the file's range from one that is missing (operator_items)."""
+    placed, refs = {}, set()
+    for o in orders:
+        if o.get("ref"):
+            refs.add(o["ref"])
+            if o.get("date"):
+                placed.setdefault(o["ref"], o["date"])
+    result["orders"] = [{"ref": ref, "date": d.isoformat()} for ref, d in placed.items()]
+    if not placed:
+        return                  # no orders to compare with: every paper lacks one
+    start = min(placed.values())
+    longest, dated = {}, {}
+    for role in (ROLE_CUSTOMS, ROLE_INVOICES, ROLE_RECEIPTS, ROLE_LOGISTICS):
+        for row in normalized.get(role) or []:
+            ref, d = row.get("ref"), row.get("date")
+            if not ref or not d:
+                continue
+            if ref in placed:
+                longest[role] = max(longest.get(role, 0), (d - placed[ref]).days)
+            elif ref not in refs:
+                dated.setdefault(ref, []).append((role, d))
+    for e in result["exceptions"]:
+        if e["ref"] in refs:
+            continue
+        rows = dated.get(e["ref"], [])
+        reached = any(role in longest and (d - start).days >= longest[role] for role, d in rows)
+        e["order"] = ORDER_ABSENT if reached else ORDER_MAYBE_EARLIER
+        e["orders_from"] = start.isoformat()
+        if rows:
+            e["event_date"] = min(d for _, d in rows).isoformat()
+        if e["cause"] == "缺流" and not reached:
+            e["detail"] += f"。订单文件从 {start.isoformat()} 开始，该订单可能更早"
+
+
 def check_records(records_by_role, pack=None, *, period_label=None, context=None):
     """Normalize raw per-role records, then cross-check. The testable seam:
     `records_by_role` = {role: [raw row dicts keyed by the source's headers]}."""
@@ -317,11 +364,13 @@ def check_records(records_by_role, pack=None, *, period_label=None, context=None
     # 订单 leg imported from 对账 dates problems but is not an uploaded file here.
     imported = [{"ref": _clean(o.get("ref")), "date": _parse_date(o.get("date"))}
                 for o in ((context or {}).get("orders_from_recon") or [])]
-    return coverage.finish_range_result(
+    coverage.finish_range_result(
         result, normalized,
         role_order=(ROLE_ORDERS, ROLE_CUSTOMS, ROLE_INVOICES, ROLE_RECEIPTS, ROLE_LOGISTICS),
         ref_fields=("ref",),
         extra_rows=({ROLE_ORDERS: imported} if not normalized.get(ROLE_ORDERS) else None))
+    _place_missing_orders(result, normalized, normalized.get(ROLE_ORDERS) or imported)
+    return result
 
 
 def run_threeflow(files_by_role, pack=None, *, period_label=None, context=None):

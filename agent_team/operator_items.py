@@ -15,6 +15,8 @@ append-only `operator_item_events` history:
   - safeguards hold suspicious closures as one batch for the seller (a mass closure, a
     file cut off part-way), ignore an older file uploaded after a newer one, and skip a
     file uploaded twice;
+  - a paper whose order was placed before the orders file is not a missing order
+    (`_beyond_the_orders_file`);
   - the seller's decide / snooze / confirm / reject / undo, and the ranking the morning
     page uses.
 
@@ -33,7 +35,7 @@ from . import config, db
 from .models import (COVERAGE_COMPLETE, COVERAGE_KINDS, COVERAGE_RANGE, ITEM_CLOSED_BY_DATA,
                      ITEM_DECIDED, ITEM_HELD, ITEM_KEY_STRONG, ITEM_KEY_WEAK, ITEM_OPEN,
                      ITEM_OUT_OF_WINDOW, ITEM_SNOOZED, ITEM_STATES, ARFlag, CashPositionReport,
-                     CrossBorderFlag,
+                     CrossBorderFlag, CrossBorderReport,
                      OperatorItem, OperatorItemEvent, SettlementException, SettlementReport,
                      UploadCoverage)
 
@@ -64,6 +66,10 @@ SIGHTING_EVENTS = (EV_NEW, EV_SEEN, EV_AMOUNT, EV_CAUSE, EV_REOPENED)
 _WORKLISTS = {"settlement": (SettlementException, "settlement_exceptions"),
               "ar": (ARFlag, "ar_flags")}
 _WORKLISTS.update({k: (CrossBorderFlag, "crossborder_flags") for k in CROSSBORDER_KINDS})
+
+# How many earlier 三流合一 uploads are asked whether they held an order. More than one, so
+# a cut-off or wrong file among them does not lose the answer.
+_EARLIER_ORDER_FILES = 3
 
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0")
@@ -285,6 +291,8 @@ def _sightings(source_kind, exceptions, scope, row_refs):
                 "event_date": event_date, "deadline": deadline, "amount": amount,
                 "currency": _currency(exc), "count": 1,
                 "row_ref": row_refs[i] if i < len(row_refs) else None,
+                # 三流合一 only: set when the ref has no row in the orders file
+                "order": exc.get("order"), "orders_from": _date(exc.get("orders_from")),
             }
         else:
             cur["amount"] += amount
@@ -366,6 +374,74 @@ def _cutoff_flags(previous, coverage):
             flags.append({"role": f.get("role"), "rows": rows,
                           "previous_rows": prev.row_count, "previous_run": prev.run_id})
     return flags
+
+
+def _newer_windows(previous, source_kind, end, today):
+    """[(kind, start, end)] of the earlier uploads whose files reach past `end`: when there
+    is one, this run's files are older and were uploaded late. A window past `today` comes
+    from a mistyped date and proves nothing."""
+    runs = {}
+    for r in previous:
+        runs.setdefault(r.run_id, []).append(r)
+    windows = [run_window(source_kind, {
+        "kind": rows[0].coverage_kind, "as_of": rows[0].as_of,
+        "files": [{"date_from": r.date_from, "date_to": r.date_to} for r in rows]})
+        for rows in runs.values()]
+    return [w for w in windows if end is not None and w[2] is not None and end < w[2] <= today]
+
+
+def _earlier_orders(s, company_id, previous, orders_from):
+    """{ref: order date} from the few 三流合一 uploads that best cover the days just before
+    `orders_from`: up to the day before it, then as far back as possible. In a rolling
+    export that is the upload about one file length ago, not the latest one."""
+    spans = {}
+    for r in previous:
+        if r.date_from and r.date_to:
+            lo, hi = spans.get(r.run_id, (r.date_from, r.date_to))
+            spans[r.run_id] = min(lo, r.date_from), max(hi, r.date_to)
+    before = orders_from - timedelta(days=1)
+    reach = sorted((-min(hi, before).toordinal(), lo, run_id)
+                   for run_id, (lo, hi) in spans.items() if lo <= before)
+    run_ids = [run_id for _, _, run_id in reach[:_EARLIER_ORDER_FILES]]
+    found = {}
+    if not run_ids:
+        return found
+    for row in (s.query(CrossBorderReport)
+                .filter(CrossBorderReport.company_id == company_id,
+                        CrossBorderReport.run_id.in_(run_ids))
+                .order_by(CrossBorderReport.run_id.asc()).all()):
+        try:
+            orders = json.loads(row.summary_json or "{}").get("orders") or []
+        except ValueError:
+            continue
+        found.update({o["ref"][:128]: _date(o["date"]) for o in orders})
+    return found
+
+
+def _beyond_the_orders_file(s, company_id, previous, sightings, items, start):
+    """Keys of 三流合一 problems this run cannot speak about, because the order is older than
+    its orders file. Each file is cut by its own dates, so papers outlive their order in
+    a rolling export. That covers
+      - a known problem dated before the window: it leaves the window like any other, or
+        stays closed;
+      - a 缺流 that would be new (or reopened) when the order was in an earlier upload and
+        has only left the range, or, if no upload had it, when the engine cannot rule out
+        an older order. An order that vanished from inside the range is a problem."""
+    absent = {k: v for k, v in sightings.items() if v["orders_from"]}
+    earlier = (_earlier_orders(s, company_id, previous,
+                               min(v["orders_from"] for v in absent.values()))
+               if absent else {})
+    beyond = set()
+    for key, sight in absent.items():
+        item = items.get(key)
+        if item is not None and item.event_date and start and item.event_date < start:
+            beyond.add(key)
+        elif sight["cause"] == "缺流" and (item is None or item.state == ITEM_CLOSED_BY_DATA):
+            ordered = earlier.get(sight["ref"])
+            if (ordered < sight["orders_from"] if ordered
+                    else sight["order"] == "maybe_earlier"):
+                beyond.add(key)
+    return beyond
 
 
 # ---------------------------------------------------------------------------
@@ -484,8 +560,9 @@ def ingest_run(company_id, run_id, source_kind, result, *, account_id=None, scop
     Does nothing the second time for the same run_id, and nothing for a file uploaded
     twice. Returns an outcome dict: status (ingested | already_ingested | same_file |
     skipped) and counts: new, seen, changed, reopened, closed, held, out_of_window,
-    unproven (dated problems outside the run's window, not created), older (items an
-    older file could not change), plus the cut-off `flags` and `same_as_run`."""
+    unproven (problems outside the run's window or older than its orders file, not
+    created), older (what an older file uploaded late could not change or add), plus the
+    cut-off `flags` and `same_as_run`."""
     if not company_id or not run_id or not result:
         return {"status": "skipped"}
     if source_kind not in ITEM_SOURCES:
@@ -511,6 +588,10 @@ def ingest_run(company_id, run_id, source_kind, result, *, account_id=None, scop
 
 def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id, scope, now):
     kind, start, end = run_window(source_kind, coverage)
+    # How recent the run is. A file cannot cover days after its upload, so one mistyped
+    # future date must not outrank every later upload. The window itself keeps its dates.
+    today = _business_date(now)
+    reach = min(end, today) if end is not None else None
     prefix = _scope_prefix(source_kind, scope)
     out = {"status": "ingested", "source_kind": source_kind, "run_id": run_id,
            "window": [_iso(start), _iso(end)], "new": 0, "seen": 0, "changed": 0,
@@ -539,6 +620,10 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
         sightings = _sightings(source_kind, exceptions, scope,
                                _row_refs(s, company_id, run_id, source_kind, len(exceptions)))
         growth = config.operator_snooze_growth()
+        newer = _newer_windows(previous, source_kind, reach, today)
+        for key in _beyond_the_orders_file(s, company_id, previous, sightings, items, start):
+            del sightings[key]
+            out["unproven"] += 1
 
         for key, sight in sightings.items():
             weak = sight["strength"] == ITEM_KEY_WEAK
@@ -546,7 +631,7 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
                 continue        # an aggregate over a suspect file: leave the item as it is
             item = items.get(key)
             if item is not None:
-                out[_apply_sighting(s, item, sight, run_id=run_id, end=end,
+                out[_apply_sighting(s, item, sight, run_id=run_id, end=reach,
                                     account_id=account_id, now=now, growth=growth)] += 1
                 continue
             d = sight["event_date"]
@@ -559,6 +644,11 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
                 # run that shows it within its window, if it is still there.
                 out["unproven"] += 1
                 continue
+            if newer and (weak or d is None or any(
+                    k == COVERAGE_COMPLETE or n_start <= d <= n_end
+                    for k, n_start, n_end in newer)):
+                out["older"] += 1   # a newer file covers it and does not have it: solved
+                continue
             item = OperatorItem(
                 company_id=company_id, account_id=account_id, source_kind=source_kind,
                 item_key=key, key_strength=sight["strength"], cause=sight["cause"],
@@ -567,13 +657,18 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
                 amount_first=sight["amount"], amount_now=sight["amount"],
                 currency=sight["currency"], state=ITEM_OPEN,
                 first_seen_run_id=run_id, last_seen_run_id=run_id,
-                first_seen_at=now, last_seen_at=now, last_covered_to=end,
+                first_seen_at=now, last_seen_at=now, last_covered_to=reach,
                 latest_row_ref=sight["row_ref"])
             s.add(item)
             s.flush()
             items[key] = item
             _event(s, item, EV_NEW, run_id=run_id, amount=sight["amount"], now=now)
             out["new"] += 1
+            if newer:       # an old month uploaded late: older than the newer files reach
+                item.state = ITEM_OUT_OF_WINDOW
+                _event(s, item, EV_OUT, run_id=run_id, amount=item.amount_now, now=now,
+                       note="早于更新的文件的覆盖范围")
+                out["out_of_window"] += 1
 
         if end is None:
             return out
@@ -581,7 +676,7 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
         for item in items.values():
             if (item.item_key in sightings or item.state == ITEM_CLOSED_BY_DATA
                     or item.first_seen_run_id == run_id
-                    or not _speaks_after(item, end, run_id)):
+                    or not _speaks_after(item, reach, run_id)):
                 continue
             if item.key_strength == ITEM_KEY_WEAK or kind == COVERAGE_COMPLETE:
                 if not (item.key_strength == ITEM_KEY_WEAK and flags):
@@ -597,7 +692,7 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
 
         for item in leaving:
             item.state = ITEM_OUT_OF_WINDOW
-            item.last_covered_to = end
+            item.last_covered_to = reach
             _event(s, item, EV_OUT, run_id=run_id, amount=item.amount_now, now=now,
                    note=f"早于第 {run_id} 次上传的覆盖起点 {start.isoformat()}")
             out["out_of_window"] += 1
@@ -610,7 +705,7 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
             for item in candidates:
                 if item.state == ITEM_HELD:
                     continue    # already waiting in an earlier batch
-                note = json.dumps({"prev_state": item.state, "end": end.isoformat(),
+                note = json.dumps({"prev_state": item.state, "end": reach.isoformat(),
                                    "reason": reason}, ensure_ascii=False)
                 item.state, item.held_by_run_id = ITEM_HELD, run_id
                 _event(s, item, EV_HELD, run_id=run_id, amount=item.amount_now, now=now,
@@ -619,7 +714,7 @@ def _ingest(company_id, run_id, source_kind, exceptions, coverage, *, account_id
             return out
 
         for item in candidates:
-            _close(s, item, run_id=run_id, end=end, now=now,
+            _close(s, item, run_id=run_id, end=reach, now=now,
                    note=f"第 {run_id} 次上传覆盖至 {end.isoformat()}，已不含此项")
             out["closed"] += 1
     return out
