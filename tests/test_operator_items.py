@@ -908,10 +908,8 @@ def test_month_threeflow_problems_open_and_close_with_the_data(month):
     assert amt["state"] == "closed_by_data"
     closes = [r for k, r, _ in _events(cid, item_id=amt["id"]) if k == "closed_by_data"]
     assert closes == [runs[("threeflow", 11)]]
-    # orders waiting a day or two for customs / receipts close when the flows arrive
-    pending = [it for it in items if it["ref"] not in (NOCUS, AMT)]
-    assert pending and all(it["state"] == "closed_by_data" for it in pending
-                           if it["event_date"] < day(29).isoformat())
+    # orders waiting a day or two for customs / receipts are on their way, not problems
+    assert {it["ref"] for it in items} == {NOCUS, AMT}
 
 
 def test_month_has_no_duplicates_and_nothing_closed_by_mistake(month):

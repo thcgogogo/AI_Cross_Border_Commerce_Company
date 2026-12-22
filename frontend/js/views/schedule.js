@@ -51,6 +51,10 @@ const goalLabel = (goal) => {
   return t ? t.label : "经营周报";
 };
 
+// 今日晨报 is set up on the 今日 page; here it can be paused or deleted like any job.
+export const isDigest = (job) => job.engine_kind === "today_digest";
+const jobTypeLabel = (job) => (isDigest(job) ? "今日页摘要" : goalLabel(job.goal_template));
+
 const channelLabel = (c) => ({ email: "邮箱", wechat: "企业微信", service_account: "服务号" }[c] || c);
 
 // ---------------------------------------------------------------------------
@@ -202,7 +206,7 @@ async function renderEditors(body, ctx) {
     return `<div class="sch-job" data-id="${esc(j.id)}">
         <div class="sch-job-main">
           <div class="sch-job-name">${esc(j.name_cn)}</div>
-          <div class="sch-job-sub">${esc(cronLabel(j.cron_expr))} · ${esc(goalLabel(j.goal_template))} · ${esc(chans)} · ${next}</div>
+          <div class="sch-job-sub">${esc(cronLabel(j.cron_expr))} · ${esc(jobTypeLabel(j))} · ${esc(chans)} · ${next}</div>
         </div>
         <div class="sch-job-acts">
           <label class="toggle" title="${j.active ? "已启用" : "已暂停"}">

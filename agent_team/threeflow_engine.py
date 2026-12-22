@@ -212,7 +212,8 @@ def check(records_by_role, pack=None, *, period_label=None, context=None):
             sum_customs += c.get("amount", _ZERO)
 
         # 1. 缺流 — a required flow is absent
-        missing = [ROLE_CN[r] for r in REQUIRED_ROLES if r not in flows]
+        absent = [r for r in REQUIRED_ROLES if r not in flows]
+        missing = [ROLE_CN[r] for r in absent]
         if missing:
             issues += 1
             n_missing += 1
@@ -220,6 +221,7 @@ def check(records_by_role, pack=None, *, period_label=None, context=None):
             _ex(ref, "缺流", "高", biggest,
                 f"缺少：{ '、'.join(missing) }（四单不齐，"
                 f"{'收汇缺失→退税/收汇风险' if ROLE_CN[ROLE_RECEIPTS] in missing else '合规存疑'}）")
+            exceptions[-1]["missing"] = absent
 
         # 2. 金额不一致
         amts = _amounts(flows)
@@ -306,6 +308,75 @@ def _build_provenance(summary, bridge, *, orders_imported=0):
     return rows, facts
 
 
+ORDER_ABSENT = "absent"                 # the orders file reaches this order's date: it is missing
+ORDER_MAYBE_EARLIER = "maybe_earlier"   # placed before the orders file starts, for all we know
+USUAL_SHARE = 0.95      # a paper is late once this share of its kind arrived in time
+
+
+def _date_against_the_files(result, normalized, orders):
+    """Say what a missing order or paper proves, given that each file is cut by its own
+    dates and papers follow their order after a delay measured in these files.
+
+    First days: they hold papers of orders placed before the orders file, and those are
+    not missing. An exception whose ref has no order row gets `order`: ORDER_ABSENT when
+    one of its papers is dated so long after the file's first order that, at the longest
+    delay seen for that kind of paper, its order would be in the file; else
+    ORDER_MAYBE_EARLIER. It also gets `orders_from` (the file's first order date) and is
+    dated by its earliest paper. `result["orders"]` lists the dated orders, so that a
+    later upload can tell an order that left the file's range from one that is missing.
+
+    Last days: a 缺流 whose order is here gets `waiting` when each missing paper could
+    still arrive after the newest date in the upload, at the usual delay for its kind.
+    That is what USUAL_SHARE of the orders took, rounded down, so that one very late or
+    mistyped payment does not hide a missing one for weeks. The newest date is taken over
+    all the files: when payments stop altogether their own file stops too, and those
+    orders are late, not waiting. A kind of paper that was not uploaded is not on its way.
+
+    operator_items decides what to list from these marks; the figures are unchanged."""
+    placed, refs = {}, set()
+    for o in orders:
+        if o.get("ref"):
+            refs.add(o["ref"])
+            if o.get("date"):
+                placed.setdefault(o["ref"], o["date"])
+    result["orders"] = [{"ref": ref, "date": d.isoformat()} for ref, d in placed.items()]
+    if not placed:
+        return                  # no orders to compare with: every paper lacks one
+    start, end = min(placed.values()), max(placed.values())
+    longest, usual, dated = {}, {}, {}
+    for role in (ROLE_CUSTOMS, ROLE_INVOICES, ROLE_RECEIPTS, ROLE_LOGISTICS):
+        delays = {}         # ref -> days until its first paper of this kind
+        for row in normalized.get(role) or []:
+            ref, d = row.get("ref"), row.get("date")
+            if not ref or not d:
+                continue
+            end = max(end, d)
+            if ref in placed:
+                days = (d - placed[ref]).days
+                longest[role] = max(longest.get(role, 0), days)
+                delays[ref] = min(delays.get(ref, days), days)
+            elif ref not in refs:
+                dated.setdefault(ref, []).append((role, d))
+        if delays:
+            usual[role] = sorted(delays.values())[int(USUAL_SHARE * (len(delays) - 1))]
+    for e in result["exceptions"]:
+        if e["ref"] in refs:
+            d = placed.get(e["ref"])
+            if d and e["cause"] == "缺流" and all(
+                    (end - d).days < usual.get(r, 0) for r in e["missing"]):
+                e["waiting"] = True
+                e["detail"] += "。按本次文件中的常见时长，单证可能仍在路上"
+            continue
+        rows = dated.get(e["ref"], [])
+        reached = any(role in longest and (d - start).days >= longest[role] for role, d in rows)
+        e["order"] = ORDER_ABSENT if reached else ORDER_MAYBE_EARLIER
+        e["orders_from"] = start.isoformat()
+        if rows:
+            e["event_date"] = min(d for _, d in rows).isoformat()
+        if e["cause"] == "缺流" and not reached:
+            e["detail"] += f"。订单文件从 {start.isoformat()} 开始，该订单可能更早"
+
+
 def check_records(records_by_role, pack=None, *, period_label=None, context=None):
     """Normalize raw per-role records, then cross-check. The testable seam:
     `records_by_role` = {role: [raw row dicts keyed by the source's headers]}."""
@@ -317,11 +388,13 @@ def check_records(records_by_role, pack=None, *, period_label=None, context=None
     # 订单 leg imported from 对账 dates problems but is not an uploaded file here.
     imported = [{"ref": _clean(o.get("ref")), "date": _parse_date(o.get("date"))}
                 for o in ((context or {}).get("orders_from_recon") or [])]
-    return coverage.finish_range_result(
+    coverage.finish_range_result(
         result, normalized,
         role_order=(ROLE_ORDERS, ROLE_CUSTOMS, ROLE_INVOICES, ROLE_RECEIPTS, ROLE_LOGISTICS),
         ref_fields=("ref",),
         extra_rows=({ROLE_ORDERS: imported} if not normalized.get(ROLE_ORDERS) else None))
+    _date_against_the_files(result, normalized, normalized.get(ROLE_ORDERS) or imported)
+    return result
 
 
 def run_threeflow(files_by_role, pack=None, *, period_label=None, context=None):

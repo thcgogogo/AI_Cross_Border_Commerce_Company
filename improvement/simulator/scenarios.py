@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 
+from . import month
 from .world import PROFILES, balance, company, digest, iso, price, require
 from .world import validate as validate_world
 
@@ -60,6 +61,13 @@ CATALOGUE = {
         "unregistered blank mixed no_costs short_costs",
         "anonymous missing outage",
     ),
+    # One case is a month of uploads. Keep this family last: a case's position picks its
+    # company and day, so adding before the others would change their documents.
+    "operator": (
+        "repeat paid grows weekly busy",
+        "leaves_window blank_refs returns snoozed two_sellers many_fixed file_edges",
+        "anonymous cut_off same_file late_file rerun wrong_file",
+    ),
 }
 FAMILIES = ("standard", "exception", "recovery")
 CROSS = {"rebate", "invoice", "threeflow", "vatexempt"}
@@ -75,6 +83,7 @@ TARGETS = {
     "invoice": "Correctly exclude invalid input tax",
     "vatexempt": "Correct eligibility and cost coverage",
     "market_intel": "Relevant dated sources and service availability",
+    "operator": "Each problem listed once for a month, none missed or closed by mistake, the right five first",
 }
 
 
@@ -102,6 +111,8 @@ def generate(seed, profile="all", scope="full", mode="fusion"):
             code, day = codes[seed % len(codes)], 60
         else:
             code, day = codes[(i + seed) % len(codes)], 8 + i * 17 % 83
+        if flow == "operator":
+            day = month.LAST
         world = worlds[code]
         req = dict(
             flow=flow,
@@ -272,6 +283,9 @@ def reconcile_documents(req, target):
     """Second calculation over emitted cells. Reject inconsistent fixtures before execution."""
     sheets = req["files"]
     flow = req["flow"]
+    if flow == "operator":
+        month.reconcile(req, target)
+        return
 
     def total(role, field):
         return sum((Decimal(str(row[field])) for row in sheets.get(role + "_file", [])), Decimal(0))
@@ -742,4 +756,5 @@ BUILD = {
     "invoice": invoice,
     "rebate": rebate,
     "vatexempt": vatexempt,
+    "operator": month.operator,
 }

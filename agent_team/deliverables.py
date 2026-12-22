@@ -577,7 +577,7 @@ def build_settlement_ledger(result, out_path):
     Writes an UNENCRYPTED workbook (the caller serves it as an ephemeral download)."""
     result = result or {}
     summary = result.get("summary") or {}
-    order = ["应收", "实收", "到账", "在途金额", "总手续费", "总佣金", "总退款",
+    order = ["应收", "实收", "到账", "更早订单到账", "在途金额", "总手续费", "总佣金", "总退款",
              "未解释差异", "未解释笔数"]
     summary_rows = [[k, summary.get(k)] for k in order if k in summary]
 

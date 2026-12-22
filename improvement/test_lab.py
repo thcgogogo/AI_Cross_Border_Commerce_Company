@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from simulator import engine, execute, history, judge, observe, scenarios, stats, web, world
+from simulator import engine, execute, history, judge, month, observe, scenarios, stats, web, world
 import live_eval
 
 
@@ -39,9 +39,9 @@ class WorldTests(unittest.TestCase):
         _, rows = scenarios.generate(42)
         self.assertEqual(len(rows), len({r["id"] for r in rows}))
         self.assertEqual(
-            Counter(r["family"] for r in rows), dict(standard=46, exception=71, recovery=39)
+            Counter(r["family"] for r in rows), dict(standard=51, exception=78, recovery=45)
         )
-        self.assertEqual(len(rows), 156)
+        self.assertEqual(len(rows), 174)
         self.assertEqual(set(scenarios.TARGETS), {r["flow"] for r in rows})
         self.assertEqual(rows, scenarios.generate(42)[1])
         self.assertEqual(
@@ -78,8 +78,8 @@ class WorldTests(unittest.TestCase):
 
     def test_replicated_generation_has_distinct_companies_and_case_ids(self):
         worlds, cases = scenarios.generate_repeated(42, scope="smoke", replicates=2)
-        self.assertEqual(len(cases), 20)
-        self.assertEqual(len({case["id"] for case in cases}), 20)
+        self.assertEqual(len(cases), 22)
+        self.assertEqual(len({case["id"] for case in cases}), 22)
         self.assertEqual(len(worlds), 10)
         self.assertTrue(any(case["id"].endswith("#r2") for case in cases))
         for case in cases:
@@ -174,6 +174,7 @@ FAULTS = {
     "rebate": ("可退税额", 90000),
     "invoice": ("有效进项税额", 0),
     "vatexempt": ("符合无票免税出口额", 0),
+    "operator": ("days", []),
 }
 
 
@@ -196,7 +197,7 @@ class Calibration(unittest.TestCase):
                     )
                 )
 
-    def test_50_controls(self):
+    def test_five_controls_per_workflow(self):
         tested = Counter()
         for case, pair in zip(self.plan, self.rows):
             with self.subTest(flow=case["flow"]):
@@ -218,8 +219,8 @@ class Calibration(unittest.TestCase):
                 ):
                     self.assertEqual(judge.compare(old, new, protected=protection)[0], want)
                     tested[want] += 1
-        self.assertEqual(sum(tested.values()), 50)
-        self.assertEqual(set(tested.values()), {10})
+        self.assertEqual(sum(tested.values()), 55)
+        self.assertEqual(set(tested.values()), {11})
 
     def test_incomplete_or_changed_evidence(self):
         for r in ([], self.rows[:-1], self.rows[::-1]):
@@ -289,6 +290,184 @@ class Calibration(unittest.TestCase):
                     self.assertEqual(len(result["flags"]), size)
                     self.assertEqual(result["review_count"], min(100, size))
                     self.assertEqual(result["operator_review_items"], size)
+
+
+def perfect_month(case):
+    """What a seller would see if the application made no mistake at all."""
+    days = []
+    for day in case["expected"]["days"]:
+        pages = []
+        for page in day["pages"]:
+            rows = [[f["source"], f["ref"], f["cause"], "out_of_window" if f["open"] is False
+                     else "open", float(f["amount"]), 1] for f in page["facts"]]
+            states = {month.identity(*row[:3]): {row[3]} for row in rows}
+            pages.append({"list": rows, "top": [list(key) for key in month.ranking(
+                day["day"], page["facts"], states)]})
+        days.append({"day": day["day"], "pages": pages})
+    history = [[[f["source"], f["ref"], f["cause"], f["sightings"] or 1] for f in page["facts"]]
+               for page in case["expected"]["days"][-1]["pages"]]
+    return {"http": 200, "denied": True, "days": days, "history": history}
+
+
+class MonthTests(unittest.TestCase):
+    """The 30-day family: its answer key, its fixtures and each of its checks."""
+
+    @classmethod
+    def setUpClass(cls):
+        _, rows = scenarios.generate(42, scope="operator")
+        cls.cases = {row["name"]: row for row in rows}
+
+    def facts(self, name, day, seller=0):
+        """{last two digits of the reference: fact} on one day of the answer key."""
+        page = self.cases[name]["expected"]["days"][day - 1]["pages"][seller]
+        return {f["ref"][-2:] + f["cause"]: f for f in page["facts"]}
+
+    def first(self, name, day):
+        page = self.cases[name]["expected"]["days"][day - 1]["pages"][0]
+        return [(source, ref[-2:]) for source, ref, _ in month.ranking(day_iso(day), page["facts"], {})]
+
+    def test_answer_key_matches_the_design(self):
+        # Repeat: one item, thirty sightings.
+        self.assertEqual(self.facts("repeat", 30)["01"]["sightings"], 30)
+        self.assertEqual(self.facts("repeat", 30)["01"]["amount"], "18400.00")
+        # Fixed: issued 90 days before day 1, paid on day 12.
+        self.assertIn("01", self.facts("paid", 11))
+        self.assertNotIn("01", self.facts("paid", 12))
+        # Grows: a second instalment on day 8 moves it up.
+        self.assertEqual(self.first("grows", 7), [("ar", "03"), ("ar", "02"), ("ar", "01")])
+        self.assertEqual(self.first("grows", 8), [("ar", "01"), ("ar", "03"), ("ar", "02")])
+        # Leaves the window: listed for the whole month, no longer current from day 6.
+        self.assertIsNot(self.facts("leaves_window", 5)["01"]["open"], False)
+        self.assertTrue(all(self.facts("leaves_window", d)["01"]["open"] is False
+                            for d in range(6, 31)))
+        # No reference: one entry whose amount follows the lines.
+        blank = [self.facts("blank_refs", d)[""] for d in (2, 4, 6, 10)]
+        sizes = [float(f["amount"]) for f in blank]
+        self.assertTrue(sizes[0] < sizes[1] < sizes[2] and sizes[3] < sizes[2])
+        # Reappears: fixed on day 6, back on day 18.
+        self.assertEqual([d for d in range(1, 31) if "01" in self.facts("returns", d)],
+                         [3, 4, 5, *range(18, 31)])
+        # Snooze: 15% growth wakes one on day 4, the other sleeps its seven days.
+        asleep = {ref: [d for d in range(1, 31) if not self.facts("snoozed", d)[ref]["open"]]
+                  for ref in ("01", "02", "03")}
+        self.assertEqual(asleep, {"01": [1, 2, 3], "02": [*range(1, 8)], "03": [10, 11, 12]})
+        # Two sellers share references and nothing else.
+        self.assertNotIn("01", self.facts("two_sellers", 8, seller=1))
+        self.assertIn("01", self.facts("two_sellers", 8, seller=0))
+        # A cut-off, foreign or late file proves nothing.
+        for name, days in (("cut_off", (15, 18, 22)), ("wrong_file", (15,))):
+            for day in days:
+                self.assertEqual(self.facts(name, day - 1).keys(), self.facts(name, day).keys())
+        self.assertNotIn("03", self.facts("late_file", 20))
+
+    def test_ranking_puts_overdue_before_large_before_small(self):
+        def fact(ref, amount, due="", date="2026-04-01"):
+            return dict(source="ar", ref=ref, cause="", amount=amount, due=due, date=date, open=True)
+
+        rows = [fact("small", "4999.99"), fact("large", "5000.00"), fact("huge", "90000.00"),
+                fact("soon", "10.00", day_iso(8)), fact("later", "20.00", day_iso(9)),
+                fact("overdue", "300.00", "2026-03-20"), fact("older", "5000.00", date="2026-03-31")]
+        self.assertEqual([ref for _, ref, _ in month.ranking(day_iso(1), rows, {})],
+                         ["overdue", "soon", "huge", "older", "large"])
+
+    def test_every_seed_reconciles_and_stays_private(self):
+        for seed in (0, 1, 2**31 - 1):
+            _, rows = scenarios.generate(seed, scope="operator")
+            self.assertEqual(len(rows), 18)
+            for case in rows:
+                sent = world.encode(case["input"])
+                for private in ("sightings", "facts", "must", "expected"):
+                    self.assertNotIn(f'"{private}"', sent)
+        for upload in self.cases["busy"]["input"]["uploads"]:
+            for rows in observe.export_rows(self.cases["busy"]["input"]["files"], upload).values():
+                self.assertFalse([k for row in rows for k in row if k.startswith("_")])
+
+    def test_fixture_that_disagrees_with_its_answers_is_rejected(self):
+        def lose_ledger_line(case):
+            case["input"]["files"]["settlement.ledger"].pop(35)
+
+        def change_amount(case):
+            case["input"]["files"]["ar.invoices"][-1]["金额"] = "1.00"
+
+        def forget_problem(case):
+            case["expected"]["days"][9]["pages"][0]["facts"].pop()
+
+        def invent_problem(case):
+            facts = case["expected"]["days"][9]["pages"][0]["facts"]
+            facts.append(dict(facts[0], ref="A999"))
+
+        for change in (lose_ledger_line, change_amount, forget_problem, invent_problem):
+            case = deepcopy(self.cases["busy"])
+            change(case)
+            case["document_sha256"] = world.digest(case["input"])
+            with self.subTest(change.__name__), self.assertRaises(ValueError):
+                scenarios.validate(case)
+
+    def test_a_perfect_month_passes_and_each_mistake_is_named(self):
+        for name, case in self.cases.items():
+            if name != "anonymous":
+                result = judge.grade(case, perfect_month(case))
+                self.assertEqual(result["errors"], [], name)
+
+        def page(seen, day):
+            return seen["days"][day - 1]["pages"][0]
+
+        def twice(seen):
+            page(seen, 9)["list"][0][5] = 2
+
+        def never_listed(seen):
+            for day in seen["days"]:
+                rows = day["pages"][0]["list"]
+                rows[:] = [r for r in rows if not r[1].endswith("03")]
+
+        def closed_too_early(seen):
+            page(seen, 20)["list"].pop(0)
+
+        def still_there(seen):
+            page(seen, 12)["list"].append(page(seen, 11)["list"][0])
+
+        def invented(seen):
+            page(seen, 4)["list"].append(["threeflow", "X1", "缺流", "open", 5.0, 1])
+
+        def off_by_a_cent(seen):
+            page(seen, 4)["list"][0][4] += 0.01
+
+        def swapped(seen):
+            page(seen, 4)["top"].reverse()
+
+        def counted_again(seen):
+            seen["history"][0][0][3] += 1
+
+        def lost_a_day(seen):
+            seen["days"].pop()
+
+        for change, check in ((twice, "duplicates"), (never_listed, "missed"),
+                              (closed_too_early, "wrong_closures"), (still_there, "left_open"),
+                              (invented, "false_alarms"), (off_by_a_cent, "wrong_amounts"),
+                              (swapped, "top_five"), (counted_again, "history"),
+                              (lost_a_day, "days")):
+            seen = perfect_month(self.cases["paid"])
+            change(seen)
+            with self.subTest(check):
+                result = judge.grade(self.cases["paid"], seen)
+                self.assertEqual(result["state"], "fail")
+                self.assertIn(check, result["errors"])
+
+    def test_old_worklists_are_scored_like_the_morning_page(self):
+        """A revision without the morning page is measured on what it does show: every
+        upload adds its rows again. Once the approved baseline has the page, it must pass."""
+        case = self.cases["repeat"]
+        with execute.worker(execute.snapshots()["baseline"]) as run:
+            seen = run(case["input"])
+        errors = judge.grade(case, seen)["errors"]
+        if seen["http"] == 404:
+            self.assertEqual(errors, ["http", "duplicates", "top_five", "history"])
+        else:
+            self.assertEqual(errors, [])
+
+
+def day_iso(day):
+    return month.on(day)
 
 
 class StatsTests(unittest.TestCase):

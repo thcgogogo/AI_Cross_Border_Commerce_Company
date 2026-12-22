@@ -2,7 +2,7 @@
 from decimal import Decimal, InvalidOperation
 import re
 
-from . import stats
+from . import month, stats
 from .scenarios import CROSS, validate
 from .world import digest, require
 
@@ -39,6 +39,8 @@ def contracts(case):
     want = dict(case["expected"])
     if "http" in want:
         return want
+    if flow == "operator":
+        return dict(http=200, days="complete", denied=True, **{name: [] for name in month.CHECKS})
     state = want.get("job_state", "done")
     want.update(
         http=200,
@@ -95,6 +97,9 @@ def grade(case, observed):
     expected = contracts(case)
     flow = case["flow"]
     checks = []
+    if flow == "operator" and expected["http"] == 200:
+        # The worker reports what the seller saw; only the parent knows what was planted.
+        observed = dict(observed, **month.findings(case["expected"], observed))
 
     def test(key, target, actual):
         checks.append(dict(key=key, expected=target, actual=actual, ok=equal(actual, target)))
@@ -103,7 +108,7 @@ def grade(case, observed):
         # Numeric engine fields come from the stored result. Never substitute a side-channel value.
         value = observed.get("summary", {}).get(key, observed.get(key))
         test(key, target, value)
-    if expected["http"] == 200:
+    if expected["http"] == 200 and flow != "operator":
         if flow == "report":
             test("evidence", True, observed.get("source_count", 0) > 0)
         if flow == "settlement" and case["input"]["mode"] == "fusion":

@@ -155,6 +155,7 @@ async function mountResult(el, ctx, runId) {
   const s = r.summary || {};
   const cards = [
     ["应收", s["应收"]], ["实收", s["实收"]], ["到账", s["到账"]],
+    ...(Number(s["更早订单到账"]) ? [["其中更早订单", s["更早订单到账"]]] : []),
     ["在途", s["在途金额"]], ["总手续费", s["总手续费"]], ["未解释差异", s["未解释差异"]],
   ].map(([k, v]) =>
     `<div class="recon-card ${k === "未解释差异" && Number(v) ? "warn" : ""}">
