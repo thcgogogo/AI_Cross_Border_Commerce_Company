@@ -117,8 +117,8 @@ function factsHTML(it) {
   const facts = [];
   if (it.key_strength === "weak") facts.push("无参考号的同类汇总");
   else if (it.ref) facts.push(`参考号 ${esc(it.ref)}`);
-  if (it.deadline) facts.push(`${it.source_kind === "ar" ? "到期日" : "截止"} ${esc(day(it.deadline))}`);
-  else if (it.event_date) facts.push(`日期 ${esc(day(it.event_date))}`);
+  if (it.deadline) facts.push(`${esc(it.deadline_label)} ${esc(day(it.deadline))}`);
+  if (it.event_date && it.event_date !== it.deadline) facts.push(`日期 ${esc(day(it.event_date))}`);
   if (it.first_seen_at) facts.push(`首次发现 ${esc(localDay(it.first_seen_at))}`);
   if (it.amount_first != null && it.amount_now != null && it.amount_first !== it.amount_now) {
     facts.push(`金额 ${esc(money(it.amount_first, it.currency))} → ${esc(money(it.amount_now, it.currency))}`);
@@ -173,12 +173,19 @@ function cashHTML(cash) {
     </section>`;
 }
 
+// What a 退税 deadline means, once per section however many items share it.
+function dueNotesHTML(items) {
+  return [...new Set(items.map((it) => it.deadline_note).filter(Boolean))].map((note) =>
+    `<p class="td-due-note">退税收汇：${esc(note)}</p>`).join("");
+}
+
 function actOnHTML(items, snoozeDays) {
   const body = items.length ? items.map((it) => itemHTML(it, snoozeDays)).join("")
     : `<p class="muted">目前没有待处理的事项 ✓</p>`;
   return `<section class="card td-act">
       <div class="td-sec-title">先处理这几件</div>
       <p class="muted">按紧急程度、涉及金额、发生时间排序。</p>
+      ${dueNotesHTML(items)}
       ${body}
     </section>`;
 }
@@ -239,6 +246,7 @@ function restHTML(groups, snoozeDays) {
       <div class="td-sec-title">其他事项</div>
       ${groups.map((g) => `<details class="td-group">
           <summary>${esc(g.source_label)} · ${esc(g.items.length)} 项</summary>
+          ${dueNotesHTML(g.items)}
           ${g.items.map((it) => itemHTML(it, snoozeDays)).join("")}
         </details>`).join("")}
     </section>`;

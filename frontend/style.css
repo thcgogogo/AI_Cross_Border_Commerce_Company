@@ -1443,6 +1443,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .td-badge-big { background: var(--amber-soft); color: #b9770e; }
 .td-badge-stale { background: var(--amber-soft); color: #b9770e; }
 .td-facts { margin: 4px 0 8px; }
+.td-due-note { font-size: 13px; margin: 6px 0 0; }
 .td-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .td-actions .ghost-btn { width: auto; padding: 5px 12px; font-size: 13px; }
 .td-link { font-size: 13px; font-weight: 600; }

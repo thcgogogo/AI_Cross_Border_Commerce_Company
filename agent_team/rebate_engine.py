@@ -15,6 +15,7 @@ Deterministic checks:
                    precondition for 退税; if no receipts file is supplied at all, ONE
                    summary-level note is emitted instead of per-export spam. An export
                    whose payment is not due yet is marked `waiting` (`_mark_not_due_yet`).
+                   Each one carries its `deadline` (`payment_deadline`).
   3. 退税率缺失    an export row with no 退税率 fell back to the pack default rate.
   4. 进项税额为0   an input invoice carrying a 税率 but a 税额 of 0 (data-quality flag).
 
@@ -32,6 +33,7 @@ Grounding (2026): 出口退税率 is a four-tier structure 13% / 9% / 6% / 0%; t
 (可退税额 = min(理论, 进项)) approximates that. The pack `default_rebate_rate` (0.13, the
 standard-rate case) and the column names must still be confirmed per product/account.
 """
+from datetime import date
 from decimal import Decimal
 
 from . import coverage
@@ -53,6 +55,13 @@ ROLE_EXPORTS = "exports"
 ROLE_RECEIPTS = "receipts"
 ROLE_CN = {ROLE_INPUT_INVOICES: "进项专票", ROLE_EXPORTS: "报关/出口",
            ROLE_RECEIPTS: "收汇/结汇"}
+
+CAUSE_UNPAID = "收汇缺失"
+CAUSE_NO_RATE = "退税率缺失(用默认)"
+CAUSE_NO_TAX = "进项税额为0"
+# The files that show whether each of these is solved. An upload without them proves nothing.
+SHOWN_BY = {CAUSE_UNPAID: {ROLE_EXPORTS, ROLE_RECEIPTS}, CAUSE_NO_RATE: {ROLE_EXPORTS},
+            CAUSE_NO_TAX: {ROLE_INPUT_INVOICES}}
 
 # Canonical fields per role (mapped from raw headers via the pack column_map).
 _FIELDS = {
@@ -81,6 +90,19 @@ DEFAULT_PACK = {
                         "date": "结汇日期"},
     },
 }
+
+
+def payment_deadline(exported):
+    """The last day an export of that customs date may be paid for: 30 April of the next
+    year. After it a refund already received has to be paid back.
+
+    财政部 税务总局公告2026年第11号 (申报退（免）税期限) and 国家税务总局公告2026年第5号 第四十八条;
+    the same date under 国家税务总局公告2022年第9号 for exports before 2026. A contract that
+    sets a later final payment date (within 36 months of the export) moves it, and the
+    grounds for 视同收汇 lift it. No upload shows either, so the seller decides."""
+    if not exported or exported.year >= date.max.year:      # 9999-12-31 stands for no date
+        return None
+    return date(exported.year + 1, 4, 30)
 
 
 def _tolerance(pack):
@@ -169,6 +191,13 @@ def check(records_by_role, pack=None, *, period_label=None, context=None):
             "amount": _f2(amount), "detail": detail,
         })
 
+    def _unpaid(ref, export, what):
+        due = coverage.iso(payment_deadline(export.get("date")))
+        _ex(ref, CAUSE_UNPAID, "高", export.get("fob_amount", _ZERO),
+            f"{what}（收汇/结汇为退税前提，未收汇不可退税"
+            + (f"；收汇截止 {due}" if due else "") + "）")
+        exceptions[-1]["deadline"] = due
+
     # 1. 进项税额合计 — the available input-VAT pool
     sum_input_tax = _ZERO
     for inv in inputs:
@@ -176,7 +205,7 @@ def check(records_by_role, pack=None, *, period_label=None, context=None):
         sum_input_tax += tax
         # data-quality: a 税率 present but 税额 == 0 is suspect
         if inv.get("rate") is not None and tax <= _ZERO:
-            _ex(inv.get("invoice_no") or "", "进项税额为0", "中", _ZERO,
+            _ex(inv.get("invoice_no") or "", CAUSE_NO_TAX, "中", _ZERO,
                 f"进项专票「{inv.get('invoice_no') or '?'}」有税率 {_fmt_rate(inv.get('rate'))}"
                 f" 但税额为 0（请核对税额列）")
     # cross-sub-tab: borrow the input-VAT pool from 发票审核 when no 进项专票 uploaded
@@ -212,7 +241,7 @@ def check(records_by_role, pack=None, *, period_label=None, context=None):
         label = customs or ref or ""
 
         if used_default:
-            _ex(label, "退税率缺失(用默认)", "中", theoretical,
+            _ex(label, CAUSE_NO_RATE, "中", theoretical,
                 f"报关「{label or '?'}」未提供退税率，按默认 {_fmt_rate(default_rate)} 估算"
                 f"（退税率随商品HS编码而定，须核实）")
 
@@ -221,14 +250,10 @@ def check(records_by_role, pack=None, *, period_label=None, context=None):
             if ref in settled_refs:
                 n_settled += 1
             else:
-                _ex(ref, "收汇缺失", "高", fob,
-                    f"报关「{label or '?'}」无已结汇收汇记录（收汇/结汇为退税前提，"
-                    f"未收汇不可退税）")
+                _unpaid(ref, ex, f"报关「{label or '?'}」无已结汇收汇记录")
         elif has_receipts and not ref:
             # no ref to match on; treat as unmatched
-            _ex(label, "收汇缺失", "高", fob,
-                f"报关「{label or '?'}」无订单号无法关联收汇（收汇/结汇为退税前提，"
-                f"未收汇不可退税）")
+            _unpaid(label, ex, f"报关「{label or '?'}」无订单号无法关联收汇")
 
     # cross-sub-tab: corroborate 收汇 from 对账's 到账 when no 收汇/结汇 uploaded. This is a
     # SOFT, magnitude-aware corroboration — it must NOT erase the precondition caveat on the
@@ -350,7 +375,7 @@ def _mark_not_due_yet(result, normalized):
         result, exports, {ROLE_RECEIPTS: [r for r in receipts if r["settled"] > _ZERO]})
     newest = coverage.newest_date(*normalized.values())
     for e in result["exceptions"]:
-        if e["cause"] != "收汇缺失" or e["ref"] not in placed:
+        if e["cause"] != CAUSE_UNPAID or e["ref"] not in placed:
             continue
         e["missing"] = [ROLE_RECEIPTS]
         if coverage.may_still_arrive(placed[e["ref"]], newest, delays, e["missing"]):

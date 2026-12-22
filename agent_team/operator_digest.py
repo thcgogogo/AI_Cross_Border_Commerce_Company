@@ -17,7 +17,7 @@ and nothing to look at sends nothing.
 import re
 
 from . import config, delivery, metrics_store, operator_today
-from .models import (DELIVERY_SENT, ITEM_OPEN, RUN_FAILED, RUN_SUCCEEDED,
+from .models import (DELIVERY_SENT, ITEM_OPEN, ITEM_OUT_OF_WINDOW, RUN_FAILED, RUN_SUCCEEDED,
                      SOURCE_LATEST_UPLOAD)
 
 JOB_KIND = "today_digest"
@@ -55,10 +55,10 @@ def _money(amount, currency="CNY"):
 def _due(item):
     if not item.get("deadline"):
         return ""
-    is_ar = item["source_kind"] == "ar"
     if item.get("past_deadline"):
-        return f"{'已逾期' if is_ar else '已过截止日'}（{item['deadline']}）"
-    return f"{'到期日' if is_ar else '截止'} {item['deadline']}"
+        late = "已逾期" if item["source_kind"] == "ar" else "已过截止日"
+        return f"{late}（{item['deadline']}）"
+    return f"{item['deadline_label']} {item['deadline']}"
 
 
 def _item_line(item):
@@ -89,7 +89,9 @@ def _sections(data):
                          f"缺口 {_money(cash.get('shortfall'))}")
         out.append(("现金", lines))
     if data["act_on"]:
-        out.append(("先处理这几件", [f"{it['rank']}. {_item_line(it)}" for it in data["act_on"]]))
+        out.append(("先处理这几件", [f"{it['rank']}. {_item_line(it)}" for it in data["act_on"]]
+                    + [f"退税收汇：{note}" for note in dict.fromkeys(
+                        it["deadline_note"] for it in data["act_on"] if it["deadline_note"])]))
     changes = []
     for change, label in _CHANGES:
         items = [c["item"] for c in data["since_last"] if c["change"] == change]
@@ -104,7 +106,8 @@ def _sections(data):
                     + _per_source(data["needs_look"]["out_of_window"]))
     if look:
         out.append(("需要你看一眼", look))
-    rest = [it for g in data["everything_else"] for it in g["items"] if it["state"] == ITEM_OPEN]
+    rest = [it for g in data["everything_else"] for it in g["items"]
+            if it["state"] in (ITEM_OPEN, ITEM_OUT_OF_WINDOW)]
     if rest:
         out.append(("其他待处理", [_per_source(rest)]))
     old = [f"{s['source_label']}（最近上传 {s['latest_upload']}）"
