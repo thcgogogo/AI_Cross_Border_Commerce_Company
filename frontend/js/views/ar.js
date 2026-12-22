@@ -267,8 +267,8 @@ async function renderFlags(el, runId) {
   const suspect = items.filter((it) => it.grade === "疑似");
   const confirmed = items.filter((it) => it.grade !== "疑似");
   host.innerHTML =
-    (suspect.length ? `<h3 class="ar-grp warn">疑似（请先核实）</h3>` + suspect.map(flagRowHTML).join("") : "") +
-    (confirmed.length ? `<h3 class="ar-grp">确定逾期</h3>` + confirmed.map(flagRowHTML).join("") : "");
+    (suspect.length ? `<h3 class="ar-grp warn">疑似（请先核实）</h3>` + suspect.map((it) => flagRowHTML(it)).join("") : "") +
+    (confirmed.length ? `<h3 class="ar-grp">确定逾期</h3>` + confirmed.map((it) => flagRowHTML(it)).join("") : "");
 
   host.addEventListener("click", async (e) => {
     const btn = e.target.closest(".exc-classify");

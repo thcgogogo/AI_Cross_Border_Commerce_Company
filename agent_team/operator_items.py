@@ -24,7 +24,7 @@ their own source and currency and are never summed across sources.
 """
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy.exc import IntegrityError
@@ -91,6 +91,23 @@ def _dec(value):
         return Decimal(str(value if value not in (None, "") else 0)).quantize(_CENT)
     except (InvalidOperation, ValueError):
         return _ZERO
+
+
+def business_today():
+    """The seller's today in config.app_timezone(), so a server running in UTC still
+    follows the seller's day. The server's own date when the timezone is unknown."""
+    tz = config.app_timezone()
+    return datetime.now(tz).date() if tz is not None else date.today()
+
+
+def _business_date(utc_dt):
+    """A stored naive-UTC time as a date in the business timezone."""
+    if utc_dt is None:
+        return None
+    tz = config.app_timezone()
+    if tz is None:
+        return utc_dt.date()
+    return utc_dt.replace(tzinfo=timezone.utc).astimezone(tz).date()
 
 
 # ---------------------------------------------------------------------------
@@ -670,7 +687,7 @@ def snooze(company_id, item_id, days, *, today=None, now=None):
     days = int(days)
     if not 1 <= days <= 30:
         raise ValueError("snooze days must be between 1 and 30")
-    today, now = today or date.today(), now or datetime.utcnow()
+    today, now = today or business_today(), now or datetime.utcnow()
     with db.session_scope() as s:
         item = _owned(s, company_id, item_id)
         if item is None or item.state in (ITEM_CLOSED_BY_DATA, ITEM_HELD):
@@ -686,7 +703,7 @@ def wake_due(company_id, *, today=None, now=None):
     Returns how many woke."""
     if not company_id:
         return 0
-    today, now = today or date.today(), now or datetime.utcnow()
+    today, now = today or business_today(), now or datetime.utcnow()
     soon = today + timedelta(days=config.operator_deadline_days())
     woke = 0
     with db.session_scope() as s:
@@ -746,6 +763,97 @@ def undo_close(company_id, item_id, *, now=None):
         _event(s, item, EV_REOPENED, amount=item.amount_now, actor="user", now=now,
                note="撤销自动关闭")
         return _item_dict(item)
+
+
+def decide_from_worklist(company_id, table, row_id, label, *, now=None):
+    """Keep the lasting item in step with a classify done on an old worklist page: the
+    unclosed item whose newest worklist row is `<table>:<row_id>` takes the label as the
+    seller's decision. None when no item points at that row (an older run's row, or a
+    problem that is not tracked)."""
+    if not company_id or not row_id or not label or table not in \
+            {t for _, t in _WORKLISTS.values()}:
+        return None
+    with db.session_scope() as s:
+        item = (s.query(OperatorItem)
+                .filter_by(company_id=company_id, latest_row_ref=f"{table}:{int(row_id)}")
+                .filter(OperatorItem.state != ITEM_CLOSED_BY_DATA)
+                .order_by(OperatorItem.id.desc()).first())
+        item_id = item.id if item is not None else None
+    return decide(company_id, item_id, label, now=now) if item_id else None
+
+
+def held_batches(company_id):
+    """Closures waiting for the seller, one batch per upload that held them, newest first:
+    {run_id, source_kind, reason, end, item_ids}."""
+    if not company_id:
+        return []
+    batches = {}
+    with db.session_scope() as s:
+        for item in (s.query(OperatorItem)
+                     .filter_by(company_id=company_id, state=ITEM_HELD)
+                     .order_by(OperatorItem.id.asc()).all()):
+            b = batches.get(item.held_by_run_id)
+            if b is None:
+                note = _held_note(s, item)
+                b = batches[item.held_by_run_id] = {
+                    "run_id": item.held_by_run_id, "source_kind": item.source_kind,
+                    "reason": note.get("reason") or "", "end": note.get("end"),
+                    "item_ids": []}
+            b["item_ids"].append(item.id)
+    return sorted(batches.values(), key=lambda b: -(b["run_id"] or 0))
+
+
+def changes_since(company_id, since):
+    """What the data changed after `since` (naive UTC), one entry per item, newest first:
+    {item_id, change, at, run_id, note}. change is resolved (closed by data and still
+    closed), new, reopened or worse (its amount grew). The seller's own clicks are not
+    news to the seller, so only system events count."""
+    if not company_id or since is None:
+        return []
+    with db.session_scope() as s:
+        events = {}
+        for e in (s.query(OperatorItemEvent)
+                  .filter(OperatorItemEvent.company_id == company_id,
+                          OperatorItemEvent.at > since, OperatorItemEvent.actor == "system")
+                  .order_by(OperatorItemEvent.id.asc()).all()):
+            events.setdefault(e.item_id, []).append(e)
+        if not events:
+            return []
+        ids = list(events)
+        items = {it.id: it for it in (s.query(OperatorItem)
+                                      .filter(OperatorItem.company_id == company_id,
+                                              OperatorItem.id.in_(ids)).all())}
+        before = {}
+        for e in (s.query(OperatorItemEvent)
+                  .filter(OperatorItemEvent.company_id == company_id,
+                          OperatorItemEvent.item_id.in_(ids), OperatorItemEvent.at <= since,
+                          OperatorItemEvent.amount.isnot(None))
+                  .order_by(OperatorItemEvent.id.asc()).all()):
+            before[e.item_id] = e.amount
+        out = []
+        for item_id, evs in events.items():
+            item = items.get(item_id)
+            if item is None:
+                continue
+            by_kind = {}
+            for e in evs:
+                by_kind[e.kind] = e      # the latest of each kind
+            if item.state == ITEM_CLOSED_BY_DATA and EV_CLOSED in by_kind:
+                change, ev = "resolved", by_kind[EV_CLOSED]
+            elif EV_NEW in by_kind:
+                change, ev = "new", by_kind[EV_NEW]
+            elif EV_REOPENED in by_kind:
+                change, ev = "reopened", by_kind[EV_REOPENED]
+            elif (item_id in before and item.amount_now is not None
+                  and abs(item.amount_now) > abs(before[item_id])):
+                change, ev = "worse", by_kind.get(EV_AMOUNT) or evs[-1]
+            else:
+                continue
+            out.append({"item_id": item_id, "change": change, "at": _iso(ev.at),
+                        "run_id": ev.run_id, "note": ev.note or "",
+                        "amount_before": _f(before.get(item_id))})
+    out.sort(key=lambda c: (c["at"] or "", c["item_id"]), reverse=True)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -809,18 +917,18 @@ def source_freshness(company_id, *, today=None):
     older than operator_stale_days() is stale: its items are shown as stale."""
     if not company_id:
         return {}
-    today = today or date.today()
+    today = today or business_today()
     limit = config.operator_stale_days()
     latest = {}
     with db.session_scope() as s:
         for r in (s.query(UploadCoverage.source_kind, UploadCoverage.created_at)
                   .filter_by(company_id=company_id).all()):
-            d = r.created_at.date() if r.created_at else None
+            d = _business_date(r.created_at)
             if d and (r.source_kind not in latest or d > latest[r.source_kind]):
                 latest[r.source_kind] = d
         for (created,) in (s.query(CashPositionReport.created_at)
                            .filter_by(company_id=company_id).all()):
-            d = created.date() if created else None
+            d = _business_date(created)
             if d and ("cash" not in latest or d > latest["cash"]):
                 latest["cash"] = d
     return {k: {"latest_upload": v.isoformat(), "stale": (today - v).days > limit}
@@ -835,7 +943,7 @@ def rank_items(items, *, today=None, threshold=None, deadline_days=None, fx_to_c
     Money is converted to CNY for ordering only (fx_to_cny: currency -> rate; a currency
     without a rate counts at face value). Never sums amounts across items or sources.
     Returns new dicts with `tier` and `rank` added."""
-    today = today or date.today()
+    today = today or business_today()
     threshold = config.operator_amount_threshold() if threshold is None else threshold
     days = config.operator_deadline_days() if deadline_days is None else deadline_days
     soon = today + timedelta(days=days)

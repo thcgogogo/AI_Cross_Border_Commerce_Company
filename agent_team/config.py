@@ -1111,6 +1111,18 @@ def current_date_str():
     return now.strftime("%Y-%m-%d")
 
 
+def app_timezone():
+    """The business timezone (APP_TIMEZONE, default Asia/Shanghai) as a ZoneInfo, or None
+    when the system has no timezone data for it. The daily operator's "today", snooze
+    dates and upload dates use it, so a server running in UTC still follows the seller's
+    day."""
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(_env("APP_TIMEZONE") or "Asia/Shanghai")
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------------------
 # 对账 / 平台结算核对 — the settlement-reconciliation writer.
 # A DELIBERATELY lean, single-agent flow: the deterministic settlement_engine does

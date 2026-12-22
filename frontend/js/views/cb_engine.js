@@ -336,7 +336,8 @@ async function renderFlags(el, kind, runId) {
     host.innerHTML = `<p class="muted">本期核验一致，无需人工处理 ✓</p>`;
     return;
   }
-  host.innerHTML = items.map(flagRowHTML).join("");
+  // Not .map(flagRowHTML): map's index would arrive as `justDone`.
+  host.innerHTML = items.map((it) => flagRowHTML(it)).join("");
 
   host.addEventListener("click", async (e) => {
     const btn = e.target.closest(".exc-classify");

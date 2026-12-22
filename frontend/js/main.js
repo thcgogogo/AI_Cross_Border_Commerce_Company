@@ -3,7 +3,8 @@
 //
 // IA: Fusion (multi-model chat, /fusion) and the 工作流 tab — the hub of the
 // report workflow (ONE page, "数据分析+报告生成", views/workflow.js), 跨境财务
-// (/cross-border) and 市场情报 (/markets). Logged-out visitors see the landing page.
+// (/cross-border) and 市场情报 (/markets) — plus 今日 (/today), the morning page of
+// lasting items to act on. Logged-out visitors see the landing page.
 // ===========================================================================
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import { esc } from "./components.js";
@@ -16,6 +17,7 @@ import * as workflow from "./views/workflow.js";
 import * as workflowHub from "./views/workflow_hub.js";
 import * as crossBorder from "./views/cross_border.js";
 import * as marketIntel from "./views/market_intel.js";
+import * as today from "./views/today.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,6 +36,8 @@ const AGENTS_PATHS = ["/workflow", "/agents", "/new", "/reports", "/schedule", "
 const ROUTES = [
   { pattern: /^\/$/, view: () => landing, chromeless: true },    // landing page (its own nav/footer)
   { pattern: /^\/fusion$/, view: () => fusion },                 // Fusion chat (shows a sign-in card when logged out)
+  // 今日 — the morning page: the lasting items to act on, ranked by Python.
+  { pattern: /^\/today$/, view: () => today, auth: true, params: () => ({}) },
   // 工作流 hub: a page presenting the two work surfaces (reports + 对账) as cards.
   { pattern: /^\/workflow$/, view: () => workflowHub, auth: true, params: () => ({}) },
   // The whole report workflow on one page; each legacy path selects its in-page tab.
@@ -185,6 +189,7 @@ function renderNav() {
   // (→ the sign-in gate) out. The brand mark (→ /) returns to the marketing landing.
   let html = navLinkHTML({ path: "/fusion", label: "Fusion" }, current);
   if (state.account) {
+    html += navLinkHTML({ path: "/today", label: "今日" }, current);
     const open = AGENTS_PATHS.some((p) => (p === "/agents" ? current === "/agents" : current.startsWith(p)));
     // 工作流 is a plain link to the hub page; the two sub-pages live on the hub.
     html += `<a class="nav-link ${open ? "active" : ""}" href="/workflow" data-nav>工作流</a>`;
@@ -203,6 +208,7 @@ function renderNavSheet() {
   const current = location.pathname;
   let html = navLinkHTML({ path: "/fusion", label: "Fusion" }, current);
   if (state.account) {
+    html += navLinkHTML({ path: "/today", label: "今日" }, current);
     html += navLinkHTML({ path: "/workflow", label: "工作流" }, current);
   } else {
     html += navLinkHTML({ path: "/agents", label: "工作流" }, current);
