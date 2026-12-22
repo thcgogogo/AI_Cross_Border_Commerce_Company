@@ -310,7 +310,6 @@ def _build_provenance(summary, bridge, *, orders_imported=0):
 
 ORDER_ABSENT = "absent"                 # the orders file reaches this order's date: it is missing
 ORDER_MAYBE_EARLIER = "maybe_earlier"   # placed before the orders file starts, for all we know
-USUAL_SHARE = 0.95      # a paper is late once this share of its kind arrived in time
 
 
 def _date_against_the_files(result, normalized, orders):
@@ -322,48 +321,30 @@ def _date_against_the_files(result, normalized, orders):
     one of its papers is dated so long after the file's first order that, at the longest
     delay seen for that kind of paper, its order would be in the file; else
     ORDER_MAYBE_EARLIER. It also gets `orders_from` (the file's first order date) and is
-    dated by its earliest paper. `result["orders"]` lists the dated orders, so that a
-    later upload can tell an order that left the file's range from one that is missing.
+    dated by its earliest paper.
 
     Last days: a 缺流 whose order is here gets `waiting` when each missing paper could
-    still arrive after the newest date in the upload, at the usual delay for its kind.
-    That is what USUAL_SHARE of the orders took, rounded down, so that one very late or
-    mistyped payment does not hide a missing one for weeks. The newest date is taken over
-    all the files: when payments stop altogether their own file stops too, and those
-    orders are late, not waiting. A kind of paper that was not uploaded is not on its way.
+    still arrive (coverage.may_still_arrive).
 
     operator_items decides what to list from these marks; the figures are unchanged."""
-    placed, refs = {}, set()
-    for o in orders:
-        if o.get("ref"):
-            refs.add(o["ref"])
-            if o.get("date"):
-                placed.setdefault(o["ref"], o["date"])
-    result["orders"] = [{"ref": ref, "date": d.isoformat()} for ref, d in placed.items()]
+    papers = {role: normalized.get(role) or []
+              for role in (ROLE_CUSTOMS, ROLE_INVOICES, ROLE_RECEIPTS, ROLE_LOGISTICS)}
+    placed, delays = coverage.follow_orders(result, orders, papers)
     if not placed:
         return                  # no orders to compare with: every paper lacks one
-    start, end = min(placed.values()), max(placed.values())
-    longest, usual, dated = {}, {}, {}
-    for role in (ROLE_CUSTOMS, ROLE_INVOICES, ROLE_RECEIPTS, ROLE_LOGISTICS):
-        delays = {}         # ref -> days until its first paper of this kind
-        for row in normalized.get(role) or []:
-            ref, d = row.get("ref"), row.get("date")
-            if not ref or not d:
-                continue
-            end = max(end, d)
-            if ref in placed:
-                days = (d - placed[ref]).days
-                longest[role] = max(longest.get(role, 0), days)
-                delays[ref] = min(delays.get(ref, days), days)
-            elif ref not in refs:
-                dated.setdefault(ref, []).append((role, d))
-        if delays:
-            usual[role] = sorted(delays.values())[int(USUAL_SHARE * (len(delays) - 1))]
+    refs = {o["ref"] for o in orders if o.get("ref")}
+    start, newest = min(placed.values()), coverage.newest_date(orders, *papers.values())
+    longest = {role: max(0, *(d for days in by_ref.values() for d in days))
+               for role, by_ref in delays.items()}
+    dated = {}
+    for role, rows in papers.items():
+        for row in rows:
+            if row.get("date") and row.get("ref") in result["arrived"]:
+                dated.setdefault(row["ref"], []).append((role, row["date"]))
     for e in result["exceptions"]:
         if e["ref"] in refs:
-            d = placed.get(e["ref"])
-            if d and e["cause"] == "缺流" and all(
-                    (end - d).days < usual.get(r, 0) for r in e["missing"]):
+            if (e["cause"] == "缺流" and e["ref"] in placed and coverage.may_still_arrive(
+                    placed[e["ref"]], newest, delays, e["missing"])):
                 e["waiting"] = True
                 e["detail"] += "。按本次文件中的常见时长，单证可能仍在路上"
             continue
