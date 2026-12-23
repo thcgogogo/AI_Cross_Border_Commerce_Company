@@ -150,10 +150,10 @@ def plain_number(text):
     return Decimal(cleaned) if re.fullmatch(r"-?(\d+(\.\d*)?|\.\d+)", cleaned) else None
 
 
-def _number(field, value, problems):
+def _number(field, value, problems, label=None):
     """A cell or form value as a Decimal, or None when it is blank. Anything unreadable or
     out of range is added to `problems`: it is never read as 0."""
-    text, label = as_text(value), LABELS[field]
+    text, label = as_text(value), label or LABELS[field]
     if text == "":
         return None
     pct = field in PCT_FIELDS + TIKTOK_FIELDS
@@ -178,7 +178,7 @@ def _number(field, value, problems):
         number = number.quantize(Decimal("0.001") if pct else CENT, ROUND_HALF_UP)
         if field != "price" or number > 0:
             return number
-        problems.append("售价要大于 0")
+        problems.append(f"{label}要大于 0")
     return None
 
 

@@ -8,18 +8,22 @@
 // search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
 // TikTok Shop ranks creators by profit (acquisition_creators.js), says who to write to today
 // (acquisition_outreach.js, also a card of its own) and splits the limit between creator
-// commission and ads. Python computes every number (GET /api/acquisition, …/ads,
-// …/traffic, …/creators); this view lays them out and sends the seller's inputs back.
+// commission and ads. 发现新品 (acquisition_discover.js, a card of its own) is about products
+// the seller does not sell yet, so its tab is always there. Python computes every number
+// (GET /api/acquisition, …/ads, …/traffic, …/creators, …/discover); this view lays them out
+// and sends the seller's inputs back.
 // ===========================================================================
 import * as api from "../api.js";
 import { esc, pageHead, tabsHTML, skeletonCard } from "../components.js";
 import { renderErrorState, isAuthError, requestLogin } from "../errors.js";
-import { adsHTML, day, money, resultsHTML, weeklyHTML } from "./acquisition_ads.js";
+import { adsHTML, day, errorHTML, money, resultsHTML, weeklyHTML } from "./acquisition_ads.js";
 import { creatorsHTML } from "./acquisition_creators.js";
+import { discoverCard } from "./acquisition_discover.js";
 import { listingCard } from "./acquisition_listing.js";
 import { outreachCard } from "./acquisition_outreach.js";
 import { trafficHTML } from "./acquisition_traffic.js";
 
+const DISCOVER = { key: "discover", label: "发现新品" };
 const NUMBER_FIELDS = [
   // [field, label, unit ("" = the currency), hint, optional]
   ["price", "售价", "", "买家实际付的价格，扣除折扣后"],
@@ -54,12 +58,6 @@ function problem(p) {
   }
   if (l.state === "no_room") return `每单只赚 ${money(l.kept, p.currency)}，不够你想留的利润`;
   return "";
-}
-
-function errorHTML(e) {
-  const list = (e.data && e.data.errors) || [];
-  return list.length > 1
-    ? `<ul class="acq-errors">${list.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : esc(e.message);
 }
 
 // ---- 总览: the cost sheet ------------------------------------------------------
@@ -251,9 +249,11 @@ export async function mount(el, ctx) {
   const listing = tab === "amazon"
     ? listingCard({ product: new URLSearchParams(location.search).get("listing"), onLive: () => load() }) : null;
   const outreach = tab === "tiktok" ? outreachCard({ onSamples: () => load() }) : null;
+  const discover = tab === DISCOVER.key ? discoverCard() : null;
 
   el.innerHTML = `<div class="page acq">
-    ${pageHead("获客", "推广你已经在卖的商品。先看清每个商品最多能花多少钱拿一单，再去设广告和佣金。")}
+    ${pageHead("获客", discover ? "找新的商品来卖。先花时间查清楚，再决定要不要花钱进货。"
+      : "推广你已经在卖的商品。先看清每个商品最多能花多少钱拿一单，再去设广告和佣金。")}
     <div id="acqTabs"></div><div id="acqBody">${skeletonCard()}</div></div>`;
   const tabsHost = el.querySelector("#acqTabs");
   const body = el.querySelector("#acqBody");
@@ -271,14 +271,19 @@ export async function mount(el, ctx) {
     draw();
     if (listing && listing.el.isConnected) listing.refresh();
     if (outreach && outreach.el.isConnected) outreach.refresh(creators.creators);
+    if (discover) discover.refresh();
     return true;
   };
 
   function draw() {
     const mine = data.platforms.filter((p) => data.products.some((x) => x.platform === p.key));
     const platform = data.platforms.find((p) => p.key === tab);
-    tabsHost.innerHTML = mine.length
-      ? tabsHTML([{ key: "overview", label: "总览" }, ...mine], platform ? tab : "overview") : "";
+    tabsHost.innerHTML = tabsHTML([{ key: "overview", label: "总览" }, ...mine, DISCOVER],
+      platform || discover ? tab : "overview");
+    if (discover) {
+      if (!discover.el.isConnected) body.replaceChildren(discover.el);
+      return;
+    }
     if (!platform) {
       body.innerHTML = data.products.length
         ? weeklyHTML(data.actions, mine) + dueHTML(data.creators_due) + resultsHTML(data.results)

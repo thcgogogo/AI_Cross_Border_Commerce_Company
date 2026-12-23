@@ -1516,6 +1516,11 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-how { margin-top: 2px; font-size: 13px; font-weight: 600; }
 .acq-brand { max-width: 460px; }
 .acq-brand .ghost-btn { width: auto; padding: 7px 14px; }
+.acq-five { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; }
+.acq-sums { max-width: 560px; }
+.acq-sums .acq-table th { vertical-align: bottom; }
+.acq-sums .acq-table td:first-child { min-width: 0; }
+@media (min-width: 720px) { .acq-two { grid-column: span 2; } }
 .acq-dates { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
 .acq-dates .ghost-btn { width: auto; padding: 7px 14px; }
 .acq-dates select { max-width: 200px; }

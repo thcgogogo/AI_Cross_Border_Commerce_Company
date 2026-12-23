@@ -14,6 +14,13 @@ export function money(n, currency) {
 }
 
 export const day = (iso) => (iso ? iso.slice(5) : "");
+
+// What the server refused: one line, or a list when there are several.
+export function errorHTML(e) {
+  const list = (e.data && e.data.errors) || [];
+  return list.length > 1
+    ? `<ul class="acq-errors">${list.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : esc(e.message);
+}
 const PILL = { stop: "pill-error", lower: "pill-running", raise: "pill-done", isolate: "pill-done", watch: "pill-idle" };
 
 export const CREATOR_PILL = { creator_more: "pill-done", creator_cut: "pill-running",
