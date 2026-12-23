@@ -67,7 +67,7 @@ MAX_ROWS = 5000
 MAX_ERRORS = 20
 _MAX_MONEY = Decimal("1000000000")
 _HUNDRED = Decimal(100)
-_CENT = Decimal("0.01")
+CENT = Decimal("0.01")
 _EXCEL_DIGITS = 15             # Excel keeps 15 digits of a number and zeroes the rest
 
 
@@ -87,7 +87,7 @@ class ProductError(ValueError):
 # ---------------------------------------------------------------------------
 # Settings files
 # ---------------------------------------------------------------------------
-def _load_yaml(name):
+def load_yaml(name):
     path = os.path.join(PACKS_DIR, name + ".yaml")
     try:
         with open(path, encoding="utf-8") as fh:
@@ -99,7 +99,7 @@ def _load_yaml(name):
     return data
 
 
-def _need(data, name, keys):
+def need(data, name, keys):
     for key in keys:
         if not data.get(key):
             raise PackError(f"{name}.yaml: missing '{key}'")
@@ -108,18 +108,18 @@ def _need(data, name, keys):
 
 def platform_packs():
     """{key: pack} in display order. Read fresh on every call, like the other packs."""
-    packs = {key: _need(_load_yaml(key), key, ("label", "order", "names", "id_label",
-                                               "id_pattern", "id_hint"))
+    packs = {key: need(load_yaml(key), key, ("label", "order", "names", "id_label",
+                                             "id_pattern", "id_hint"))
              for key in PLATFORMS}
     return dict(sorted(packs.items(), key=lambda kv: kv[1]["order"]))
 
 
 def sheet_pack():
-    pack = _need(_load_yaml("cost_sheet"), "cost_sheet", ("stale_days", "currencies", "columns"))
+    pack = need(load_yaml("cost_sheet"), "cost_sheet", ("stale_days", "currencies", "columns"))
     unknown = set(pack["columns"]) - set(LABELS)
     if unknown:
         raise PackError(f"cost_sheet.yaml: unknown columns {sorted(unknown)}")
-    _need(pack["columns"], "cost_sheet", COLUMNS)
+    need(pack["columns"], "cost_sheet", COLUMNS)
     return pack
 
 
@@ -136,27 +136,31 @@ def validate_all_packs():
 # ---------------------------------------------------------------------------
 # Reading what the seller typed
 # ---------------------------------------------------------------------------
-def _text(value):
+def as_text(value):
     return "" if value is None else str(value).strip()
+
+
+def plain_number(text):
+    """"$1,234.50" as a Decimal. None when it is not a number, or can be read two ways:
+    "6,50" is 6.50 to some and 650 to others."""
+    cleaned = re.sub(r"^[A-Za-z]{1,3}(?=[$€£¥￥])|[\s$€£¥￥]", "", text).replace("，", ",")
+    if re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?", cleaned):
+        cleaned = cleaned.replace(",", "")
+    return Decimal(cleaned) if re.fullmatch(r"-?(\d+(\.\d*)?|\.\d+)", cleaned) else None
 
 
 def _number(field, value, problems):
     """A cell or form value as a Decimal, or None when it is blank. Anything unreadable or
     out of range is added to `problems`: it is never read as 0."""
-    text, label = _text(value), LABELS[field]
+    text, label = as_text(value), LABELS[field]
     if text == "":
         return None
     pct = field in PCT_FIELDS + TIKTOK_FIELDS
-    cleaned = re.sub(r"[\s$€£¥￥]", "", text).replace("，", ",")
-    if pct:
-        cleaned = cleaned.rstrip("%％")
-    if re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?", cleaned):
-        cleaned = cleaned.replace(",", "")
-    # Anything else with a comma stays unreadable: "6,50" is 6.50 to some and 650 to others.
-    if isinstance(value, bool) or not re.fullmatch(r"-?(\d+(\.\d*)?|\.\d+)", cleaned):
+    number = None if isinstance(value, bool) else plain_number(
+        text.rstrip("%％ ") if pct else text)
+    if number is None:
         problems.append(f"{label}不是数字：{text[:40]}")
         return None
-    number = Decimal(cleaned)
     if number < 0:
         problems.append(f"{label}不能是负数")
     elif pct and number > _HUNDRED:
@@ -170,7 +174,7 @@ def _number(field, value, problems):
     else:
         if field == "stock":
             return int(number)
-        number = number.quantize(Decimal("0.001") if pct else _CENT, ROUND_HALF_UP)
+        number = number.quantize(Decimal("0.001") if pct else CENT, ROUND_HALF_UP)
         if field != "price" or number > 0:
             return number
         problems.append("售价要大于 0")
@@ -178,7 +182,7 @@ def _number(field, value, problems):
 
 
 def _platform_key(value, packs):
-    name = re.sub(r"\s", "", _text(value)).lower()
+    name = re.sub(r"\s", "", as_text(value)).lower()
     for key, pack in packs.items():
         if name in {key, *(re.sub(r"\s", "", str(n)).lower() for n in
                            [pack["label"], *pack["names"]])}:
@@ -188,7 +192,7 @@ def _platform_key(value, packs):
 
 def _id_text(value):
     """An ID without spaces, or the apostrophe some exports use to keep it as text."""
-    return re.sub(r"\s", "", _text(value)).lstrip("'").upper()
+    return re.sub(r"\s", "", as_text(value)).lstrip("'").upper()
 
 
 def _product_id(value, pack, problems, from_file):
@@ -220,8 +224,8 @@ def clean(data, packs, sheet, *, from_file=False, saved=None):
     out = {"platform": platform,
            "product_id": _product_id(data.get("product_id"), packs[platform], problems,
                                      from_file),
-           "sku": _text(data.get("sku")), "name": _text(data.get("name")),
-           "currency": _text(data.get("currency")).upper()}
+           "sku": as_text(data.get("sku")), "name": as_text(data.get("name")),
+           "currency": as_text(data.get("currency")).upper()}
     for field, size in (("sku", 128), ("name", 255)):
         if len(out[field]) > size:
             problems.append(f"{LABELS[field]}太长了，最多 {size} 个字符")
@@ -229,7 +233,7 @@ def clean(data, packs, sheet, *, from_file=False, saved=None):
         out[field] = _number(field, data.get(field), problems)
     if saved:
         for field in ("name", "currency") + NUMBER_FIELDS:
-            if _text(data.get(field)) == "":
+            if as_text(data.get(field)) == "":
                 out[field] = saved[field]
     if not out["currency"]:
         problems.append("请填写币种")
@@ -253,9 +257,16 @@ def _exact(product):
              + price * Decimal(product["fee_pct"]) / _HUNDRED)
     kept = price * (1 - Decimal(product.get("refund_pct") or 0) / _HUNDRED) - other
     spend = kept - Decimal(product["keep_profit"])
-    state = STATE_LOSS if kept <= 0 else STATE_NO_ROOM if spend < _CENT else STATE_OK
+    state = STATE_LOSS if kept <= 0 else STATE_NO_ROOM if spend < CENT else STATE_OK
     return state, {"price": price, "other": other, "kept": kept, "spend": spend,
                    "limit": spend / price, "break_even": kept / price}
+
+
+def per_order(product):
+    """What the ad verdicts are judged by, exact and per order: (state, earned before ads,
+    the most to spend on winning it)."""
+    state, x = _exact(product)
+    return state, x.get("kept"), x.get("spend")
 
 
 def _down(value, step="0.1"):
@@ -267,7 +278,7 @@ def _up(value, step="0.01"):
 
 
 def _money(value):
-    return float(value.quantize(_CENT, ROUND_HALF_UP))
+    return float(value.quantize(CENT, ROUND_HALF_UP))
 
 
 def limit(product):
@@ -346,8 +357,20 @@ def list_products(company_id):
     return [_public(r, stale) for r in rows]
 
 
+def cost_rows(company_id, platform):
+    """One platform's products with their exact figures per order, for the ad verdicts."""
+    stale, now = sheet_pack()["stale_days"], datetime.utcnow()
+    with session_scope() as session:
+        rows = [_row(p) for p in session.query(AcqProduct)
+                .filter_by(company_id=company_id, platform=platform).order_by(AcqProduct.id)]
+    for row in rows:
+        age = max((now - row["costs_at"]).days, 0)
+        row.update(order=per_order(row), costs_age_days=age, costs_stale=age > stale)
+    return rows
+
+
 def payload(company_id):
-    """Everything the 获客 pages show."""
+    """The cost sheet and every computed limit."""
     sheet = sheet_pack()
     return {
         "platforms": [{"key": k, "label": p["label"], "id_label": p["id_label"],
@@ -395,7 +418,7 @@ def save_tiktok(company_id, product_pk, data):
     figures. Does not touch the costs' date. None when it is not this company's."""
     problems = []
     values = {f: _number(f, data.get(f), problems) for f in TIKTOK_FIELDS}
-    problems += [f"请填写{LABELS[f]}" for f in TIKTOK_FIELDS if _text(data.get(f)) == ""]
+    problems += [f"请填写{LABELS[f]}" for f in TIKTOK_FIELDS if as_text(data.get(f)) == ""]
     if problems:
         raise ProductError(problems)
     with session_scope() as session:
@@ -414,7 +437,7 @@ def save_tiktok(company_id, product_pk, data):
 # From a file
 # ---------------------------------------------------------------------------
 def _header(value):
-    text = re.sub(r"[（(\[【].*?[）)\]】]", "", _text(value))
+    text = re.sub(r"[（(\[【].*?[）)\]】]", "", as_text(value))
     return re.sub(r"[\s_\-]", "", text).lower()
 
 
@@ -432,15 +455,16 @@ def _cell(cell):
     reads 15%, and a long number keeps only the digits Excel kept."""
     value = cell.value
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return _text(value)
+        return as_text(value)
     number = Decimal(repr(value))
     if "%" in (cell.number_format or ""):
         return f"{(number * _HUNDRED).normalize():f}%"
     return f"{number:f}".removesuffix(".0")
 
 
-def _read_rows(raw, filename):
-    """The file as lists of text cells, one list per line."""
+def read_rows(raw, filename, max_rows=MAX_ROWS):
+    """The file as lists of text cells, one list per line; one line more than `max_rows`
+    when it is longer than that."""
     ext = os.path.splitext(filename or "")[1].lower()
     if ext == ".xlsx":
         from openpyxl import load_workbook
@@ -449,7 +473,7 @@ def _read_rows(raw, filename):
             rows = []
             for line in book.worksheets[0].iter_rows():
                 rows.append([_cell(c) for c in line])
-                if len(rows) > MAX_ROWS + 1:
+                if len(rows) > max_rows + 1:
                     break
             return rows
         except Exception as e:  # noqa: BLE001 — any damaged workbook reads the same to a seller
@@ -469,8 +493,8 @@ def _read_rows(raw, filename):
 def import_products(company_id, raw, filename):
     """Add or update products from a file, matched by platform, product ID and SKU. Blank
     cells keep what is saved. Returns {added, updated, ignored_columns}."""
-    rows = _read_rows(raw, filename)
-    if not rows or not any(_text(c) for c in rows[0]):
+    rows = read_rows(raw, filename)
+    if not rows or not any(as_text(c) for c in rows[0]):
         raise ProductError("第一行要写列名。可以先下载模板。")
     if len(rows) > MAX_ROWS + 1:
         raise ProductError(f"一次最多导入 {MAX_ROWS} 个商品，请分成几个文件。")
@@ -481,8 +505,8 @@ def import_products(company_id, raw, filename):
     for at, name in enumerate(rows[0]):
         field = index.get(_header(name))
         if field is None:
-            if _text(name):
-                ignored.append(_text(name)[:40])
+            if as_text(name):
+                ignored.append(as_text(name)[:40])
         elif field in columns.values():
             problems.append(f"有两列都是「{LABELS[field]}」，请只留一列。")
         else:
@@ -498,10 +522,10 @@ def import_products(company_id, raw, filename):
         seen, added, updated = {}, 0, 0
         for line, cells in enumerate(rows[1:], start=2):
             data = {f: cells[at] for at, f in columns.items() if at < len(cells)}
-            if not any(_text(v) for v in data.values()):
+            if not any(as_text(v) for v in data.values()):
                 continue
             key = (_platform_key(data.get("platform"), packs),
-                   _id_text(data.get("product_id")), _text(data.get("sku")))
+                   _id_text(data.get("product_id")), as_text(data.get("sku")))
             p = saved.get(key)
             try:
                 values = clean(data, packs, sheet, from_file=True,
@@ -522,7 +546,7 @@ def import_products(company_id, raw, filename):
             for field, value in values.items():
                 setattr(p, field, value)
             p.updated_at = now
-            if p.costs_at is None or any(_text(data.get(f)) for f in COST_FIELDS):
+            if p.costs_at is None or any(as_text(data.get(f)) for f in COST_FIELDS):
                 p.costs_at = now             # a file of stock alone confirms no cost
         if problems:          # raising rolls the whole file back
             more = len(problems) - MAX_ERRORS

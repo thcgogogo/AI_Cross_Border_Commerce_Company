@@ -27,7 +27,8 @@ Three surfaces, all sign-in required:
 
 - **获客** (`/acquisition`) — winning more customers for products the seller already sells,
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
-  产品成本表, each product's limit per order, and 佣金 + 广告上限 (see "AI 获客").
+  产品成本表, each product's limit per order, 佣金 + 广告上限, Amazon 广告词清理 and 本周行动
+  (see "AI 获客").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -189,9 +190,26 @@ to win one order: price after refunds, minus every cost, minus the profit to kee
 exact figure). A missing cost gives no limit, never a guess; ceilings round down and return
 targets round up. Input is read strictly and a file is all or nothing. Platform names, ID
 formats and column names are in `acquisition_packs/*.yaml`, checked at boot. Synchronous, no
-model call, no run record. Migration 0024 also creates `acq_search_terms`, `acq_traffic`,
-`acq_creator_orders`, `acq_creators`, `acq_drafts` and `acq_actions` for the next steps
-(广告词清理, 流失诊断, Listing 改进, 达人利润榜, 邀请与样品跟进); nothing writes them yet.
+model call, no run record.
+
+**广告词清理** (Amazon) judges every search term by profit after ads. `acq_imports.py` reads
+the two ad reports (search terms by day, advertised products) into `acq_search_terms`
+(`source` = `ads` / `products`; `market_json` holds `{country, as_of}`, `as_of` being the
+last day of the row's file). Uploads overlap and arrive in any order: the same day again
+replaces the row, an older file never replaces a newer one, and a day counts only once a file
+reaches 7 days past it. `acq_amazon_engine.py` is pure: exact binomial tests at 5% against
+the conversion needed to break even and to keep the profit → 停投 / 降价 / 加价 / 单独投放 /
+观察. An ad group with several products uses the strictest; one with a missing cost, another
+currency or no room for ads gets a reason instead of verdicts. `acq_actions.py` recomputes
+all of it per request and stores only the seller's answers (`acq_actions`): 已做 keeps the
+figures of that moment in `baseline_json` and judges the term on later clicks only. 本周行动
+is the top five by money at stake. Brand words are in `profile_json["acquisition"]`. Thresholds
+and column names are in `amazon_ads.yaml`; the names are **provisional** until checked against
+a real export. Nothing here changes an ad.
+
+Migration 0024 also creates `acq_traffic`, `acq_creator_orders`, `acq_creators` and
+`acq_drafts` for the next steps (流失诊断, Listing 改进, 达人利润榜, 邀请与样品跟进); nothing
+writes them yet.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
@@ -222,7 +240,8 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
-product scoring); domestic-model mode; 获客 step 1 (costs, limits, 佣金 + 广告上限). Planned (no code yet): Amazon SP-API / TikTok Shop
+product scoring); domestic-model mode; 获客 steps 1-2 (costs, limits, 佣金 + 广告上限, Amazon
+广告词清理, 本周行动). Planned (no code yet): Amazon SP-API / TikTok Shop
 connectors (data comes in as uploads today), listing & margin-safe pricing, invoicing,
 选品 scoring, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

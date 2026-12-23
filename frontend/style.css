@@ -1506,6 +1506,24 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-result span { font-size: 13px; color: var(--muted); }
 .acq-result b { display: block; font-size: 30px; line-height: 1.25; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 .acq-result p { margin: 4px 0 0; font-size: 14px; }
+.acq-sub { font-size: 14px; font-weight: 600; margin: 20px 0 2px; }
+.acq-more { margin-top: 14px; font-size: 14px; }
+.acq-more summary { cursor: pointer; font-weight: 600; }
+.acq-inline { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.acq-inline .field-input { width: auto; margin-top: 0; padding: 7px 10px; }
+.acq-filter { margin-top: 16px; }
+.acq-reason { margin-top: 4px; font-size: 13px; }
+.acq-how { margin-top: 2px; font-size: 13px; font-weight: 600; }
+.acq-brand { max-width: 460px; }
+.acq-brand .ghost-btn { width: auto; padding: 7px 14px; }
+.acq-todos { list-style: none; margin: 0; padding: 0; }
+.acq-todo { padding: 14px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.acq-todo p { margin: 4px 0 0; }
+.acq-todo-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.acq-stake { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+.acq-answers { display: flex; gap: 18px; margin-top: 8px; }
+.acq-handled { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+.acq-handled li { display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 @media (max-width: 640px) {      /* a phone shows the product and the answer */
   .acq-table .acq-wide { display: none; }
   .acq-table td:first-child { min-width: 150px; }

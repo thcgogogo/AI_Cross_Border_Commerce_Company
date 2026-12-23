@@ -3,13 +3,15 @@
 //
 // 总览 holds the 产品成本表 and each product's 获客上限, the most it can spend to win one
 // order and still keep the profit the seller chose. Each platform the seller has a product
-// on gets its own tab: Amazon turns the limit into ACOS targets, TikTok Shop splits it
-// between creator commission and ads. Python computes every number (GET /api/acquisition);
-// this view lays them out and sends the seller's inputs back.
+// on gets its own tab: Amazon turns the limit into ACOS targets and judges search terms by
+// it (acquisition_ads.js), TikTok Shop splits it between creator commission and ads. Python
+// computes every number (GET /api/acquisition, /api/acquisition/ads); this view lays them
+// out and sends the seller's inputs back.
 // ===========================================================================
 import * as api from "../api.js";
 import { esc, pageHead, tabsHTML, skeletonCard } from "../components.js";
 import { renderErrorState, isAuthError, requestLogin } from "../errors.js";
+import { adsHTML, money, weeklyHTML } from "./acquisition_ads.js";
 
 const NUMBER_FIELDS = [
   // [field, label, unit ("" = the currency), hint, optional]
@@ -23,10 +25,6 @@ const NUMBER_FIELDS = [
 ];
 
 // ---- formatting -------------------------------------------------------------
-function money(n, currency) {
-  if (n == null) return "—";
-  return Number(n).toLocaleString("zh-CN", { style: "currency", currency });
-}
 const pct = (n) => (n == null ? "—" : `${n}%`);
 const times = (n) => Number(n).toFixed(2);
 
@@ -228,6 +226,8 @@ function tiktokListHTML(products, idLabel) {
 export async function mount(el, ctx) {
   const tab = ctx.params.tab;
   let data = null;
+  let ads = null;         // 广告词清理, on the Amazon tab only
+  let shown = null;       // the verdict its filter shows
   let picked = null;      // the TikTok product in the calculator
 
   el.innerHTML = `<div class="page acq">
@@ -238,7 +238,7 @@ export async function mount(el, ctx) {
 
   const load = async () => {
     try {
-      data = await api.getAcquisition();
+      [data, ads] = await Promise.all([api.getAcquisition(), tab === "amazon" ? api.getAcqAds() : null]);
     } catch (e) {
       renderErrorState(body, e, load);
       return false;
@@ -254,7 +254,8 @@ export async function mount(el, ctx) {
     tabsHost.innerHTML = mine.length
       ? tabsHTML([{ key: "overview", label: "总览" }, ...mine], platform ? tab : "overview") : "";
     if (!platform) {
-      body.innerHTML = data.products.length ? sheetHTML(data) : emptyHTML();
+      body.innerHTML = data.products.length
+        ? weeklyHTML(data.actions, mine.some((p) => p.key === "amazon")) + sheetHTML(data) : emptyHTML();
       return;
     }
     const products = data.products.filter((p) => p.platform === tab);
@@ -267,12 +268,13 @@ export async function mount(el, ctx) {
       }
       body.innerHTML = tiktokHTML(products, platform.id_label, products.find((p) => p.id === picked));
     } else {
-      body.innerHTML = amazonHTML(products, platform.id_label);
+      const first = ads.verdicts.find((v) => ads.counts[v.key]) || ads.verdicts[0];
+      body.innerHTML = adsHTML(ads, data.currencies, shown || first.key) + amazonHTML(products, platform.id_label);
     }
   }
 
-  function say(html, ok = false) {
-    const box = body.querySelector(".acq-msg");
+  function say(html, ok = false, near = body) {
+    const box = near.querySelector(".acq-msg") || body.querySelector(".acq-msg");
     if (box) { box.innerHTML = html; box.className = `acq-msg ${ok ? "form-ok" : "form-error"}`; }
   }
 
@@ -297,7 +299,7 @@ export async function mount(el, ctx) {
       return await call();
     } catch (e) {
       if (isAuthError(e)) requestLogin();
-      say(errorHTML(e));
+      say(errorHTML(e), false, (button && button.closest(".card")) || body);
       return null;
     } finally {
       if (button) button.disabled = false;
@@ -322,6 +324,19 @@ export async function mount(el, ctx) {
     else if (act === "import") body.querySelector(".acq-file").click();
     else if (act === "delete" && window.confirm(`从成本表删除「${productTitle(p)}」？`)) {
       if (await send(btn, () => api.deleteAcqProduct(p.id))) await load();
+    } else if (act === "ads-pick") body.querySelector(".acq-ads-file").click();
+    else if (act === "filter") { shown = btn.dataset.verdict; draw(); }
+    else if (["done", "declined", "later"].includes(act)) {
+      if (await send(btn, () => api.decideAcqActions([btn.dataset.key], act))) await load();
+    } else if (act === "undo") {
+      if (await send(btn, () => api.undoAcqAction(btn.dataset.id))) await load();
+    } else if (act === "all-done") {
+      const verdict = body.querySelector(".acq-filter .on").dataset.verdict;
+      const keys = ads.terms.filter((t) => t.verdict === verdict && !t.answer).map((t) => t.key);
+      if (window.confirm(`确认这 ${keys.length} 个词都已经在 Amazon 改好了？`)
+        && await send(btn, () => api.decideAcqActions(keys, "done"))) await load();
+    } else if (act === "ads-clear" && window.confirm("清空已上传的广告数据？之后需要重新上传报告。")) {
+      if (await send(btn, () => api.clearAcqAds())) await load();
     }
   });
 
@@ -330,6 +345,10 @@ export async function mount(el, ctx) {
     const form = e.target;
     const values = Object.fromEntries(new FormData(form));
     const button = form.querySelector("[type=submit]");
+    if (form.classList.contains("acq-brand")) {
+      if (await send(button, () => api.saveAcqBrand(values.words)) && await load()) say("品牌词已保存。", true);
+      return;
+    }
     const out = await send(button, () => (form.classList.contains("acq-calc")
       ? api.saveAcqTiktok(picked, values) : api.saveAcqProduct(form.dataset.id, values)));
     if (out) await load();
@@ -346,7 +365,18 @@ export async function mount(el, ctx) {
       const out = await send(body.querySelector('[data-act="import"]'), () => api.importAcqProducts(form));
       if (out && await load()) {
         const ignored = out.ignored_columns.length ? `没有用到的列：${out.ignored_columns.join("、")}。` : "";
-        say(esc(`已导入：新增 ${out.added} 个，更新 ${out.updated} 个。${ignored}`), true);
+        say(esc(`已导入：新增 ${out.added} 个，更新 ${out.updated} 个。${ignored}`), true,
+          body.querySelector(".acq-file").closest(".card"));
+      }
+    } else if (e.target.classList.contains("acq-ads-file") && e.target.files.length) {
+      const form = new FormData();
+      for (const file of e.target.files) form.append("files", file);
+      form.append("currency", body.querySelector("#acqAdsCurrency").value);
+      e.target.value = "";
+      say("正在读取…", true);
+      const out = await send(body.querySelector('[data-act="ads-pick"]'), () => api.importAcqAds(form));
+      if (out && await load()) {
+        say(esc(`已读入${out.reports.map((r) => `${r.label}（${r.date_from} 到 ${r.date_to}）`).join("、")}。`), true);
       }
     }
   });
