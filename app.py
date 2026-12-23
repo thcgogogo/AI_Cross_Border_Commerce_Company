@@ -67,6 +67,7 @@ from agent_team import (  # noqa: E402
     delivery,
     disc_candidates,
     disc_ideas,
+    disc_rules,
     disc_trends,
     file_pickup,
     fusion_attachments,
@@ -386,6 +387,7 @@ def _validate_industry_packs_or_exit():
         disc_candidates.validate_pack()
         disc_trends.validate_pack()
         disc_ideas.validate_pack()
+        disc_rules.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3973,7 +3975,7 @@ def today_pickup_check():
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
 # acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
 # acq_tiktok_engine), 邀请与样品跟进 (acq_outreach), 本周行动 and 效果追踪 (acq_actions) and
-# 发现新品 (disc_candidates, disc_trends, disc_ideas).
+# 发现新品 (disc_candidates, disc_trends, disc_ideas, disc_rules).
 # Figures only, no model and no run, except the buttons that ask for a text or a sorting.
 # ---------------------------------------------------------------------------
 def _json_dict():
@@ -4473,7 +4475,8 @@ def acquisition_undo(action_id):
 @app.route("/api/acquisition/discover")
 def acquisition_discover():
     """发现新品: the 候选清单, each idea with its answer: whether it can make money, the most it
-    can lose, and whether people still search for it when the stock arrives."""
+    can lose, what could stop it in the US, and whether people still search for it when the
+    stock arrives."""
     company_id, err = _today_company()
     if err:
         return err
@@ -4528,6 +4531,36 @@ def acquisition_candidate_trends(candidate_id):
     if words is None:
         return jsonify({"error": "候选清单里没有这个商品，请刷新页面。"}), 404
     return jsonify({"ok": True, "words": words})
+
+
+def _candidate_rules(change, candidate_id, value):
+    """能不能卖: make one change to an idea and answer with the idea as it is now."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        candidate = change(company_id, candidate_id, value)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    if candidate is None:
+        return jsonify({"error": "候选清单里没有这个商品，请刷新页面。"}), 404
+    return jsonify({"ok": True, "candidate": candidate})
+
+
+@app.route("/api/acquisition/discover/<int:candidate_id>/rules", methods=["POST"])
+def acquisition_candidate_rules(candidate_id):
+    """{answers: {question: answer}}: what the seller knows about certificates, brands and
+    patents."""
+    return _candidate_rules(disc_candidates.answer_rules, candidate_id,
+                            _json_dict().get("answers"))
+
+
+@app.route("/api/acquisition/discover/<int:candidate_id>/recalls", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
+def acquisition_candidate_recalls(candidate_id):
+    """{word}: ask the US safety agency for past recalls of such products. Only the word is
+    sent."""
+    return _candidate_rules(disc_candidates.search_recalls, candidate_id, _json_dict().get("word"))
 
 
 def _ideas(change=None):

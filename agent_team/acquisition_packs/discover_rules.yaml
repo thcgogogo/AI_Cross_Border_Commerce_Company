@@ -1,0 +1,130 @@
+# 能不能卖 — the questions about US rules, and where past recalls are looked up. Content, not
+# code. Every rule was read on its official page on the day in `checked`; the page marks a rule
+# as old `stale_days` later. When you check one again, correct its text and its day.
+# "Ours" marks a rule we chose. This is a list of things to look into, not legal advice.
+country: US
+stale_days: 180           # ours
+
+# Each question: `ask`, the answers as [code, text, what it means], and what to do about it.
+#   ok      nothing to do                  search  the seller still has to look it up
+#   get     papers needed before selling   stop    do not sell it
+# `name` is what the answer names, `stop` the reason when it stops. `when` asks a question only
+# for goods sold with ("branded") or without ("unbranded") the seller's own brand. The answer
+# `no` hides `needs`.
+questions:
+  - key: copy
+    ask: 商品或包装上，有没有别人的品牌、标志、角色或图案？
+    answers: [["no", 没有, ok], ["yes", 有, stop]]
+    name: 别人的品牌
+    stop: 商品上有别人的品牌、标志、角色或图案
+    needs: 没有对方的书面授权就不能卖。不用品牌名、只印了标志或角色也不行。
+    links: [[Amazon 对无品牌商品的说明, "https://sell.amazon.com/blog/sell-generic-products"]]
+    checked: 2026-12-24
+
+  - key: patent
+    ask: 外形像不像你见过的某个商品？
+    answers: [["no", 不像, ok], [todo, 像，还没查专利, search], [clear, 像，没查到一样的, ok], [found, 像，查到了一样的, stop]]
+    name: 外观专利
+    stop: 查到了一样的外观专利
+    needs: 在美国专利局的网站搜这个商品的英文名，看图片有没有一样的外形（design patent）。供应商说「没有专利」不能算数。
+    links: [[美国专利局：查专利, "https://www.uspto.gov/patents/search"]]
+    checked: 2026-12-24
+
+  - key: trademark
+    when: branded
+    ask: 你的品牌名，在美国有没有人注册过？
+    answers: [[todo, 还没查, search], [clear, 没查到一样或很像的, ok], [found, 查到了, stop]]
+    name: 商标
+    stop: 你的品牌名已经有人注册，要先换一个名字
+    needs: 印包装之前，先在美国专利商标局的网站搜你的品牌名。读音或样子很像、卖的又是同类商品，也算。
+    links: [[美国专利商标局：查商标, "https://www.uspto.gov/trademarks/search"]]
+    checked: 2026-12-24
+
+  # 16 CFR part 1110; filing at import since 8 July 2026, also below the de minimis value.
+  - key: children
+    ask: 主要是给 12 岁或更小的孩子用的吗？
+    answers: [["no", 不是, ok], ["yes", 是，还没办证, get], [done, 是，证已经有了, ok]]
+    name: 儿童产品证书（CPC）
+    needs: 要由 CPSC 认可的实验室测试，再出一份英文的儿童产品证书（CPC）。进口时证书要电子申报，小包裹也不例外。
+    links:
+      - [CPSC：儿童产品证书, "https://www.cpsc.gov/Business--Manufacturing/Testing-Certification/Childrens-Product-Certificate"]
+      - [CPSC：电子申报, "https://www.cpsc.gov/FAQ/eFiling-Frequently-Asked-Questions-FAQ"]
+    checked: 2026-12-24
+
+  # 16 CFR part 1263 (ANSI/UL 4200A-2023), Reese's Law.
+  - key: button_battery
+    ask: 用纽扣电池吗？随商品附送的也算。
+    answers: [["no", 不用, ok], ["yes", 用，还没办证, get], [done, 用，证已经有了, ok]]
+    name: 纽扣电池的安全证书
+    needs: 要符合 UL 4200A：电池盖要用工具，或者两个动作同时做才能打开；商品、包装和说明书上要有警告。要有一份英文证书，大人用的是 GCC，儿童用的是 CPC。进口时证书要电子申报，小包裹也不例外。
+    links:
+      - [CPSC：纽扣电池, "https://www.cpsc.gov/Business--Manufacturing/Business-Education/Business-Guidance/Button-Cell-and-Coin-Battery"]
+      - [CPSC：电子申报, "https://www.cpsc.gov/FAQ/eFiling-Frequently-Asked-Questions-FAQ"]
+    checked: 2026-12-24
+
+  # 47 CFR 2.803 (nothing may be marketed before it is authorized), 15.101 and 15.201. The text of
+  # the law was read; fcc.gov refuses automatic visits, so open its page by hand at the next check.
+  - key: electronic
+    ask: 是电子产品，或者带蓝牙、WiFi 吗？
+    answers: [["no", 不是, ok], ["yes", 是，还没有 FCC 授权, get], [done, 是，已经有 FCC 授权, ok]]
+    name: FCC 授权
+    needs: 没有 FCC 授权之前不能卖，也不能打广告。带蓝牙、WiFi 这类无线功能的要做认证，会有一个 FCC ID；其他电子产品大多做供应商符合性声明（SDoC）。少数简单的电器不用，请先问实验室。
+    links:
+      - [FCC：哪些设备要授权, "https://www.fcc.gov/oet/ea/rfdevice"]
+      - [法规原文（47 CFR 2.803）, "https://www.law.cornell.edu/cfr/text/47/2.803"]
+    checked: 2026-12-24
+
+  - key: skin
+    ask: 是抹、喷或贴在皮肤上的吗？比如面霜、面膜。
+    answers: [["no", 不是, ok], ["yes", 是，还没登记, get], [done, 是，已经登记, ok]]
+    name: FDA 化妆品登记
+    needs: 化妆品的工厂要在 FDA 注册，每两年续一次；标签上写的负责公司要把每个商品登记给 FDA。部分小企业可以免，眼部用品等除外。FDA 不发证书，供应商给的「FDA 证书」不能证明合规。
+    links: [[FDA：化妆品注册和登记, "https://www.fda.gov/cosmetics/registration-listing-cosmetic-product-facilities-and-products"]]
+    checked: 2026-12-24
+
+  - key: pests
+    ask: 会宣传能杀菌、消毒、除螨、驱虫或灭虫吗？
+    answers: [["no", 不会, ok], ["yes", 会，还没办, get], [done, 会，已经办好, ok]]
+    name: EPA 注册或工厂编号
+    needs: 靠药剂或涂层的，要先在 EPA 注册才能卖。靠紫外线、超声波、电击这类物理方法的，商品不用注册，但要在 EPA 登记过的工厂生产，标签也有要求。如果这只是一句宣传，不写就可以。
+    links:
+      - [EPA：杀虫、杀菌设备的说明, "https://www.epa.gov/pesticides/pesticide-devices-guide-consumers"]
+      - [EPA：设备的工厂编号, "https://www.epa.gov/pesticide-registration/pesticide-registration-manual-chapter-13-devices"]
+    checked: 2026-12-24
+
+# Things to know that need no answer.
+tips:
+  - when: unbranded
+    text: 上架时品牌选「This product does not have a brand name」，再勾选没有商品编码。Amazon 会自动批准条码豁免，等 30 分钟再上架；商品本来就有条码的不能这样做。商品和包装上不能有任何标志；品牌写成 Generic 之后不能再改。
+    links: [[Amazon：没有条码的商品怎么上架, "https://sellercentral.amazon.com/help/hub/reference/external/200426310"]]
+    checked: 2026-12-24
+
+# Recalls of the US product safety agency (CPSC), free and without a key:
+# https://www.cpsc.gov/Recalls/CPSC-Recalls-Application-Program-Interface-API-Information
+# Tried on 2026-12-24: the search also finds a word inside another one ("fan" in "infant"), and
+# a parameter it does not know is ignored, so that all 10,144 recalls (29 MB) come back.
+recalls:
+  url: https://www.saferproducts.gov/RestWebServices/Recall
+  fields: [ProductName, RecallTitle]
+  years: 10               # ours
+  newest: 5               # ours: how many are shown
+  timeout_seconds: 15     # ours, for each field
+  max_megabytes: 8        # ours: "fan", a very common word, is about 1 MB
+  pages: ["https://www.cpsc.gov/", "https://cpsc.gov/"]   # a link anywhere else is not shown
+  # Ours: English words of the reason a title gives, in Chinese. They name a reason for 94% of
+  # the 3,176 recalls of the ten years to 2026-12-24.
+  reasons:
+    起火: [fire, flammability, flammable, ignite, ignition]
+    烧伤烫伤: [burn, burns, scald]
+    触电: [shock, electrocution, electric]
+    割伤: [laceration, lacerations, cut, amputation, sharp]
+    窒息: [choking, suffocation, asphyxiation, aspiration]
+    勒颈: [strangulation]
+    卡住: [entrapment, entanglement]
+    跌落: [fall, falls, crash, collapse]
+    倾倒: [tip-over, tipover, tip]
+    误吞: [ingestion, magnet, magnets, swallow]
+    铅或有害物质: [lead, poisoning, chemical, arsenic, cadmium, phthalate, phthalates, toxic, mold, bacteria, exposure]
+    爆炸: [explosion, explode, burst, rupture]
+    溺水: [drowning]
+    撞伤: [impact, projectile, head injury]

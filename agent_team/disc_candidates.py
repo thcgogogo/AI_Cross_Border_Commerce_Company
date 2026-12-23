@@ -13,8 +13,9 @@ of 产品成本表 (acq_costs), judged at a careful price:
     还不知道     a figure this needs is not filled in; the page names it
     可以继续查   it can make money at this price
 
-需求走势 (disc_trends) is the second check. `verdict` joins them: the first check an idea fails
-is its answer, a check that lacks something says 还不知道, and there is no total score.
+能不能卖 (disc_rules) and 需求走势 (disc_trends) are the other checks. `verdict` joins them: the
+first check an idea fails is its answer, a check that lacks something says 还不知道, and there is
+no total score.
 
 Only what the seller typed is stored. The answer is worked out again on every request, and no
 model is called. Rules are in acquisition_packs/discover.yaml.
@@ -25,7 +26,7 @@ from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from statistics import median_low
 
-from . import acq_costs, disc_trends, operator_items
+from . import acq_costs, disc_rules, disc_trends, operator_items
 from .acq_costs import PackError, ProductError, as_text
 from .db import session_scope
 from .models import DISC_CANDIDATE, DISC_SOURCE_OWN, DiscCandidate
@@ -44,8 +45,9 @@ POSITIVE = ("price", "click_cost") + WHOLE_FIELDS
 NEEDED = ("price", "product_cost", "freight_cost", "delivery_cost", "fee_pct", "keep_profit")
 STAKE_NEEDED = ("product_cost", "freight_cost", "first_batch", "one_off_cost")
 
-GO, UNKNOWN, NO = "go", "unknown", "no"
-ANSWERS = {GO: "可以继续查", UNKNOWN: "还不知道", NO: "赚不到"}      # in the order shown
+TRY, PAPERS, GO, UNKNOWN, NO = "try", "papers", "go", "unknown", "no"
+ANSWERS = {TRY: "可以试卖", PAPERS: "先办证", GO: "可以继续查", UNKNOWN: "还不知道",
+           NO: "赚不到"}                                      # in the order shown
 OWN, SIMILAR = "own", "similar"
 BASIS = {OWN: "你的售价", SIMILAR: "同类中间价"}
 _MAX_WHOLE = 1_000_000
@@ -237,15 +239,23 @@ def _answer(key, reason):
     return {"answer": key, "label": ANSWERS[key], "reason": reason}
 
 
-def verdict(profit, demand):
+def verdict(profit, demand, allowed=None):
     """The answer for one idea: {answer, label, reasons}. The first check it fails decides;
-    `reasons` holds what every check says when none fails."""
-    for found, label in ((profit, ANSWERS[NO]), (demand, demand["title"])):
+    `reasons` holds what every check says when none fails. Papers cost money, so 先办证 is only
+    said of an idea that can make money and is still searched for."""
+    for found, label in ((profit, ANSWERS[NO]),
+                         *([(allowed, allowed["title"])] if allowed else []),
+                         (demand, demand["title"])):
         if found["answer"] == NO:
             return {"answer": NO, "label": label, "reasons": [found["reason"]]}
-    answer = GO if profit["answer"] == demand["answer"] == GO else UNKNOWN
-    return {"answer": answer, "label": ANSWERS[answer],
-            "reasons": [profit["reason"], demand["reason"]]}
+    reasons = [profit["reason"], demand["reason"]]
+    if allowed and allowed["started"]:
+        reasons.append(allowed["reason"])
+    if not profit["answer"] == demand["answer"] == GO:
+        answer = UNKNOWN
+    else:
+        answer = {GO: TRY, PAPERS: PAPERS}.get(allowed["answer"] if allowed else None, GO)
+    return {"answer": answer, "label": ANSWERS[answer], "reasons": reasons}
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +266,7 @@ def _row(d):
            + NUMBER_FIELDS + WHOLE_FIELDS}
     out["words"] = (d.words or "").split("\n") if d.words else []
     out["similar_prices"] = [Decimal(p) for p in json.loads(d.similar_prices or "[]")]
+    out["rules"] = json.loads(d.rules_json or "{}")
     return out
 
 
@@ -268,8 +279,9 @@ def _public(row, rules, sheet, trends):
                costs_age_days=age,
                costs_stale=age > sheet["stale_days"],
                check=check(row, rules["rules"]["min_clicks"], money),
-               demand=disc_trends.demand(trends, row["words"], row["lead_weeks"]))
-    out["verdict"] = verdict(out["check"], out["demand"])
+               demand=disc_trends.demand(trends, row["words"], row["lead_weeks"]),
+               rules=disc_rules.view(row["rules"], row["branded"], row["words"]))
+    out["verdict"] = verdict(out["check"], out["demand"], out["rules"])
     return out
 
 
@@ -343,6 +355,38 @@ def import_trends(company_id, candidate_id, files):
             return None
         row = _row(d)
     return disc_trends.import_files(company_id, row["words"], row["lead_weeks"], files)
+
+
+def _keep_rules(company_id, candidate_id, change):
+    """Store `change(row)` as what is known about 能不能卖. Returns the candidate, or None when
+    it is not this company's."""
+    with session_scope() as session:
+        d = (_listed(session, company_id).filter_by(id=candidate_id)
+             .with_for_update().one_or_none())
+        if d is None:
+            return None
+        d.rules_json = json.dumps(change(_row(d)), ensure_ascii=False)
+        d.updated_at = datetime.utcnow()
+        session.flush()
+        row = _row(d)
+        trends = disc_trends.load(session, company_id, row["words"])
+    return _public(row, pack(), acq_costs.sheet_pack(), trends)
+
+
+def answer_rules(company_id, candidate_id, answers):
+    """Keep the seller's answers {key: code} to the questions of 能不能卖."""
+    return _keep_rules(company_id, candidate_id, lambda row: disc_rules.answered(
+        row["rules"], row["branded"], answers))
+
+
+def search_recalls(company_id, candidate_id, word):
+    """Look up past US recalls for one product word and keep what was found. A search that
+    fails raises ProductError and leaves the last one in place."""
+    with session_scope() as session:
+        if _find(session, company_id, candidate_id) is None:
+            return None
+    found = disc_rules.search_recalls(word)          # outside the transaction: it can be slow
+    return _keep_rules(company_id, candidate_id, lambda row: {**row["rules"], "recalls": found})
 
 
 def delete(company_id, candidate_id):
