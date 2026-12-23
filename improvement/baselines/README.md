@@ -5,25 +5,33 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 5 (active)
+## Version 6 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v5` |
-| Commit | `60c6bfe8481c8aaa25ab9f33577c35b662bc5d1a` |
-| Regression tests | 886 |
-| Approval | Bruce Tang, 2026-12-23 |
+| Version | `v6` |
+| Commit | `04d470710ad06f1c766593ace726e528799ddb0e` |
+| Regression tests | 1417 |
+| Approval | Bruce Tang, 2026-12-24 |
 
-Version 5 promotes everything merged since v4: the lasting items, the 今日 page
-and the 晨报, with their fixes (PRs #5, #8, #9 and #12), file pickup (#10), 退税
-deadlines (#11), and 获客 step 1 with migration `0024_acquisition` (#13). The
-pinned inventory adds 313 tests in 8 new modules. The only edit to an existing
-test moves the migration-head pin in `tests/test_migration_0020.py` from 0023 to
-0024; no test was removed or skipped. The protected architecture is unchanged.
+Version 6 promotes everything merged since v5: 获客 steps 2 to 6 (PRs #15 to #19)
+and 发现新品 step 1 with migration `0025_discover` (#20). The pinned inventory adds
+531 tests in 6 new modules. The only edit to an existing test moves the
+migration-head pin in `tests/test_migration_0020.py` from 0024 to 0025; no test
+was removed or skipped. The protected architecture is unchanged.
 
-The reference now has the 今日 page, so it passes the daily operator months of
-the Company Lab that v4 failed. A change there has to hold that score; it no
-longer earns a gain for having the page.
+Measure outside 00:00 to 01:00 Shanghai time (16:00 to 17:00 UTC). One pinned
+test in `tests/test_file_pickup.py`, also in v5, fails in that hour, and a failed
+reference gives `INCONCLUSIVE`.
+
+## Version 5 (archived)
+
+`archive/v5.json` records the lasting items, the 今日 page and the 晨报, file
+pickup, 退税 deadlines, and 获客 step 1 with migration `0024_acquisition` (PRs #5
+and #8 to #13). It was the first reference with the 今日 page: it passes the daily
+operator months of the Company Lab that v4 failed, so a later change has to hold
+that score and earns no gain for having the page. Its source commit is
+`60c6bfe8481c8aaa25ab9f33577c35b662bc5d1a` (886 tests).
 
 ## Version 4 (archived)
 
