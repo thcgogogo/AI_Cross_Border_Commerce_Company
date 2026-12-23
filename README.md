@@ -152,8 +152,9 @@ win an order, TikTok Shop commission + ad limits, TikTok Shop creators ranked by
 write to today and which samples led to nothing, Amazon search terms judged by profit, why a
 product sells less, a better listing written only from facts the seller gives, and what followed
 each fix), its 发现新品 tab for products not sold yet (product ideas from what Americans search for
-more and more, whether an idea leaves enough profit, the most it can lose, and whether people
-will still search for it when the stock arrives), and China/domestic mode.
+more and more, whether an idea leaves enough profit, the most it can lose, which US papers,
+brands or patents could stop it, past US recalls of similar products, and whether people will
+still search for it when the stock arrives), and China/domestic mode.
 
 **Roadmap** (in build order):
 

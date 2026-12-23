@@ -1,11 +1,11 @@
 // ===========================================================================
-// acquisition_discover.js — 获客: 发现新品. 候选清单 with 利润和本金 and 需求走势.
+// acquisition_discover.js — 获客: 发现新品. 候选清单 with 利润和本金, 能不能卖 and 需求走势.
 //
-// The seller types in a product they might sell and uploads its Google Trends file. Python
-// says whether it can make money (`check`), whether people will still search for it when the
-// stock arrives (`demand`) and the answer of both (`verdict`), all in GET
-// /api/acquisition/discover; this card lays it out and sends the form and the files back.
-// Nothing here asks a model.
+// The seller types in a product they might sell, answers a few questions about US rules and
+// uploads its Google Trends file. Python says whether it can make money (`check`), what could
+// stop it (`rules`), whether people will still search for it when the stock arrives (`demand`)
+// and the answer of all three (`verdict`), all in GET /api/acquisition/discover; this card lays
+// it out and sends the form, the answers and the files back. Nothing here asks a model.
 //
 // The card is one element with its own listeners (data-do), like acquisition_outreach.js.
 // ===========================================================================
@@ -14,7 +14,7 @@ import { esc, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { costBadge, errorHTML, money } from "./acquisition_ads.js";
 
-const PILL = { go: "pill-done", unknown: "pill-idle", no: "pill-error" };
+const PILL = { try: "pill-done", papers: "pill-running", go: "pill-done", unknown: "pill-idle", no: "pill-error" };
 const TREND_PILL = { rising: "pill-done", burst: "pill-error", falling: "pill-error", flat: "pill-idle", short: "pill-idle" };
 
 // [field, label, hint, optional]. Amounts are in the candidate's currency.
@@ -110,6 +110,51 @@ function forecastNotes(c) {
       main.stale ? "已经有些旧了，请重新下载。" : ""}这是相对热度，不是搜索次数，更不是销量。</li>`;
 }
 
+// ---- 能不能卖 --------------------------------------------------------------------------
+const outside = ([label, url]) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;
+const source = (r) => `<span class="${r.old ? "acq-why" : "muted"}">${r.links.map(outside).join("、")}，${esc(r.checked)} 核对${
+  r.old ? "，已经很久没有核对，请以官网为准" : ""}。</span>`;
+
+function questionHTML(c, q) {
+  const id = `rule_${c.id}_${q.key}`;
+  const looked = q.on && (q.code === "clear" || q.code === "found") ? ` <span class="muted acq-id">${esc(q.on)} 查的</span>` : "";
+  return `<li><label for="${esc(id)}">${esc(q.ask)}</label>
+      <select class="field-input" id="${esc(id)}" data-rule="${esc(q.key)}"><option value="">请选择</option>${q.options.map(([code, text]) =>
+    `<option value="${esc(code)}"${q.code === code ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>${looked}
+      ${q.code && q.code !== "no" ? `<div class="acq-id${q.means === "ok" ? " muted" : ""}">${esc(q.needs)} ${source(q)}</div>` : ""}
+      <div class="acq-msg" role="alert" data-about="${esc(q.key)}"></div></li>`;
+}
+
+function recallsHTML(c) {
+  const { recalls: r, word } = c.rules;
+  const years = r && Number(r.on.slice(0, 4)) - Number(r.since.slice(0, 4));
+  const none = r && !r.total ? `没有查到提到「${esc(r.word)}」的召回。这不等于安全${
+    r.word.includes(" ") ? `，可以换个短一点的词再查，例如「${esc(r.word.split(" ").pop())}」` : ""}。` : "";
+  const some = r && r.total ? `近 ${esc(years)} 年有 ${esc(r.total)} 次召回提到「${esc(r.word)}」${
+    r.reasons.length ? `，原因：${r.reasons.map(([name, n]) => `${esc(name)} ${esc(n)} 次`).join("、")}` : ""}。拿这些原因去问供应商，你的商品是怎么避免的。` : "";
+  return `<h3 class="acq-sub">查召回</h3>
+      ${r ? `<p>${none}${some}</p>${r.newest.length ? `<ul class="acq-notes">${r.newest.map((x) => `<li>${esc(x.date)}　${
+    x.url ? outside([x.title, x.url]) : esc(x.title)}${x.hazard ? `<div class="muted acq-id">${esc(x.hazard)}</div>` : ""}</li>`).join("")}</ul>` : ""}
+      ${r.total > r.newest.length ? `<p class="muted acq-id">只列出最近的 ${esc(r.newest.length)} 次。一次召回可能有几个原因。</p>` : ""}
+      <p class="muted acq-id">来源：美国消费品安全委员会（CPSC），${esc(r.on)} 查的。</p>` : ""}
+      <form class="acq-tools" data-form="recalls"><input class="field-input" id="word_${esc(c.id)}" name="word" aria-label="英文商品词" placeholder="英文商品词，例如 blender" autocomplete="off" value="${esc(word)}">
+        <button type="submit" class="ghost-btn" id="search_${esc(c.id)}">查同类商品的召回</button></form>
+      <div class="acq-msg" role="alert" data-about="recalls"></div>
+      <p class="muted acq-id">点了才会查，只把这个词发给 CPSC 的网站。</p>`;
+}
+
+function rulesHTML(c, open) {
+  const r = c.rules;
+  const state = r.left && r.answer !== "no" ? `还有 ${r.left} 个问题` : r.title;
+  return `<details class="acq-more" data-part="rules"${open ? " open" : ""}><summary>能不能卖（${esc(state)}）</summary>
+      <p class="muted">按美国的规定问的。食品、保健品、药和医疗器械的规定不在这里，要另外查。</p>
+      <ul class="acq-rules">${r.questions.map((q) => questionHTML(c, q)).join("")}</ul>
+      ${r.tips.length ? `<ul class="acq-notes">${r.tips.map((t) => `<li>${esc(t.text)} ${source(t)}</li>`).join("")}</ul>` : ""}
+      ${r.questions.some((q) => q.means === "get") ? `<p>先问清楚办证要多少钱，再点「编辑」加到「一次性费用」里。</p>` : ""}
+      ${recallsHTML(c)}
+      <p class="muted acq-id">这些只是提醒你去查，不是法律意见。</p></details>`;
+}
+
 function trackNote(t) {
   if (!t.checked && !t.waiting) return "";
   const waiting = t.waiting ? `${t.checked ? "另有" : "有"} ${t.waiting} 次预测还没到期，以后上传新的走势文件时会核对。` : "";
@@ -124,7 +169,8 @@ function candidateHTML(c, open) {
         <b>${esc(c.name)}</b> <span class="muted acq-id">${esc(about)}</span>
         ${check.stake.missing.length ? "" : `<span class="acq-stake">最多亏 ${esc(money(check.stake.total, c.currency))}</span>`}</div>
       ${verdict.reasons.map((r, i) => `<p>${esc(r)}${i ? "" : ` ${costBadge(c)}`}</p>`).join("")}
-      <details class="acq-more"${open ? " open" : ""}><summary>看怎么算的</summary>
+      ${rulesHTML(c, open.has(`${c.id}:rules`))}
+      <details class="acq-more" data-part="sums"${open.has(`${c.id}:sums`) ? " open" : ""}><summary>看怎么算的</summary>
         <h3 class="acq-sub">利润和本金</h3>${pricesHTML(c)}
         <ul class="acq-notes">${stakeNote(c)}${recoverNote(c)}
           ${check.needed_pct == null ? "" : `<li>每 100 次点击至少要成 ${esc(check.needed_pct)} 单，才留得住你想要的利润。</li>`}
@@ -143,12 +189,13 @@ function listHTML(data, open) {
   const list = data.candidates;
   return `<section class="card">
       <h2 class="acq-h">候选清单</h2>
-      <p class="muted">进货之前，先看这个商品能不能赚钱、最多会亏多少、到货时还有没有人搜。目前按 Amazon 美国站来算，金额都是美元。</p>
+      <p class="muted">进货之前，先看这个商品能不能赚钱、最多会亏多少、有没有证书和专利的问题、到货时还有没有人搜。目前按 Amazon 美国站来算，金额都是美元。</p>
       <div class="acq-tools"><button type="button" class="${list.length ? "ghost-btn" : "run-btn"}" data-do="add">添加想卖的商品</button></div>
       <div class="acq-msg" role="status"></div>
-      ${list.length ? `<ul class="acq-todos">${list.map((c) => candidateHTML(c, open.has(String(c.id)))).join("")}</ul>
+      ${list.length ? `<ul class="acq-todos">${list.map((c) => candidateHTML(c, open)).join("")}</ul>
       <ul class="acq-notes muted">
-        <li>「可以继续查」说明按这个价格能赚钱，搜索也没有在降。证书、品牌和竞争还没有查，不等于可以进货。</li>
+        <li>「可以继续查」说明按这个价格能赚钱，搜索也没有在降。接着回答「能不能卖」里的问题。</li>
+        <li>「可以试卖」说明这些检查都通过了，可以先进一小批试试，不是大批进货。竞争大不大还没有查。</li>
         <li>「每单最多花」要够 ${esc(data.min_clicks)} 次广告点击，不够就算赚不到。这个次数是我们定的，不是 Amazon 的规定。</li>
         ${trackNote(data.forecasts)}</ul>` : ""}
     </section>`;
@@ -204,14 +251,28 @@ export function discoverCard({ onChange }) {
   const el = Object.assign(document.createElement("div"), { className: "acq-discover" });
   el.innerHTML = skeletonCard();
   let data = null;
+  const searching = new Set();          // the ideas whose recalls are being looked up
 
   function say(html, ok = false, box = el.querySelector(".acq-msg")) {
     if (box) { box.innerHTML = html; box.className = `acq-msg ${ok ? "form-ok" : "form-error"}`; }
   }
 
   function draw() {
-    const open = new Set([...el.querySelectorAll(".acq-todo > details[open]")].map((d) => d.closest("[data-id]").dataset.id));
+    const open = new Set([...el.querySelectorAll(".acq-todo > details[open]")].map((d) =>
+      `${d.closest("[data-id]").dataset.id}:${d.dataset.part}`));
+    const typed = new Map(recallForms().map(([id, form]) => [id, form.elements.word.value]));
     el.innerHTML = listHTML(data, open);
+    for (const [id, form] of recallForms()) if (typed.has(id)) form.elements.word.value = typed.get(id);
+    showSearching();
+  }
+
+  const recallForms = () => [...el.querySelectorAll("[data-form=recalls]")].map((f) => [f.closest("[data-id]").dataset.id, f]);
+  function showSearching() {
+    for (const [id, form] of recallForms()) {
+      const button = form.querySelector("button");
+      button.disabled = searching.has(id);
+      button.textContent = searching.has(id) ? "正在查…" : "查同类商品的召回";
+    }
   }
 
   async function load() {
@@ -246,10 +307,61 @@ export function discoverCard({ onChange }) {
     }
   }
 
+  // 能不能卖: make one change to an idea and show it where it stands; the list is put in order on
+  // the next visit. Answers go out one after another, so that quick ones cannot undo each other,
+  // and the page is drawn again after the last one.
+  let line = Promise.resolve();
+  let waiting = 0;
+  let failed = [];
+  async function change(id, about, call) {
+    try {
+      const { candidate } = await call();
+      data.candidates = data.candidates.map((c) => (String(c.id) === id ? candidate : c));
+    } catch (e) {
+      if (isAuthError(e)) requestLogin();
+      failed.push([id, about, errorHTML(e)]);
+    }
+  }
+
+  function show() {
+    if (waiting) return;
+    const [problems, focus] = [failed, document.activeElement && document.activeElement.id];
+    failed = [];
+    if (!el.querySelector(".acq-todo")) return;             // the form is open
+    draw();
+    for (const [id, about, html] of problems) {
+      const item = place(id);
+      say(html, false, item && item.querySelector(`[data-about="${about}"]`));
+    }
+    const field = focus && document.getElementById(focus);
+    if (field) field.focus({ preventScroll: true });
+  }
+
+  function answer(id, key, code) {
+    waiting += 1;
+    line = line.then(() => change(id, key, () => api.answerRules(id, { [key]: code }))).then(() => {
+      waiting -= 1;
+      show();
+    });
+  }
+
+  async function lookUp(id, word) {
+    searching.add(id);
+    showSearching();
+    await change(id, "recalls", () => api.searchRecalls(id, word));
+    searching.delete(id);
+    show();
+  }
+
   el.addEventListener("submit", async (e) => {
     e.preventDefault();
     e.stopPropagation();
     const form = e.target;
+    if (form.dataset.form === "recalls") {
+      const { id } = form.closest("[data-id]").dataset;
+      if (!searching.has(id)) lookUp(id, form.elements.word.value);
+      return;
+    }
     const fields = new FormData(form);
     const values = { ...Object.fromEntries(fields), similar_prices: fields.getAll("similar_prices") };
     const out = await send(form.querySelector("[type=submit]"), () => api.saveCandidate(form.dataset.id, values));
@@ -261,6 +373,10 @@ export function discoverCard({ onChange }) {
   });
 
   el.addEventListener("change", async (e) => {
+    if (e.target.dataset.rule) {
+      answer(e.target.closest("[data-id]").dataset.id, e.target.dataset.rule, e.target.value);
+      return;
+    }
     if (e.target.type !== "file" || !e.target.files.length) return;
     const item = e.target.closest("[data-id]");
     const { id } = item.dataset;
@@ -268,10 +384,10 @@ export function discoverCard({ onChange }) {
     for (const f of e.target.files) files.append("files", f);
     e.target.value = "";
     const out = await send(item.querySelector("[data-do=upload]"), () => api.importCandidateTrends(id, files),
-      item.querySelector(".acq-msg"));
+      item.querySelector(":scope > .acq-msg"));
     if (!out || !await load()) return;
     const now = place(id);              // the answer may have moved it in the list
-    say(esc(`已读取「${out.words.join("」「")}」的走势。`), true, now.querySelector(".acq-msg"));
+    say(esc(`已读取「${out.words.join("」「")}」的走势。`), true, now.querySelector(":scope > .acq-msg"));
     now.scrollIntoView({ block: "nearest" });
   });
 
@@ -290,5 +406,5 @@ export function discoverCard({ onChange }) {
   });
 
   // A form the seller may be typing in stays; saving it loads the list again.
-  return { el, refresh: () => (el.querySelector("form") ? null : load()) };
+  return { el, refresh: () => (el.querySelector("form:not([data-form])") ? null : load()) };
 }

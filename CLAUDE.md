@@ -29,7 +29,7 @@ Three surfaces, all sign-in required:
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
   产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
   广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
-  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; steps 1 to 3 are built.
+  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; steps 1 to 4 are built.
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -292,9 +292,22 @@ for the day the stock arrives uses last year's season only when that beat "the s
 tries on the word's own past (5% test); the range is the worst miss of those tries. A range more than
 `max_width` times as wide as its bottom (a Christmas product at its peak) says 还不知道, never a pass.
 Forecasts are kept in `disc_forecasts` when a file or an idea is saved, and checked when a later file
-reaches their date. The first search word decides; `disc_candidates.verdict` joins both checks: the first one
-failed is the answer (赚不到, then 需求在降 / 突然爆发 / 到货时已过季). Rules are in `google_trends.yaml`; no file
+reaches their date. The first search word decides. Rules are in `google_trends.yaml`; no file
 of the seller's own has been read yet.
+
+**能不能卖** asks what could stop a product in the US: someone else's brand, a design patent, the
+seller's own brand name (own brands only), and the papers for children's products, button batteries,
+electronics, cosmetics and germ or pest claims. Questions, papers, official links and the day each
+was checked are in `discover_rules.yaml` (marked old after 180 days). `disc_rules_engine.py` is pure:
+先别卖, 还不知道 (a question or a search is open), 先办证 or 没发现问题, which never means "safe".
+`disc_rules.py` keeps the answers in `disc_candidates.rules_json` and looks up past recalls: the only
+time 发现新品 goes online, after a click, to the US safety agency (CPSC) with one product word. The
+agency ignores a parameter it does not know and then returns everything, and it finds "fan" in
+"infant", so only whole words count. A search that fails is an error (502) and never "no recalls";
+recalls decide nothing. `disc_candidates.verdict` joins the three checks: the first one failed is the
+answer (赚不到, 先别卖, then 需求在降 / 突然爆发 / 到货时已过季); then 还不知道, 可以继续查 (能不能卖 still
+open), 先办证, 可以试卖 (a small test order). Papers cost money, so they are asked for only when profit
+and demand pass.
 
 **找点子** suggests products, from Google's list of rising searches (one category, Google Shopping, US,
 12 months) that the seller uploads or pastes; nothing is fetched. `disc_ideas.py` keeps one list per
@@ -341,8 +354,8 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪);
-发现新品 steps 1-3 (候选清单 + 利润和本金, 需求走势和预测, 找点子). Planned (no code yet): the other steps of
-发现新品 (certificates and brands, the Amazon market check, the test sale), Amazon
+发现新品 steps 1-4 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖). Planned (no code yet): the other
+steps of 发现新品 (the Amazon market check, the test sale), Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

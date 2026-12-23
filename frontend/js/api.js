@@ -225,6 +225,10 @@ export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeU
 export const getDiscover = () => getJSON("/api/acquisition/discover");
 export const saveCandidate = (id, values) =>
   postJSON(`/api/acquisition/discover${id ? "/" + encodeURIComponent(id) : ""}`, values);
+export const answerRules = (id, answers) =>
+  postJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/rules`, { answers });
+export const searchRecalls = (id, word) =>
+  postJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/recalls`, { word });
 const ideas = (id, part = "") => `/api/acquisition/discover/ideas/${encodeURIComponent(id)}${part}`;
 export const getIdeas = () => getJSON("/api/acquisition/discover/ideas");
 export const saveIdeas = (formData) => postForm("/api/acquisition/discover/ideas", formData);
