@@ -6,14 +6,15 @@
 // on gets its own tab: Amazon finds out why a product sells less (acquisition_traffic.js),
 // drafts a better listing (acquisition_listing.js, a card with its own listeners), judges
 // search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
-// TikTok Shop splits it between creator commission and ads. Python computes every number
-// (GET /api/acquisition, …/ads, …/traffic); this view lays them out and sends the seller's
-// inputs back.
+// TikTok Shop ranks creators by profit (acquisition_creators.js) and splits the limit between
+// creator commission and ads. Python computes every number (GET /api/acquisition, …/ads,
+// …/traffic, …/creators); this view lays them out and sends the seller's inputs back.
 // ===========================================================================
 import * as api from "../api.js";
 import { esc, pageHead, tabsHTML, skeletonCard } from "../components.js";
 import { renderErrorState, isAuthError, requestLogin } from "../errors.js";
 import { adsHTML, day, money, resultsHTML, weeklyHTML } from "./acquisition_ads.js";
+import { creatorsHTML } from "./acquisition_creators.js";
 import { listingCard } from "./acquisition_listing.js";
 import { trafficHTML } from "./acquisition_traffic.js";
 
@@ -160,9 +161,11 @@ function amazonHTML(products, idLabel) {
 }
 
 // ---- TikTok Shop: 佣金 + 广告上限 ----------------------------------------------------
-function tiktokHTML(products, idLabel, p) {
+// `fact` is what the affiliate orders say about this product's last 30 days, if anything.
+function tiktokHTML(products, idLabel, p, fact) {
   const why = problem(p);
-  const v = (f) => esc(p[f] != null ? p[f] : "");
+  const v = (f) => esc(p[f] != null ? p[f] : fact && fact[f] != null ? fact[f] : "");
+  const period = fact && `${day(fact.from)} 到 ${day(fact.to)}`;
   return `<section class="card">
       <h2 class="acq-h">佣金 + 广告上限</h2>
       <p class="muted">GMV Max 会把达人带来的订单和自然订单也算进广告回报（ROI），但不会扣掉你付给达人的佣金。填好佣金，就能算出 ROI 目标该设多少才不会花掉利润。</p>
@@ -178,11 +181,15 @@ function tiktokHTML(products, idLabel, p) {
           <div class="field"><label class="field-label" for="acqCommission">达人佣金（%）</label>
             <input class="field-input" id="acqCommission" name="commission_pct" value="${v("commission_pct")}"
               inputmode="decimal" autocomplete="off">
-            <span class="muted acq-hint">你付给达人的佣金比例</span></div>
+            <span class="muted acq-hint">${fact && fact.commission_pct != null
+              ? `你付给达人的佣金比例。${esc(period)} 的联盟订单里，平均是 ${esc(pct(fact.commission_pct))}` : "你付给达人的佣金比例"}</span></div>
           <div class="field"><label class="field-label" for="acqShare">达人订单占比（%）</label>
             <input class="field-input" id="acqShare" name="creator_share_pct" value="${v("creator_share_pct")}"
               inputmode="decimal" autocomplete="off">
             <span class="muted acq-hint">最近 30 天，达人带来的销售额占这个商品总销售额的比例</span></div>
+          ${fact ? `<div class="field"><label class="field-label" for="acqTotal">或者填总销售额，自动算占比 <span class="field-optional">选填</span></label>
+            <input class="field-input" id="acqTotal" name="total_sales" inputmode="decimal" autocomplete="off">
+            <span class="muted acq-hint">${esc(period)}，达人带来了 ${esc(money(fact.sales, p.currency))}。请在卖家中心查这个商品同一段时间的总销售额</span></div>` : ""}
         </div>
         <div class="acq-msg form-error" role="alert"></div>
         <button type="submit" class="run-btn acq-go">计算</button>
@@ -232,6 +239,7 @@ export async function mount(el, ctx) {
   let data = null;
   let ads = null;         // 广告词清理, on the Amazon tab only
   let traffic = null;     // 流失诊断, on the Amazon tab only
+  let creators = null;    // 达人利润榜, on the TikTok Shop tab only
   let shown = null;       // the verdict its filter shows
   let picked = null;      // the TikTok product in the calculator
   // Listing 改进 keeps its own element, so redrawing the tab never loses typed text.
@@ -246,8 +254,9 @@ export async function mount(el, ctx) {
 
   const load = async () => {
     try {
-      [data, ads, traffic] = await Promise.all([api.getAcquisition(),
-        ...(tab === "amazon" ? [api.getAcqAds(), api.getAcqTraffic()] : [])]);
+      [data, ads, traffic, creators] = await Promise.all([api.getAcquisition(),
+        tab === "amazon" ? api.getAcqAds() : null, tab === "amazon" ? api.getAcqTraffic() : null,
+        tab === "tiktok" ? api.getAcqCreators() : null]);
     } catch (e) {
       renderErrorState(body, e, load);
       return false;
@@ -265,7 +274,7 @@ export async function mount(el, ctx) {
       ? tabsHTML([{ key: "overview", label: "总览" }, ...mine], platform ? tab : "overview") : "";
     if (!platform) {
       body.innerHTML = data.products.length
-        ? weeklyHTML(data.actions, mine.some((p) => p.key === "amazon")) + resultsHTML(data.results)
+        ? weeklyHTML(data.actions, mine) + resultsHTML(data.results)
           + sheetHTML(data) : emptyHTML();
       return;
     }
@@ -277,7 +286,8 @@ export async function mount(el, ctx) {
       if (!products.some((p) => p.id === picked)) {
         picked = (products.find((p) => p.limit.state === "ok") || products[0]).id;
       }
-      body.innerHTML = tiktokHTML(products, platform.id_label, products.find((p) => p.id === picked));
+      body.innerHTML = creatorsHTML(creators, products, data.currencies)
+        + tiktokHTML(products, platform.id_label, products.find((p) => p.id === picked), creators.shares[picked]);
     } else {
       const first = ads.verdicts.find((v) => ads.counts[v.key]) || ads.verdicts[0];
       body.innerHTML = trafficHTML(traffic, products) + adsHTML(ads, data.currencies, shown || first.key)
@@ -361,6 +371,9 @@ export async function mount(el, ctx) {
       const keys = ads.terms.filter((t) => t.verdict === verdict && !t.answer).map((t) => t.key);
       if (window.confirm(`确认这 ${keys.length} 个词都已经在 Amazon 改好了？`)
         && await send(btn, () => api.decideAcqActions(keys, "done"))) await load();
+    } else if (act === "orders-pick") body.querySelector(".acq-orders-file").click();
+    else if (act === "orders-clear" && window.confirm("清空已上传的达人订单？之后需要重新上传。")) {
+      if (await send(btn, () => api.clearAcqCreators())) await load();
     } else if (act === "ads-clear" && window.confirm("清空已上传的广告数据？之后需要重新上传报告。")) {
       if (await send(btn, () => api.clearAcqAds())) await load();
     }
@@ -374,6 +387,13 @@ export async function mount(el, ctx) {
     if (form.classList.contains("acq-brand")) {
       if (await send(button, () => api.saveAcqBrand(values.words)) && await load()) {
         say("品牌词已保存。", true, body.querySelector(".acq-brand").closest(".card"));
+      }
+      return;
+    }
+    if (form.classList.contains("acq-samples")) {
+      if (await send(button, () => api.saveAcqSamples(values)) && await load()) {
+        say(esc(`已保存 @${values.creator.trim().replace(/^@/, "")} 的样品数。`), true,
+          body.querySelector(".acq-orders-file").closest(".card"));
       }
       return;
     }
@@ -407,6 +427,18 @@ export async function mount(el, ctx) {
       const out = await send(body.querySelector('[data-act="traffic-pick"]'), () => api.importAcqTraffic(form));
       if (out && await load()) {
         say(esc(`已读入${out.reports.map((r) => `${r.label}（${r.date_from} 到 ${r.date_to}）`).join("、")}。`), true);
+      }
+    } else if (e.target.classList.contains("acq-orders-file") && e.target.files.length) {
+      const form = new FormData();
+      for (const file of e.target.files) form.append("files", file);
+      form.append("currency", body.querySelector("#acqOrdersCurrency").value);
+      const card = () => body.querySelector(".acq-orders-file").closest(".card");
+      e.target.value = "";
+      say("正在读取…", true, card());
+      const out = await send(body.querySelector('[data-act="orders-pick"]'), () => api.importAcqCreators(form));
+      if (out && await load()) {
+        const unpaid = out.unpaid ? `没有付款的 ${out.unpaid} 个订单没有算。` : "";
+        say(esc(`已读入 ${out.creators} 个达人的 ${out.orders} 个订单（${out.date_from} 到 ${out.date_to}）。${unpaid}`), true, card());
       }
     } else if (e.target.classList.contains("acq-ads-file") && e.target.files.length) {
       const form = new FormData();

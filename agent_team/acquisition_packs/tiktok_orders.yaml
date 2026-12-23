@@ -1,0 +1,67 @@
+# TikTok Shop's affiliate order file and the rules of 达人利润榜. Content, not code.
+#
+# PROVISIONAL: check the column names and the status words against a seller's own export.
+# TikTok documents the columns and statuses of the same orders for partners and creators:
+#   https://partner.tiktokshop.com/docv2/page/tur4s3v7
+#   https://seller-vn.tiktok.com/university/essay?knowledge_id=2162928711796482&lang=en
+# The seller's own download is not documented; the other names come from published tools that
+# read it. Names are matched after dropping spaces, case, dashes, full stops and brackets that
+# hold only a symbol or a currency. A file with two of the names of one line: the first counts.
+columns:
+  order_id: [Order ID, 订单 ID, 订单号, 订单编号]
+  product_id: [Product ID, 商品 ID, 产品 ID]
+  sku_id: [SKU ID]
+  creator: [Creator Username, Creator name, Creator, 达人用户名, 达人名称, 达人, 创作者用户名]
+  content_type: [Content Type, 内容类型]
+  content_id: [Content ID, 内容 ID]
+  ordered_on: [Time Created, Created Time, Create Time, Order Date, 创建时间, 下单时间, 订单创建时间]
+  delivered: [Time Order Delivered, Delivery Time, Delivered Time, 送达时间, 订单送达时间]
+  quantity: [Quantity, Items Sold, 数量, 商品数量]
+  refunded: [Refunded Quantity, 退款数量, 退款件数]
+  returned: [Returned Quantity, 退货数量, 退货件数]
+  all_refunded: [Fully Returned or Refunded, 全部退货或退款, 是否全部退款]
+  price: [Price, Price Amount, Item Price, 价格, 商品价格, 单价]
+  # What commission is worked out on: the price without tax and the seller's own discounts.
+  base: [Est. Commission Base, 预估计佣金额, 预估佣金基数]
+  final_base: [Actual Commission Base, 实际计佣金额, 实际佣金基数]     # after refunds
+  commission_pct: [Commission Rate, Standard Commission Rate, Creator Commission Rate, 佣金率,
+                   佣金比例, 标准佣金率]
+  # What the seller really paid. An order has one of the first two; a partner's share is extra.
+  commission: [Actual Commission, Actual Commission Payment, Actual Standard Commission Payment,
+               Actual Creator Commission, Actual Paid Commission, 实际佣金, 实际标准佣金]
+  ads_commission: [Actual Shop Ads Commission Payment, Actual Creator Shop Ads Commission,
+                   Actual Paid Shop Ads Com., 实际广告佣金]
+  partner_commission: [Actual Affiliate Partner Commission, 实际联盟伙伴佣金]
+  partner_ads_commission: [Actual Affiliate Partner Shop Ads Commission, 实际联盟伙伴广告佣金]
+  status: [Order Settlement Status, Settlement Status, 订单结算状态, 结算状态]
+  order_status: [Order Status, 订单状态]
+  currency: [Currency, 币种, 货币]
+
+# The status words. A word that is not here counts as 待结算 and the page names it, so a new
+# one never decides a verdict. The stored rows keep TikTok's own word: adding a word here
+# also corrects the rows already uploaded.
+statuses:
+  settled: [Settled, 已结算]
+  failed: [Ineligible, 不符合条件, 不合格, 无效, 已失效]     # cancelled, or refunded in full
+  pending: [Pending, Not Settled, Frozen, 待结算, 未结算, 结算中, 冻结, 已冻结]
+  unpaid: [Customer Unpaid, Unpaid, 买家未付款, 未付款, 待付款]
+cancelled: [Cancelled, Canceled, 已取消, 取消]     # an order status: it was never delivered
+yes_words: ["yes", "y", "true", 是]
+blank_words: ["-", "--", "/", n/a, 无]
+total_words: [total, totals, grand total, 总计, 合计]
+dotted_currencies: [IDR, VND]      # "25.000" is 25,000 there, so such a number is refused
+
+rules:
+  chance: 0.05            # a creator is not blamed for refunds that chance explains
+  min_orders: 10          # settled orders a verdict needs
+  judge_days: 90          # how far back a verdict looks
+  stale_days: 21          # older data gives no 本周行动
+  share_days: 30          # the days the creator share of 佣金 + 广告上限 is about
+  lost_samples: 3         # this many samples without one order: 暂停
+  # Commission can be 1% to 80%; a lower one reaches open collaborations after 30 days and
+  # targeted ones after 5:
+  #   https://seller-us.tiktok.com/university/essay?knowledge_id=6837873164896001
+  min_commission_pct: 1
+  rate_wait_days: 30
+  follow_days: 28         # 效果追踪 of 加大合作 needs this many days after it
+  min_change_pct: 15      # and a change at least this big: sales always move a little

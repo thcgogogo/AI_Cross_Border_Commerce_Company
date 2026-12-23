@@ -2,6 +2,10 @@
 # case and anything in brackets, so "售价（折后）" and "售价" are the same column.
 stale_days: 90                     # older costs are flagged on every page that uses them
 currencies: [USD, EUR, GBP, CAD, AUD, JPY, MXN, BRL, SGD, MYR, THB, VND, PHP, IDR, CNY]
+# How an amount reads inside a sentence, the same as the browser writes it (zh-CN). A currency
+# without a sign shows its code.
+signs: {USD: US$, EUR: €, GBP: £, CAD: CA$, AUD: AU$, JPY: JP¥, MXN: MX$, BRL: R$, VND: ₫, CNY: ¥}
+whole_currencies: [JPY, VND, IDR]
 
 # field: the first name is the one written in the template; the others are also accepted.
 columns:

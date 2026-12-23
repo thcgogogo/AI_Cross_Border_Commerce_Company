@@ -2,8 +2,9 @@
 // acquisition_ads.js — 获客: the HTML of 本周行动 and 效果追踪 (总览) and 广告词清理 (Amazon).
 //
 // Python judges everything and words the reason (GET /api/acquisition/ads, and `actions` and
-// `results` of GET /api/acquisition); these builders only lay it out. acquisition.js owns
-// the listeners: buttons carry data-act, and data-key names the suggestion they answer.
+// `results` of GET /api/acquisition, for every platform); these builders only lay it out.
+// acquisition.js owns the listeners: buttons carry data-act, and data-key names the
+// suggestion they answer.
 // ===========================================================================
 import { esc } from "../components.js";
 
@@ -14,6 +15,11 @@ export function money(n, currency) {
 
 export const day = (iso) => (iso ? iso.slice(5) : "");
 const PILL = { stop: "pill-error", lower: "pill-running", raise: "pill-done", isolate: "pill-done", watch: "pill-idle" };
+
+export const CREATOR_PILL = { creator_more: "pill-done", creator_cut: "pill-running",
+  creator_refunds: "pill-error", creator_pause: "pill-error" };
+export const costBadge = (c) => (c.costs_stale
+  ? `<span class="td-badge td-badge-stale">成本 ${esc(c.costs_age_days)} 天没更新</span>` : "");
 
 // What following the suggestion is about, in money.
 function stakeText(t) {
@@ -38,7 +44,7 @@ function productText(t) {
 const badges = (t) => [
   t.brand && `<span class="td-badge">品牌词</span>`,
   t.hold && `<span class="td-badge td-badge-stale">${esc(t.hold)}</span>`,
-  t.product.costs_stale && `<span class="td-badge td-badge-stale">成本 ${esc(t.product.costs_age_days)} 天没更新</span>`,
+  costBadge(t.product),
 ].filter(Boolean).join(" ");
 
 export const answers = (t) => `<button type="button" class="link-btn" data-act="done" data-key="${esc(t.key)}">已做</button>
@@ -46,11 +52,22 @@ export const answers = (t) => `<button type="button" class="link-btn" data-act="
   <button type="button" class="link-btn" data-act="later" data-key="${esc(t.key)}">稍后</button>`;
 
 // ---- 总览: 本周行动 --------------------------------------------------------------
+// A creator's money: what is missing to the profit to keep, or what came on top of it.
+function creatorTodo(t) {
+  return `<li class="acq-todo">
+      <div class="acq-todo-head"><span class="pill ${CREATOR_PILL[t.verdict]}">${esc(t.label)}</span>
+        <b>@${esc(t.creator)}</b><span class="acq-stake">${esc(`${t.verdict === "creator_more" ? "比目标多赚" : "少赚约"} ${money(t.stake, t.currency)}`)}</span></div>
+      <p>${esc(t.why)}</p><p><b>${esc(t.how)}</b></p>
+      <p class="muted acq-id">TikTok Shop 达人 · ${esc(t.product.name || t.product.product_id)}${t.cost == null ? "" : `：每件成本 ${esc(money(t.cost, t.currency))}`} · 利润未含广告费 ${costBadge(t)}${t.to
+        ? `<br>${esc(day(t.from))} 到 ${esc(day(t.to))} 的已结算订单` : ""}</p>
+      <div class="acq-answers">${answers(t)}</div></li>`;
+}
+
 function todoHTML(t) {
+  if (t.type === "creator") return creatorTodo(t);
   const product = t.type === "product";
   const place = product
-    ? `ASIN ${esc(t.product_id)}：每单扣掉成本赚 ${esc(money(t.kept, t.currency))}${t.costs_stale
-      ? ` <span class="td-badge td-badge-stale">成本 ${esc(t.costs_age_days)} 天没更新</span>` : ""}`
+    ? `ASIN ${esc(t.product_id)}：每单扣掉成本赚 ${esc(money(t.kept, t.currency))} ${costBadge(t)}`
     : `${esc(placeText(t))}<br>${esc(productText(t))} ${badges(t)}`;
   return `<li class="acq-todo">
       <div class="acq-todo-head"><span class="pill ${product ? "pill-error" : PILL[t.verdict]}">${esc(t.label)}</span>
@@ -63,19 +80,21 @@ function todoHTML(t) {
       <div class="acq-answers">${answers(t)}</div></li>`;
 }
 
-export function weeklyHTML(actions, hasAmazon) {
+const FILES = { amazon: "Amazon 的流量报告或广告报告", tiktok: "TikTok Shop 的联盟订单" };
+
+// `platforms` are the ones the seller has a product on: [{key, label}].
+export function weeklyHTML(actions, platforms) {
+  const links = platforms.map((p) => `<a href="/acquisition/${esc(p.key)}" data-nav>${esc(p.label)}</a>`).join("、");
   if (!actions.has_data) {
-    return hasAmazon ? `<section class="card"><h2 class="acq-h">本周行动</h2>
-      <p class="muted">上传 Amazon 的流量报告或广告报告后，这里会列出最值得先处理的几件事。<a href="/acquisition/amazon" data-nav>去上传</a></p></section>` : "";
+    return `<section class="card"><h2 class="acq-h">本周行动</h2>
+      <p class="muted">上传${platforms.map((p) => FILES[p.key]).join("，或者")}后，这里会列出最值得先处理的几件事。去上传：${links}</p></section>`;
   }
-  const none = actions.stale
-    ? `数据太久没更新了。<a href="/acquisition/amazon" data-nav>上传新的报告</a>`
-    : "现在没有要处理的事。";
+  const none = actions.stale ? `数据太久没更新了，请上传新的文件：${links}` : "现在没有要处理的事。";
   return `<section class="card"><h2 class="acq-h">本周行动</h2>
       <div class="acq-msg" role="status"></div>
-      ${actions.items.length ? `<p class="muted">按涉及的金额排序。请到 Amazon 后台修改，改好后回来点「已做」，之后会用新的数据重新判断。</p>
+      ${actions.items.length ? `<p class="muted">按涉及的金额排序。请到平台后台修改，改好后回来点「已做」，之后会用新的数据重新判断。</p>
         <ol class="acq-todos">${actions.items.map(todoHTML).join("")}</ol>
-        ${actions.more ? `<p class="muted acq-id">还有 ${esc(actions.more)} 条，<a href="/acquisition/amazon" data-nav>在 Amazon 页查看</a>。</p>` : ""}`
+        ${actions.more ? `<p class="muted acq-id">还有 ${esc(actions.more)} 条，在这里查看：${links}</p>` : ""}`
         : `<p class="muted">${none}</p>`}
     </section>`;
 }
@@ -84,6 +103,7 @@ export function weeklyHTML(actions, hasAmazon) {
 const RESULT_PILL = { better: "pill-done", worse: "pill-error", unclear: "pill-idle", waiting: "pill-idle" };
 
 function resultText(r) {
+  if (r.note) return r.note;
   if (r.before == null && r.state !== "waiting") return "上线之前没有流量报告，没法对比。补传那段时间的报告后，这里会自动对比。";
   if (r.state === "waiting") {
     return r.aim === "profit" ? `改动之后满 ${r.follow_days} 天的数据还没到齐，请继续每周上传广告报告。`
@@ -94,6 +114,9 @@ function resultText(r) {
     units: (n) => `每天卖 ${n} 件`,
     visits: (n) => `每天 ${n} 个访客`,
     conversion: (n) => `转化率 ${n}%`,
+    orders: (n) => `每周 ${n} 单`,
+    commission: (n) => `佣金 ${n}%`,
+    refunds: (n) => `退款率 ${n}%`,
   }[r.aim];
   const same = r.state === "unclear" ? "差别不大，可能只是正常波动。" : "";
   const still = r.still_clicks ? `改动后还有 ${r.still_clicks} 次点击，请检查是不是真的停掉了。` : "";

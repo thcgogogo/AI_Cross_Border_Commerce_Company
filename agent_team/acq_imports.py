@@ -1,8 +1,9 @@
 """
 acq_imports.py — AI 获客: recognise, read and keep the reports a seller downloads (design
-doc: "AI 获客: design of the first six features", steps 2 and 3).
+doc: "AI 获客: design of the first six features", steps 2, 3 and 5).
 
-Four Amazon reports so far, told apart by their columns. Two about ads:
+Four Amazon reports, told apart by their columns, and TikTok Shop's affiliate order file
+(ORDERS, at the end). Two of Amazon's are about ads:
 
   * the search term report (SOURCE_ADS): what shoppers typed, one row per day;
   * the advertised product report (SOURCE_PRODUCTS): which products each ad group sells.
@@ -24,6 +25,11 @@ the file it came from (`as_of`, in `market_json`): Amazon keeps crediting orders
 so a day is final only once a file reaches a week past it, and an older file never replaces
 a newer one. The other two reports hold totals of a period, so the same period again
 replaces the whole report.
+
+An affiliate order changes after it is placed: it settles, or it is refunded. The files do
+not say when they were made, so the line that is further along wins, whatever order the files
+arrive in: a final status beats an open one, and more refunds beat fewer. The buyer's columns
+are never read.
 """
 import hashlib
 import json
@@ -41,9 +47,9 @@ from .db import session_scope
 from .models import ACQ_SOURCE_ADS as SOURCE_ADS
 from .models import ACQ_SOURCE_PRODUCTS as SOURCE_PRODUCTS
 from .models import ACQ_SOURCE_QUERIES as SOURCE_QUERIES
-from .models import AcqSearchTerm, AcqTraffic
+from .models import AcqCreatorOrder, AcqSearchTerm, AcqTraffic
 
-AMAZON = "amazon"
+AMAZON, TIKTOK = "amazon", "tiktok"
 MAX_ROWS = 100_000
 KIND_LABELS = {SOURCE_ADS: "搜索词报告", SOURCE_PRODUCTS: "推广的商品报告"}
 LABELS = {"date": "日期", "campaign": "广告活动", "ad_group": "广告组", "term": "搜索词",
@@ -74,6 +80,23 @@ PERIOD_NEEDED = {TRAFFIC: ("product_id", "sessions", "units", "buy_button_pct"),
 PERIOD_RULES = ("chance", "min_change_pct", "buy_button_pct", "share_gap_pct", "period_days",
                 "shortest_days", "longest_days", "longest_query_days", "gap_days", "lag_days",
                 "stale_days")
+ORDERS_LABEL = "联盟订单"
+ORDER_COLUMNS = {
+    "order_id": "订单 ID", "product_id": "商品 ID", "sku_id": "SKU ID", "creator": "达人用户名",
+    "content_type": "内容类型", "content_id": "内容 ID", "ordered_on": "下单时间",
+    "delivered": "送达时间", "quantity": "数量", "refunded": "退款数量", "returned": "退货数量",
+    "all_refunded": "全部退货或退款", "price": "价格", "base": "预估计佣金额",
+    "final_base": "实际计佣金额", "commission_pct": "佣金比例", "commission": "实际佣金",
+    "ads_commission": "实际广告佣金", "partner_commission": "实际联盟伙伴佣金",
+    "partner_ads_commission": "实际联盟伙伴广告佣金", "status": "结算状态",
+    "order_status": "订单状态", "currency": "币种"}
+# A verdict needs one column of each group; the first one names the group when none is there.
+ORDER_NEEDED = (("order_id",), ("product_id",), ("sku_id",), ("creator",), ("ordered_on",),
+                ("quantity",), ("price", "base"), ("commission_pct", "commission"),
+                ("status", "order_status"), ("refunded", "returned", "all_refunded", "delivered"))
+PAID = ("commission", "ads_commission", "partner_commission", "partner_ads_commission")
+ORDER_RULES = ("chance", "min_orders", "judge_days", "stale_days", "share_days", "lost_samples",
+               "min_commission_pct", "rate_wait_days", "follow_days", "min_change_pct")
 _CHUNK = 500
 
 
@@ -104,9 +127,38 @@ def traffic_pack():
     return pack
 
 
+def orders_pack():
+    """The affiliate order file's settings, its words in lower case. An order status that says
+    cancelled counts as failed too."""
+    name = "tiktok_orders"
+    pack = acq_costs.need(acq_costs.load_yaml(name), name, (
+        "columns", "statuses", "cancelled", "yes_words", "blank_words", "total_words",
+        "dotted_currencies", "rules"))
+    unknown = set(pack["columns"]) - set(ORDER_COLUMNS)
+    if unknown:
+        raise PackError(f"{name}.yaml: unknown columns {sorted(unknown)}")
+    acq_costs.need(pack["columns"], name, ORDER_COLUMNS)
+    acq_costs.need(pack["statuses"], name, ("settled", "failed", "pending", "unpaid"))
+    acq_costs.need(pack["rules"], name, ORDER_RULES)
+
+    def words(values):
+        if not all(isinstance(w, str) for w in values):     # YAML reads a bare yes as True
+            raise PackError(f"{name}.yaml: put quotes around {values}")
+        return {w.lower() for w in values}
+
+    for key in ("cancelled", "yes_words", "blank_words", "total_words"):
+        pack[key] = words(pack[key])
+    pack["statuses"] = {k: words(v) for k, v in pack["statuses"].items()}
+    pack["statuses"]["failed"] |= pack["cancelled"]
+    if sum(map(len, pack["statuses"].values())) > len(set().union(*pack["statuses"].values())):
+        raise PackError(f"{name}.yaml: a status word is listed twice")
+    return pack
+
+
 def validate_packs():
     pack = ads_pack()
     _column_index(pack["columns"], "amazon_ads")
+    _column_index(orders_pack()["columns"], "tiktok_orders")
     for columns in traffic_pack()["columns"].values():
         _column_index(columns, "amazon_traffic")
     try:
@@ -691,3 +743,246 @@ def delete_period_report(company_id, kind, date_from, date_to, product_id=""):
         if kind == SOURCE_QUERIES:
             rows = rows.filter(T.source == SOURCE_QUERIES, T.product_id == as_text(product_id))
         return rows.delete(synchronize_session=False)
+
+
+# ---------------------------------------------------------------------------
+# TikTok Shop: the affiliate orders
+# ---------------------------------------------------------------------------
+_DAY = re.compile(r"\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?=\D|$)")     # a date with a time behind it
+
+
+def _order_columns(header, columns, currencies):
+    """({position: field}, currency named in a header). When a file has two names of one
+    field, the first one in the settings counts."""
+    names = [_column(c, currencies) for c in header]
+    found = {}
+    for field, options in columns.items():
+        for option in options:
+            places = [at for at, (n, _c) in enumerate(names) if n == _column(option)[0]]
+            if len(places) > 1:
+                raise ProductError(f"有两列都是「{option}」，请只留一列。")
+            if places:
+                found[places[0]] = field
+                break
+    return found, next((c for at, (_n, c) in enumerate(names) if c and at in found), None)
+
+
+def read_creator_orders(raw, filename, currency=""):
+    """One affiliate order file as {digest, rows, unpaid}: `rows` maps (order, SKU) to the
+    line, and `unpaid` counts the orders left out because the buyer has not paid. `currency`
+    is what the seller says the amounts are in, used only when the file does not say it."""
+    pack, currencies = orders_pack(), acq_costs.sheet_pack()["currencies"]
+    lines = acq_costs.read_rows(raw, filename, MAX_ROWS)
+    if len(lines) > MAX_ROWS + 1:
+        raise ProductError(f"一份文件最多 {MAX_ROWS} 行，请把日期分成几段下载。")
+    if not lines:
+        raise ProductError("这份文件是空的。")
+    columns, stated = _order_columns(lines[0], pack["columns"], currencies)
+    fields = set(columns.values())
+    if not {"order_id", "creator"} <= fields:
+        raise ProductError("认不出这份文件。请上传 TikTok Shop 联盟中心导出的「联盟订单」。")
+    missing = [ORDER_COLUMNS[group[0]] for group in ORDER_NEEDED if not fields & set(group)]
+    if missing:
+        raise ProductError(f"{ORDERS_LABEL}缺少这些列：{'、'.join(missing)}")
+    data = []
+    for at, cells in enumerate(lines[1:], start=2):
+        first = next((as_text(c) for c in cells if as_text(c)), "")
+        if not first or first.lower() in pack["total_words"]:
+            continue
+        row = {f: as_text(cells[i]) if i < len(cells) else "" for i, f in columns.items()}
+        row = {f: "" if v.lower() in pack["blank_words"] else v for f, v in row.items()}
+        if at == 2 and not re.search(r"\d", row["order_id"]):
+            continue                    # Seller Center explains its columns in a second line
+        data.append((at, row))
+    if not data:
+        raise ProductError("这份文件里没有订单。请换一个日期范围再下载。")
+    _check_ids([row["order_id"] for _at, row in data])
+    shares = [plain_number(r.get("commission_pct", "")) for _at, r in data]
+    if any(n is not None and 0 < n < 1 for n in shares):
+        raise ProductError("看不出佣金比例是 0.15% 还是 15%。请直接上传 TikTok 下载的原文件。")
+    problems = [f"第 {at} 行：下单时间是空的" for at, r in data if not r["ordered_on"]]
+    if problems:
+        raise ProductError(problems)
+
+    def day_of(text):
+        found = _DAY.match(text)
+        return found[0] if found else text
+
+    days, rows, seen, unpaid = read_dates(day_of(r["ordered_on"]) for _at, r in data), {}, {}, set()
+    for at, row in data:
+        try:
+            line = _order_line(row, fields, pack, stated or as_text(currency).upper(), currencies)
+        except ProductError as e:
+            problems += [f"第 {at} 行：{m}" for m in e.messages]
+            continue
+        if line is None:
+            unpaid.add(row["order_id"])
+            continue
+        line["ordered_on"] = days[day_of(row["ordered_on"])]
+        key = (line["order_id"], line["sku"])
+        if rows.setdefault(key, line) != line:
+            problems.append(f"第 {at} 行：和第 {seen[key]} 行是同一个订单的同一个 SKU，但内容不一样")
+        seen.setdefault(key, at)
+    if problems:
+        raise ProductError(problems)
+    late = max((r["ordered_on"] for r in rows.values()), default=None)
+    if late and late > operator_items.business_today() + timedelta(days=1):
+        raise ProductError(f"文件里有还没到的日期：{late.isoformat()}。请检查下单时间。")
+    return {"digest": hashlib.sha256(raw).hexdigest(), "rows": rows, "unpaid": len(unpaid)}
+
+
+def _check_ids(orders):
+    """Refuse a file Excel has saved again: it keeps 15 digits of an 18-digit ID, so
+    different orders become one. A real ID ends in 000 now and then, so one alone may pass."""
+    rounded = {o for o in orders if re.fullmatch(r"\d(\.\d+)?E\+?\d+", o.upper())
+               or (len(o) > 17 and o.isdigit() and not o[15:].strip("0"))}
+    if len(rounded) * 10 > len(set(orders)):
+        raise ProductError(f"订单 ID 被 Excel 改成了近似值（{min(rounded)[:24]}）。"
+                           "请直接上传 TikTok 下载的原文件，不要先用 Excel 打开保存。")
+
+
+def _order_line(row, fields, pack, currency, currencies):
+    """One line as it is stored, or None when the buyer has not paid yet."""
+    problems, statuses = [], pack["statuses"]
+    word, placed = row.get("status") or row.get("order_status", ""), row.get("order_status", "")
+    if word.lower() in statuses["unpaid"] or placed.lower() in statuses["unpaid"]:
+        return None
+    cancelled = placed.lower() in pack["cancelled"]
+    if cancelled and word.lower() not in statuses["settled"]:
+        word = placed
+    settled, failed = word.lower() in statuses["settled"], word.lower() in statuses["failed"]
+    out = {"settlement_status": word[:32] or None,
+           "creator": re.sub(r"\s", "", row["creator"]).lstrip("@").lower()[:128],
+           "content_type": row.get("content_type", "")[:32] or None,
+           "content_id": row.get("content_id", "")[:64] or None}
+    if not out["creator"]:
+        problems.append("达人用户名是空的")
+    for field, column, size in (("order_id", "order_id", 64), ("sku", "sku_id", 128),
+                                ("product_id", "product_id", 64)):
+        out[field] = re.sub(r"\s", "", row[column]).lstrip("'")
+        if not out[field] or len(out[field]) > size or re.search(r"\dE\+?\d", out[field].upper()):
+            problems.append(f"{ORDER_COLUMNS[column]}不对：{out[field][:40] or '（空）'}")
+    out["currency"] = row.get("currency", "").upper() or currency
+    if not out["currency"]:
+        raise ProductError("文件里没有币种。请在上传前选好「文件币种」。")
+    if out["currency"] not in currencies:
+        problems.append(f"不支持的币种：{out['currency'][:8]}")
+
+    def number(field, whole=False):
+        text = row.get(field, "")
+        if not text:
+            return None
+        found = plain_number(text.rstrip("%％ ") if field == "commission_pct" else text)
+        if found is not None and out["currency"] in pack["dotted_currencies"] and re.search(
+                r"(?<!\d)\d{1,3}(\.\d{3})+$", text):
+            problems.append(f"{ORDER_COLUMNS[field]}看不出是多少：{text[:40]}。小数点和千分位分不清")
+        elif found is None or found < 0 or found >= 10 ** 11 or (
+                whole and found != found.to_integral_value()) or (
+                field == "commission_pct" and found > 100):
+            problems.append(f"{ORDER_COLUMNS[field]}不对：{text[:40]}")
+        else:
+            return found
+        return Decimal(0)
+
+    units = int(number("quantity", whole=True) or 0)
+    if not units and not problems:
+        problems.append("数量是空的或者是 0")
+    back = int(max(number("refunded", whole=True) or 0, number("returned", whole=True) or 0))
+    if row.get("all_refunded", "").lower() in pack["yes_words"]:
+        back = units
+    delivered = row.get("delivered", "")
+    if failed and (cancelled or ("delivered" in fields and not delivered)):
+        back = 0                        # cancelled before it arrived: nothing was lost
+    elif failed and not fields & {"refunded", "returned", "all_refunded"}:
+        back = units                    # it arrived, and still earned no commission
+    if back > units:
+        problems.append(f"退款数量比数量还多：{back}")
+    price, base, final = number("price"), number("base"), number("final_base")
+    if base and units:
+        price = base / units
+    if settled and final and units > back:
+        price = final / (units - back)          # a part of the price may have been refunded
+    if price is None:
+        problems.append("价格是空的")
+    paid = [number(f) for f in PAID] if settled or failed else []     # 0 until it settles
+    paid = [p for p in paid if p is not None]
+    rate = number("commission_pct")
+    if not any(paid) and rate and units > back:
+        paid = []                       # a rate but nothing paid yet: go by the rate
+    if settled and units > back and not paid and rate is None:
+        problems.append("佣金是空的")
+    if problems:
+        raise ProductError(problems)
+    return {**out, "quantity": units, "refunded_quantity": back,
+            "price": price.quantize(acq_costs.CENT, ROUND_HALF_UP),
+            "commission_pct": rate and rate.quantize(Decimal("0.001"), ROUND_HALF_UP),
+            "commission_amount": sum(paid).quantize(acq_costs.CENT, ROUND_HALF_UP)
+            if paid else None}
+
+
+def _progress(line, statuses):
+    """How far along a line is: a later file can only move an order on."""
+    word = (line["settlement_status"] or "").lower()
+    return (word in statuses["settled"] or word in statuses["failed"],
+            line["refunded_quantity"], line["commission_amount"] is not None)
+
+
+def import_creator_orders(company_id, files, currency=""):
+    """Save affiliate order files given as [(name, bytes)]. Returns what they held."""
+    statuses, problems, rows, unpaid = orders_pack()["statuses"], [], {}, 0
+    for name, raw in files:
+        try:
+            found = read_creator_orders(raw, name, currency)
+        except ProductError as e:
+            problems += [f"{name}：{m}" if len(files) > 1 else m for m in e.messages]
+            continue
+        unpaid += found["unpaid"]
+        for key, row in found["rows"].items():
+            if key not in rows or _progress(row, statuses) >= _progress(rows[key], statuses):
+                rows[key] = {**row, "digest": found["digest"]}
+    if problems:
+        more = len(problems) - acq_costs.MAX_ERRORS
+        raise ProductError(problems[:acq_costs.MAX_ERRORS]
+                           + ([f"还有 {more} 处问题没有列出。"] if more > 0 else []))
+    if not rows:
+        raise ProductError("文件里的订单都还没有付款，等付款后再上传。")
+    try:
+        with session_scope() as session:
+            _store_orders(session, company_id, rows, statuses)
+    except IntegrityError as e:
+        raise ProductError("另一份文件正在保存，请稍后再上传。", 409) from e
+    days = [r["ordered_on"] for r in rows.values()]
+    return {"orders": len({order for order, _sku in rows}), "unpaid": unpaid,
+            "creators": len({r["creator"] for r in rows.values()}),
+            "date_from": min(days).isoformat(), "date_to": max(days).isoformat()}
+
+
+def _store_orders(session, company_id, rows, statuses):
+    T, orders, replaced, newer = AcqCreatorOrder, sorted({o for o, _s in rows}), [], set()
+    for at in range(0, len(orders), _CHUNK):
+        for have in session.query(
+                T.id, T.order_id, T.sku, T.settlement_status, T.refunded_quantity,
+                T.commission_amount).filter(
+                T.company_id == company_id, T.platform == TIKTOK,
+                T.order_id.in_(orders[at:at + _CHUNK])):
+            key, have = (have.order_id, have.sku), have._mapping
+            if key not in rows:
+                continue
+            if _progress(have, statuses) > _progress(rows[key], statuses):
+                newer.add(key)
+            else:
+                replaced.append(have["id"])
+    for at in range(0, len(replaced), _CHUNK):
+        session.query(T).filter(T.id.in_(replaced[at:at + _CHUNK])).delete(
+            synchronize_session=False)
+    new = [{**row, "company_id": company_id, "platform": TIKTOK}
+           for key, row in rows.items() if key not in newer]
+    if new:
+        session.execute(T.__table__.insert(), new)
+
+
+def clear_creator_orders(company_id):
+    """Forget every affiliate order of this company. Samples and answers stay."""
+    with session_scope() as session:
+        return session.query(AcqCreatorOrder).filter_by(
+            company_id=company_id, platform=TIKTOK).delete(synchronize_session=False)

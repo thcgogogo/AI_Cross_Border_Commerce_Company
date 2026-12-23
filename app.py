@@ -50,6 +50,7 @@ config.load_env()
 from agent_team import (  # noqa: E402
     acq_actions,
     acq_costs,
+    acq_creators,
     acq_imports,
     acq_listing,
     ar_templates,
@@ -3961,7 +3962,8 @@ def today_pickup_check():
 # ---------------------------------------------------------------------------
 # AI 获客 — 产品成本表 and what each product can afford to spend on winning an order
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
-# acq_traffic_engine), Listing 改进 (acq_listing) and 本周行动 and 效果追踪 (acq_actions).
+# acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
+# acq_tiktok_engine) and 本周行动 and 效果追踪 (acq_actions).
 # Figures only, no model and no run, except 写新文案 of Listing 改进.
 # ---------------------------------------------------------------------------
 def _json_dict():
@@ -4011,12 +4013,14 @@ def acquisition_delete_product(product_id):
 @app.route("/api/acquisition/products/<int:product_id>/tiktok", methods=["POST"])
 def acquisition_save_tiktok(product_id):
     """佣金 + 广告上限: {commission_pct, creator_share_pct} are kept with the product, and
-    the product comes back with the new ad target."""
+    the product comes back with the new ad target. With {total_sales} the share is worked
+    out from the stored affiliate orders."""
     company_id, err = _today_company()
     if err:
         return err
     try:
-        product = acq_costs.save_tiktok(company_id, product_id, _json_dict())
+        product = acq_costs.save_tiktok(
+            company_id, product_id, acq_creators.fill_share(company_id, product_id, _json_dict()))
     except acq_costs.ProductError as e:
         return _product_error(e)
     if product is None:
@@ -4273,10 +4277,77 @@ def acquisition_listing_live(product_id):
         return _product_error(e)
 
 
+@app.route("/api/acquisition/creators")
+def acquisition_creators():
+    """达人利润榜: what the seller keeps from each TikTok Shop creator."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify(acq_actions.creators(company_id))
+
+
+@app.route("/api/acquisition/creators", methods=["POST"])
+def acquisition_creators_import():
+    """Add affiliate order files (`files`, .xlsx / .csv). All or nothing. The files are read
+    in memory and only their order lines are kept, without the buyer's columns. `currency`
+    is used when a file does not name one."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        return jsonify({"error": "请选择文件。"}), 400
+    try:
+        workflow_chassis.screen_uploads([("files", "联盟订单", f) for f in files],
+                                        config.MAX_UPLOAD_BYTES_PER_FILE)
+        out = acq_imports.import_creator_orders(
+            company_id, [(f.filename, f.read()) for f in files], request.form.get("currency"))
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify({"ok": True, **out})
+
+
+@app.route("/api/acquisition/creators", methods=["DELETE"])
+def acquisition_creators_clear():
+    """Forget the stored affiliate orders. Samples and the seller's answers stay."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify({"ok": True, "deleted": acq_imports.clear_creator_orders(company_id)})
+
+
+@app.route("/api/acquisition/creators/export")
+def acquisition_creators_export():
+    """Every creator as an Excel table."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return send_file(
+        io.BytesIO(acq_actions.export_creators_xlsx(company_id)), as_attachment=True,
+        download_name=f"达人利润榜-{operator_items.business_today().isoformat()}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/acquisition/creators/samples", methods=["POST"])
+def acquisition_creator_samples():
+    """{creator, product, samples}: how many samples a creator got. The order file does not
+    say it."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        acq_creators.save_samples(company_id, _json_dict())
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify({"ok": True})
+
+
 @app.route("/api/acquisition/actions", methods=["POST"])
 def acquisition_decide():
     """{keys, decision: done | declined | later}: what the seller did with suggestions. The
-    app itself never changes anything in Amazon."""
+    app itself never changes anything on a platform."""
     company_id, err = _today_company()
     if err:
         return err
