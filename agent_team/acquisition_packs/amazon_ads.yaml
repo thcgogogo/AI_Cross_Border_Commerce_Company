@@ -1,0 +1,47 @@
+# Amazon ad reports and the rules of 广告词清理. Content, not code.
+#
+# PROVISIONAL: the column names come from Amazon's documentation and published guides, for
+# both the old Sponsored Ads reports and the new reporting page. Check them against a
+# seller's own export. A name is matched after dropping spaces, case, and brackets that hold
+# only a symbol or a currency: "7 Day Total Sales (￥)" is "7 Day Total Sales", while
+# "Sales (halo)" stays a column of its own.
+columns:
+  date: [Date, 日期]
+  date_from: [Start Date, 开始日期]
+  date_to: [End Date, 结束日期]
+  country: [Country, 国家, 国家/地区, Marketplace, 站点]
+  currency: [Currency, 币种, 货币, Budget currency, Budget currency code, 预算币种]
+  campaign: [Campaign Name, Campaign, 广告活动名称, 广告活动]
+  ad_group: [Ad Group Name, Ad Group, 广告组名称, 广告组]
+  targeting: [Targeting, 投放, 投放词]
+  match_type: [Match Type, Targeting match type, 匹配类型]
+  term: [Customer Search Term, Search Term, 客户搜索词, 顾客搜索词, 搜索词]
+  product_id: [Advertised ASIN, Advertised product ID, 广告ASIN, 推广的ASIN, 推广的商品ASIN]
+  sku: [Advertised SKU, Advertised product SKU, 广告SKU, 推广的SKU, 推广的商品SKU]
+  impressions: [Impressions, 展示量, 曝光量]
+  clicks: [Clicks, 点击量, 点击次数]
+  spend: [Spend, Total cost, Cost, 花费, 总成本, 支出]
+  orders: [Purchases, 7 Day Total Orders, 7天总订单数, 购买量, 购买次数]
+  sales: [Sales, 7 Day Total Sales, 7天总销售额, 销售额]
+
+# What the 匹配类型 column says. Anything else is kept as written: it still gets a verdict,
+# but the page does not claim to know how the term was reached.
+match_types:
+  exact: [exact, exact match, 精准, 精准匹配, 精确, 精确匹配]
+  phrase: [phrase, phrase match, 词组, 词组匹配, 短语匹配]
+  broad: [broad, broad match, 广泛, 广泛匹配]
+  auto: ["-", "--", auto, automatic, theme, 自动, targeting_expression,
+         targeting_expression_predefined]
+total_words: [total, totals, grand total, 总计, 合计]
+code_pattern: "b0[a-z0-9]{8}|[0-9]{9}[0-9x]"     # a search term that is a product code
+
+rules:
+  chance: 0.05          # a verdict only when chance alone would do this less often
+  min_orders: 3         # fewer orders than this never raise a bid
+  credit_days: 7        # Amazon credits an order up to 7 days after the click
+  judge_days: 60        # how far back a verdict looks
+  quiet_days: 14        # a term with no click for this long has already been dealt with
+  stale_days: 21        # older data gives no 本周行动
+  average_clicks: 30    # the product's average weighs as much as this many clicks
+  max_step_pct: 25      # the most a bid moves at once
+  whole_currencies: [JPY]         # bids without decimals

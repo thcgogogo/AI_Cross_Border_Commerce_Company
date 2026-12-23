@@ -175,7 +175,7 @@ export const saveTodayPickup = (enabled) => postJSON("/api/today/pickup", { enab
 export const checkTodayPickup = () => postJSON("/api/today/pickup/check");
 
 // ---- 获客 (product costs, and the most each product can spend to win an order) --------
-// {platforms, currencies, stale_days, products: [{…costs, limit, tiktok}]}.
+// {platforms, currencies, stale_days, products: [{…costs, limit, tiktok}], actions}.
 export const getAcquisition = () => getJSON("/api/acquisition");
 export const saveAcqProduct = (id, product) =>
   postJSON(`/api/acquisition/products${id ? "/" + encodeURIComponent(id) : ""}`, product);
@@ -184,6 +184,13 @@ export const deleteAcqProduct = (id) =>
 export const saveAcqTiktok = (id, values) =>
   postJSON(`/api/acquisition/products/${encodeURIComponent(id)}/tiktok`, values);
 export const importAcqProducts = (formData) => postForm("/api/acquisition/products/import", formData);
+// 广告词清理: {verdicts, counts, terms, markets, blocked, handled, …}.
+export const getAcqAds = () => getJSON("/api/acquisition/ads");
+export const importAcqAds = (formData) => postForm("/api/acquisition/ads", formData);
+export const clearAcqAds = () => delJSON("/api/acquisition/ads");
+export const saveAcqBrand = (words) => postJSON("/api/acquisition/ads/brand", { words });
+export const decideAcqActions = (keys, decision) => postJSON("/api/acquisition/actions", { keys, decision });
+export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeURIComponent(id)}`);
 
 // ---- Fusion chat (sign-in required) ---------------------------------------------
 export const getFusionModels = () => getJSON("/api/fusion/models");

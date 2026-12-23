@@ -48,7 +48,9 @@ from agent_team import config  # noqa: E402 — first, so .env loads before the 
 config.load_env()
 
 from agent_team import (  # noqa: E402
+    acq_actions,
     acq_costs,
+    acq_imports,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -371,6 +373,7 @@ def _validate_industry_packs_or_exit():
         raise SystemExit(f"  [!!]  Platform pack error — the app cannot start: {e}")
     try:                                    # and for the AI 获客 platform files
         acq_costs.validate_all_packs()
+        acq_actions.validate_packs()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3955,7 +3958,8 @@ def today_pickup_check():
 
 # ---------------------------------------------------------------------------
 # AI 获客 — 产品成本表 and what each product can afford to spend on winning an order
-# (acq_costs). Figures only: no model is called and no run is recorded.
+# (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine) and 本周行动 (acq_actions).
+# Figures only: no model is called and no run is recorded.
 # ---------------------------------------------------------------------------
 def _json_dict():
     data = request.get_json(silent=True)
@@ -3968,11 +3972,11 @@ def _product_error(e):
 
 @app.route("/api/acquisition")
 def acquisition_data():
-    """The whole 获客 section: platforms, products and every computed limit."""
+    """总览: platforms, products, every computed limit, and 本周行动."""
     company_id, err = _today_company()
     if err:
         return err
-    return jsonify(acq_costs.payload(company_id))
+    return jsonify({**acq_costs.payload(company_id), "actions": acq_actions.weekly(company_id)})
 
 
 @app.route("/api/acquisition/products", methods=["POST"])
@@ -4048,6 +4052,96 @@ def acquisition_template():
         io.BytesIO(acq_costs.template_xlsx()), as_attachment=True,
         download_name="产品成本表模板.xlsx",
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/acquisition/ads")
+def acquisition_ads():
+    """广告词清理: every search term's verdict, from the stored reports and the cost sheet."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify(acq_actions.search_terms(company_id))
+
+
+@app.route("/api/acquisition/ads", methods=["POST"])
+def acquisition_ads_import():
+    """Add Amazon ad reports (`files`, .xlsx / .csv). All or nothing. The files are read in
+    memory and only their rows are kept. `currency` is used when a file does not name one."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        return jsonify({"error": "请选择文件。"}), 400
+    try:
+        workflow_chassis.screen_uploads([("files", "广告报告", f) for f in files],
+                                        config.MAX_UPLOAD_BYTES_PER_FILE)
+        reports = acq_imports.import_reports(
+            company_id, [(f.filename, f.read()) for f in files], request.form.get("currency"))
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify({"ok": True, "reports": reports})
+
+
+@app.route("/api/acquisition/ads", methods=["DELETE"])
+def acquisition_ads_clear():
+    """Forget the stored ad reports. The seller's answers stay."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify({"ok": True, "deleted": acq_imports.clear_reports(company_id)})
+
+
+@app.route("/api/acquisition/ads/export")
+def acquisition_ads_export():
+    """Every judged search term as an Excel table to work through in Amazon."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return send_file(
+        io.BytesIO(acq_actions.export_xlsx(company_id)), as_attachment=True,
+        download_name=f"广告词清理-{operator_items.business_today().isoformat()}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/acquisition/ads/brand", methods=["POST"])
+def acquisition_brand_words():
+    """{words}: the seller's own brand words, which are never suggested for 停投."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        words = acq_actions.save_brand_words(company_id, _json_dict().get("words"))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify({"ok": True, "brand_words": words})
+
+
+@app.route("/api/acquisition/actions", methods=["POST"])
+def acquisition_decide():
+    """{keys, decision: done | declined | later}: what the seller did with suggestions. The
+    app itself never changes an ad."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    data = _json_dict()
+    try:
+        saved = acq_actions.decide(company_id, data.get("keys"), data.get("decision"))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify({"ok": True, "saved": saved})
+
+
+@app.route("/api/acquisition/actions/<int:action_id>", methods=["DELETE"])
+def acquisition_undo(action_id):
+    company_id, err = _today_company()
+    if err:
+        return err
+    if not acq_actions.undo(company_id, action_id):
+        return jsonify({"error": "这条记录不存在。"}), 404
+    return jsonify({"ok": True})
 
 
 @app.route("/api/crossborder/<kind>/schedule", methods=["POST"])

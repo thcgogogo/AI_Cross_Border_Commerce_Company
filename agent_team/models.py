@@ -1037,13 +1037,18 @@ class OperatorItemEvent(Base):
 # ===========================================================================
 # AI 获客 — winning more customers for products the seller already sells (design doc:
 # "AI 获客: design of the first six features"). Migration 0024 creates all seven tables at
-# once; step 1 writes acq_products only. Later steps fill the rest: 广告词清理
-# (acq_search_terms, acq_actions), 流失诊断 (acq_traffic), Listing 改进 (acq_drafts),
+# once. Written so far: acq_products (step 1), acq_search_terms and acq_actions (广告词清理,
+# 本周行动). Later steps fill the rest: 流失诊断 (acq_traffic), Listing 改进 (acq_drafts),
 # 达人利润榜 (acq_creator_orders), 邀请与样品跟进 (acq_creators, acq_drafts).
 # Amounts stay in the product's own currency and are never added across currencies.
 # ===========================================================================
 ACQ_DRAFT_OPEN = "draft"
 ACQ_ACTION_OPEN = "open"
+ACQ_ACTION_DONE = "done"            # the seller made the change on the platform
+ACQ_ACTION_DECLINED = "declined"
+ACQ_ACTION_LATER = "later"          # hidden until snooze_until
+ACQ_SOURCE_ADS = "ads"
+ACQ_SOURCE_PRODUCTS = "products"
 ACQ_CREATOR_TO_CONTACT = "to_contact"
 
 
@@ -1080,7 +1085,10 @@ class AcqProduct(Base):
 class AcqSearchTerm(Base):
     """One search term over one period: a day of an ad report (`source` = ads), or a week of
     the search query report (`source` = queries, whose market totals sit in `market_json`).
-    `row_key` identifies the row, so uploading the same days again replaces them."""
+    `source` = products is a row of the advertised product report: which product an ad group
+    sells, with the SKU in `term`. Rows of both ad reports keep {country, as_of} in
+    `market_json`; `as_of` is the last day of their file. `row_key` identifies the row, so
+    uploading the same days again replaces them."""
     __tablename__ = "acq_search_terms"
     __table_args__ = (UniqueConstraint("company_id", "row_key", name="uq_acq_search_term"),)
 
