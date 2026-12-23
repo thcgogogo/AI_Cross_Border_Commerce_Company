@@ -51,6 +51,7 @@ from agent_team import (  # noqa: E402
     acq_actions,
     acq_costs,
     acq_imports,
+    acq_listing,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -374,6 +375,7 @@ def _validate_industry_packs_or_exit():
     try:                                    # and for the AI 获客 platform files
         acq_costs.validate_all_packs()
         acq_actions.validate_packs()
+        acq_listing.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3959,8 +3961,8 @@ def today_pickup_check():
 # ---------------------------------------------------------------------------
 # AI 获客 — 产品成本表 and what each product can afford to spend on winning an order
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
-# acq_traffic_engine), and 本周行动 and 效果追踪 (acq_actions).
-# Figures only: no model is called and no run is recorded.
+# acq_traffic_engine), Listing 改进 (acq_listing) and 本周行动 and 效果追踪 (acq_actions).
+# Figures only, no model and no run, except 写新文案 of Listing 改进.
 # ---------------------------------------------------------------------------
 def _json_dict():
     data = request.get_json(silent=True)
@@ -4168,6 +4170,107 @@ def acquisition_traffic_delete():
     if not deleted:
         return jsonify({"error": "这份报告不存在。"}), 404
     return jsonify({"ok": True, "deleted": deleted})
+
+
+def _listing_page(company_id, product_id):
+    """One product's listing as the page needs it. A model's error can quote a key."""
+    page = acq_listing.payload(company_id, product_id)
+    return jsonify({**page, "error": page["error"] and _public_run_error(page["error"])})
+
+
+@app.route("/api/acquisition/listing")
+def acquisition_listings():
+    """Listing 改进: the products, the ones a better listing can help first; with ?product=
+    everything about that one."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    if not request.args.get("product"):
+        return jsonify(acq_listing.overview(company_id))
+    try:
+        return _listing_page(company_id, request.args["product"])
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/acquisition/listing/state")
+def acquisition_listing_state():
+    """Whether the draft of ?product= is still being written."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify({"state": acq_listing.state(company_id, request.args.get("product", ""))})
+
+
+@app.route("/api/acquisition/listing/<product_id>", methods=["POST", "DELETE"])
+def acquisition_listing(product_id):
+    """POST stores the form (title, highlights, bullets, facts, others, reviews,
+    clear_reviews, and a review file as `file`) and checks it without a model; the file is
+    read in memory and only its reviews are kept. DELETE forgets it all."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        if request.method == "DELETE":
+            return jsonify({"ok": True, "deleted": acq_listing.delete(company_id, product_id)})
+        f = request.files.get("file")
+        f = f if f and f.filename else None
+        if f:
+            workflow_chassis.screen_uploads([("file", "评论文件", f)],
+                                            config.MAX_UPLOAD_BYTES_PER_FILE)
+        acq_listing.save(company_id, product_id, request.form,
+                         (f.read(), f.filename) if f else None)
+        return _listing_page(company_id, product_id)
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/acquisition/listing/<product_id>/draft", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
+def acquisition_listing_draft(product_id):
+    """写新文案: a model reads the stored reviews and drafts the text, in the background. The
+    page asks /state until it is done."""
+    config.load_env()
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        job = acq_listing.begin(company_id, product_id)
+    except acq_costs.ProductError as e:
+        body, status = _product_error(e)
+        if isinstance(e, acq_listing.NoModel):
+            body = jsonify({"error": str(e), "code": "no_models_configured"})
+        return body, status
+    threading.Thread(target=acq_listing.write, kwargs=job, daemon=True).start()
+    return jsonify({"ok": True, "state": "writing"}), 202
+
+
+@app.route("/api/acquisition/listing/<product_id>/text", methods=["POST"])
+def acquisition_listing_text(product_id):
+    """{title, highlights, bullets}: the seller's own version of the draft, checked again."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        acq_listing.edit(company_id, product_id, _json_dict())
+        return _listing_page(company_id, product_id)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/acquisition/listing/<product_id>/live", methods=["POST"])
+def acquisition_listing_live(product_id):
+    """已上线: the seller put the text in Amazon. The app itself never edits a listing."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        acq_listing.go_live(company_id, product_id)
+        return _listing_page(company_id, product_id)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
 
 
 @app.route("/api/acquisition/actions", methods=["POST"])

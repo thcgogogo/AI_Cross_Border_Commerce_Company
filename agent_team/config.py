@@ -1302,6 +1302,12 @@ def dunning_writer(tier):
     }
 
 
+def acq_writer_model():
+    """Model that drafts for 获客 (Listing 改进). ACQ_WRITER_MODEL env wins; else domestic
+    when the preset is on; else SONNET. acq_writer falls back to another configured model."""
+    return _preset_default("ACQ_WRITER_MODEL", SONNET)
+
+
 def dunning_writer_model():
     """Model for the 催收 draft writers. DUNNING_WRITER_MODEL env wins; else domestic
     when the preset is on; else SONNET."""

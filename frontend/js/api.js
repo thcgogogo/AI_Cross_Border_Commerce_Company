@@ -192,6 +192,15 @@ export const saveAcqBrand = (words) => postJSON("/api/acquisition/ads/brand", { 
 export const getAcqTraffic = () => getJSON("/api/acquisition/traffic");
 export const importAcqTraffic = (formData) => postForm("/api/acquisition/traffic", formData);
 export const deleteAcqTraffic = (report) => delJSON(`/api/acquisition/traffic?${new URLSearchParams(report)}`);
+const acqListing = (id, part = "") => `/api/acquisition/listing/${encodeURIComponent(id)}${part}`;
+export const getAcqListings = () => getJSON("/api/acquisition/listing");
+export const getAcqListing = (id) => getJSON(`/api/acquisition/listing?product=${encodeURIComponent(id)}`);
+export const getAcqListingState = (id) => getJSON(`/api/acquisition/listing/state?product=${encodeURIComponent(id)}`);
+export const saveAcqListing = (id, formData) => postForm(acqListing(id), formData);
+export const deleteAcqListing = (id) => delJSON(acqListing(id));
+export const draftAcqListing = (id) => postJSON(acqListing(id, "/draft"));
+export const saveAcqListingText = (id, text) => postJSON(acqListing(id, "/text"), text);
+export const putAcqListingLive = (id) => postJSON(acqListing(id, "/live"));
 export const decideAcqActions = (keys, decision) => postJSON("/api/acquisition/actions", { keys, decision });
 export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeURIComponent(id)}`);
 

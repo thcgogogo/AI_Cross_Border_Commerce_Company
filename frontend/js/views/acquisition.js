@@ -4,7 +4,8 @@
 // 总览 holds the 产品成本表 and each product's 获客上限, the most it can spend to win one
 // order and still keep the profit the seller chose. Each platform the seller has a product
 // on gets its own tab: Amazon finds out why a product sells less (acquisition_traffic.js),
-// judges search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
+// drafts a better listing (acquisition_listing.js, a card with its own listeners), judges
+// search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
 // TikTok Shop splits it between creator commission and ads. Python computes every number
 // (GET /api/acquisition, …/ads, …/traffic); this view lays them out and sends the seller's
 // inputs back.
@@ -13,6 +14,7 @@ import * as api from "../api.js";
 import { esc, pageHead, tabsHTML, skeletonCard } from "../components.js";
 import { renderErrorState, isAuthError, requestLogin } from "../errors.js";
 import { adsHTML, day, money, resultsHTML, weeklyHTML } from "./acquisition_ads.js";
+import { listingCard } from "./acquisition_listing.js";
 import { trafficHTML } from "./acquisition_traffic.js";
 
 const NUMBER_FIELDS = [
@@ -232,6 +234,9 @@ export async function mount(el, ctx) {
   let traffic = null;     // 流失诊断, on the Amazon tab only
   let shown = null;       // the verdict its filter shows
   let picked = null;      // the TikTok product in the calculator
+  // Listing 改进 keeps its own element, so redrawing the tab never loses typed text.
+  const listing = tab === "amazon"
+    ? listingCard({ product: new URLSearchParams(location.search).get("listing"), onLive: () => load() }) : null;
 
   el.innerHTML = `<div class="page acq">
     ${pageHead("获客", "推广你已经在卖的商品。先看清每个商品最多能花多少钱拿一单，再去设广告和佣金。")}
@@ -249,6 +254,7 @@ export async function mount(el, ctx) {
     }
     if (!el.isConnected || !body.isConnected) return false;
     draw();
+    if (listing && listing.el.isConnected) listing.refresh();
     return true;
   };
 
@@ -276,6 +282,7 @@ export async function mount(el, ctx) {
       const first = ads.verdicts.find((v) => ads.counts[v.key]) || ads.verdicts[0];
       body.innerHTML = trafficHTML(traffic, products) + adsHTML(ads, data.currencies, shown || first.key)
         + amazonHTML(products, platform.id_label);
+      body.firstElementChild.after(listing.el);
     }
   }
 
@@ -343,6 +350,7 @@ export async function mount(el, ctx) {
       if (window.confirm(`删除 ${day(from)} 到 ${day(to)} 的这份报告？`)
         && await send(btn, () => api.deleteAcqTraffic({ kind, from, to, product_id: product }))) await load();
     }
+    else if (act === "rewrite") listing.open(btn.dataset.product);
     else if (act === "filter") { shown = btn.dataset.verdict; draw(); }
     else if (["done", "declined", "later"].includes(act)) {
       if (await send(btn, () => api.decideAcqActions([btn.dataset.key], act))) await load();

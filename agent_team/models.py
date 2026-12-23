@@ -68,12 +68,14 @@ RUN_KIND_CROSSBORDER = "crossborder"  # 跨境财务 三流合一/退税/发票/
 RUN_KIND_FUSION_SEED = "fusion_seed"  # a full report seeded FROM a Fusion conversation (R6 hand-off)
 RUN_KIND_MARKET_INTEL = "market_intel"  # 市场情报周报 — a per-customer weekly market-intelligence report
 RUN_KIND_MI_COLLECT = "mi_collect"  # 市场情报 SHARED weekly web-search collection (infra, not per customer)
+RUN_KIND_ACQ_DRAFT = "acq_draft"  # 获客: one Listing 改进 draft, kept for its model cost
 RUN_KIND_CASH_POSITION = "cash_position"  # 现金位置/资金跑道 — forward cash capstone consuming the 跨境财务 hub
 # `runs.kind` is a plain String(32), so a new kind needs no enum migration. Rows
 # from older versions may still carry "device_run".
 RUN_KINDS = (RUN_KIND_REPORT, RUN_KIND_IMPORT, RUN_KIND_RECON,
              RUN_KIND_AR, RUN_KIND_CROSSBORDER, RUN_KIND_FUSION_SEED,
-             RUN_KIND_MARKET_INTEL, RUN_KIND_MI_COLLECT, RUN_KIND_CASH_POSITION)
+             RUN_KIND_MARKET_INTEL, RUN_KIND_MI_COLLECT, RUN_KIND_CASH_POSITION,
+             RUN_KIND_ACQ_DRAFT)
 
 # Where a scheduled run gets its input files from.
 SOURCE_LATEST_UPLOAD = "latest_upload"   # the most recent files the account uploaded
@@ -1042,7 +1044,11 @@ class OperatorItemEvent(Base):
 # 达人利润榜 (acq_creator_orders), 邀请与样品跟进 (acq_creators, acq_drafts).
 # Amounts stay in the product's own currency and are never added across currencies.
 # ===========================================================================
+ACQ_DRAFT_SAVED = "saved"          # what the seller typed in; nothing written yet
+ACQ_DRAFT_WRITING = "writing"
 ACQ_DRAFT_OPEN = "draft"
+ACQ_DRAFT_USED = "used"            # the seller put it on the platform
+ACQ_LISTING = "listing"            # a kind of draft, and of action when it goes live
 ACQ_ACTION_OPEN = "open"
 ACQ_ACTION_DONE = "done"            # the seller made the change on the platform
 ACQ_ACTION_DECLINED = "declined"
@@ -1195,8 +1201,9 @@ class AcqCreator(Base):
 
 class AcqDraft(Base):
     """Text a model drafted for the seller to edit and copy: a listing, an invitation or a
-    reminder. `body` and `edited_body` are encrypted like Fusion messages. The app never
-    sends one; `used_at` is the seller marking it 已发送 / 已上线."""
+    reminder. `facts_json` (what it was written from, reviews included), `body` and
+    `edited_body` are encrypted like Fusion messages. The app never sends one; `used_at` is
+    the seller marking it 已发送 / 已上线. `audit_warning` is why the last attempt failed."""
     __tablename__ = "acq_drafts"
 
     id = Column(Integer, primary_key=True)

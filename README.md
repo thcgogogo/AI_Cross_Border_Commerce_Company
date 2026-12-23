@@ -147,9 +147,10 @@ is supported today via `templates_platforms/amazon`).
 **Shipped:** the Fusion council (chat, file/vision input, web search, agent mode,
 personas), the deterministic finance engines (对账 / AR+催收 / 三流合一 / 退税 / 发票审核 /
 无票免税 / 现金位置 / 市场情报), the report team + company brain, scheduled delivery, the
-first three steps of 获客 (`/acquisition`: product costs, the most each product can spend to
+first four steps of 获客 (`/acquisition`: product costs, the most each product can spend to
 win an order, TikTok Shop commission + ad limits, Amazon search terms judged by profit, why a
-product sells less, and what followed each fix), and China/domestic mode.
+product sells less, a better listing written only from facts the seller gives, and what
+followed each fix), and China/domestic mode.
 
 **Roadmap** (in build order):
 

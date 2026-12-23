@@ -11,6 +11,9 @@ An answer counts until the reports can say something new:
 
   * 已做  until a report starts after that day: only then does every day of it follow the fix
   * 不做  until both periods compared start after that day: only then is it a new fall
+
+A new listing marked 已上线 (acq_listing) is stored as such an answer too: it counts as 已做 for
+every diagnosis a better listing can fix.
 """
 import hashlib
 import json
@@ -41,7 +44,7 @@ def _traffic(company_id, periods):
     return out
 
 
-def _searches(company_id, reports, now):
+def search_rows(company_id, reports, now):
     """{ASIN: search query rows} of the reports that overlap the latest period; of two that
     overlap each other, the newer one."""
     T, chosen, out = AcqSearchTerm, set(), defaultdict(list)
@@ -85,7 +88,7 @@ def _figures(tables, periods, code):
             "buy_button_pct": found[0]["buy_button_pct"] if len(periods) == 1 and found else None}
 
 
-def _products(company_id):
+def cost_products(company_id):
     """{ASIN: {name, stock, order, currency, …}} of the cost sheet's Amazon products. Visits
     are counted per ASIN, so its SKUs count together: all their stock, the least they earn."""
     rows = defaultdict(list)
@@ -117,6 +120,9 @@ def _answer(code, diagnosis, now, was, answers, today):
                 since = max(since, a["decided_on"])
     key = hashlib.sha256(json.dumps([TRAFFIC, code, diagnosis, since]).encode()).hexdigest()
     answer = next((a for a in answers if a["key"] == key), None)
+    if answer is None and diagnosis in engine.LISTING_FIXES:
+        answer = next((a for a in answers if a["kind"] == engine.LISTING and a["place"] == [code]
+                       and now[0] <= date.fromisoformat(a["decided_on"])), None)
     if answer and answer["state"] == ACQ_ACTION_LATER and answer["snooze_until"] <= today:
         answer = None
     return key, answer
@@ -137,6 +143,18 @@ def _follow(answers, periods):
     return out
 
 
+def _starts(answers, periods):
+    """{answer id: the newest report that ended before a change with no figures of its own}:
+    a listing can go live before the first traffic report is uploaded."""
+    out = {}
+    for a in answers:
+        if a["state"] == ACQ_ACTION_DONE and not a["baseline"]:
+            day = date.fromisoformat(a["decided_on"])
+            out[a["id"]] = max((p for p in periods if p[1] < day),
+                               key=lambda p: (p[1], engine.days_of(p)), default=None)
+    return out
+
+
 def judge(company_id, answers):
     """Every product's diagnosis, and what 效果追踪 needs to follow the fixes already made.
     `answers` are the seller's stored answers to earlier diagnoses, newest first."""
@@ -144,18 +162,20 @@ def judge(company_id, answers):
     reports = acq_imports.period_reports(company_id)
     periods = [(r["from"], r["to"]) for r in reports if r["kind"] == TRAFFIC]
     now, was = engine.latest(periods, rules)
-    products = _products(company_id)
-    out = {"rules": rules, "today": today, "answers": answers, "reports": reports, "now": now, "was": was,
-           "wanted": engine.wanted(periods, today, rules), "products": [], "others": [],
+    products = cost_products(company_id)
+    out = {"rules": rules, "today": today, "answers": answers, "reports": reports,
+           "now": now, "was": was, "wanted": engine.wanted(periods, today, rules),
+           "products": [], "others": [],
            "age_days": None, "stale": False, "results": {},
            "hold": {code: engine.NO_STOCK for code, p in products.items() if p["stock"] == 0}}
     if now is None:
-        out["results"] = {a["id"]: engine.outcome(a["kind"], {}, None, rules)
+        out["results"] = {a["id"]: engine.outcome(a["kind"], a["baseline"], None, rules)
                           for a in answers if a["state"] == ACQ_ACTION_DONE}
         return out
-    later = _follow(answers, periods)
-    tables = _traffic(company_id, {now, *was, *(p for p in later.values() if p)})
-    searches = _searches(company_id, reports, now)
+    later, starts = _follow(answers, periods), _starts(answers, periods)
+    tables = _traffic(company_id, {now, *was, *filter(None, later.values()),
+                                   *filter(None, starts.values())})
+    searches = search_rows(company_id, reports, now)
     out["age_days"] = (today - now[1]).days
     out["stale"] = out["age_days"] > rules["stale_days"]
     for code, product in products.items():
@@ -181,10 +201,11 @@ def judge(company_id, answers):
                             if code not in products), key=lambda r: (-r[1], -r[2], r[0]))
     for a in answers:
         if a["id"] in later:
-            after = later[a["id"]]
+            code, after, start = a["place"][0], later[a["id"]], starts.get(a["id"])
+            base = a["baseline"] or (_figures(tables, [start], code) if start else {})
             out["results"][a["id"]] = engine.outcome(
-                a["kind"], a["baseline"],
-                _figures(tables, [after], a["place"][0]) if after else None, rules)
+                a["kind"], {} if base.get("absent") else base,
+                _figures(tables, [after], code) if after else None, rules)
     return out
 
 

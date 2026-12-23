@@ -1,0 +1,184 @@
+# Amazon's listing text rules and the word lists of Listing 改进. Content, not code.
+#
+# Where the rules come from (checked 2026-12-23):
+#   title and highlight length   News_Amazon, "Updates to improve your product titles begin on
+#                                July 27" (US seller forums, 2026-06-10). All categories except
+#                                media. Not confirmed for stores outside the US.
+#   title symbols and repeats    Jameson_Amazon, "New Product Title Policy" (2025-01). Small
+#                                words are exempt; symbols are allowed inside the brand name.
+#                                Glenn_Amazon added ~ < > ; and "singular and plural forms are
+#                                considered the same word".
+#   bullets                      "Product bullet point requirements" (2024-08-15) needs a
+#                                sign-in; this follows what published guides quote from it.
+# Everything under "ours" is this project's own rule.
+rules:
+  title_chars: 75
+  highlights_chars: 125
+  title_symbols: "!$?_{}^¬¦~<>;"
+  title_repeats: 2              # the same word at most this often
+  bullet_symbols: "™®€…†‡¢£¥©±~【】"      # emoji and other pictures are always refused
+  bullets_min: 3
+  bullets_max: 5
+  bullet_more_than: 10          # characters: more than this, fewer than the next
+  bullet_fewer_than: 255
+  bullets_total: 1000           # recommended by Amazon staff, so only a hint
+  # ours
+  quote_words: 2                # a quote from a review has at least this many words
+  quote_chars: 160              # and at most this many characters
+  max_terms: 15                 # missing searches given to the writer
+  query_days: 92                # how far back the search query reports count
+  stuck_minutes: 20             # a draft not finished by then has been interrupted
+
+# Words that do not count as repeated, and are never reported as missing.
+small_words: [a, an, the, and, or, but, nor, for, of, to, in, 'on', at, by, with, from, as, is,
+              are, be, it, its, your, you, this, that, these, those, per, x,
+              der, die, das, und, oder, für, mit, von, zu, im, le, la, les, et, ou, pour, avec,
+              de, du, des, el, los, las, y, o, para, con, en, il, lo, e, per, di, da]
+
+# Phrases Amazon refuses, with the reason the page shows.
+phrases:
+  Amazon 不允许退款或保证类说法:
+    [full refund, money back, refund guarantee, satisfaction guarantee, satisfaction guaranteed,
+     100% guarantee, unconditional guarantee, send it back, lifetime guarantee]
+  Amazon 限制这类环保和抗菌说法:
+    [eco friendly, ecofriendly, environmentally friendly, ecologically friendly, anti microbial,
+     antimicrobial, anti bacterial, antibacterial, made from bamboo, contains bamboo,
+     made from soy, contains soy]
+  Amazon 不允许占位文字: [n/a, not applicable, not eligible, tbd, to be decided, copy pending]
+  标题和卖点里不能写促销:
+    [free shipping, on sale, best price, lowest price, discount, limited time, buy now,
+     hot item, coupon]
+  无法证明的比较和夸大说法:
+    [best seller, best selling, bestseller, bestselling, best, number one, no. 1, "#1", top rated,
+     world class, better than, unlike other, award winning]
+
+# Claims that must be in the product facts, in the seller's own words or in Chinese. Every
+# word of a line means the same claim.
+claims:
+  - [waterproof, water proof, waterproofing, 防水]
+  - [water resistant, water repellent, splash proof, 防泼水, 防溅, 抗水]
+  - [non slip, nonslip, anti slip, antislip, slip resistant, skid proof, non skid, 防滑]
+  - [non toxic, nontoxic, toxin free, 无毒]
+  - [bpa free, 不含bpa, 无bpa, 不含双酚a]
+  - [latex free, 不含乳胶, 无乳胶]
+  - [phthalate free, 不含邻苯, 无邻苯]
+  - [odorless, odor free, odour free, 无味, 无异味]
+  - [hypoallergenic, 低过敏, 低致敏, 防过敏]
+  - [organic, 有机]
+  - [food grade, 食品级]
+  - [medical grade, 医用级, 医疗级]
+  - [recyclable, 可回收]
+  - [recycled, 再生材料, 回收材料, 再生]
+  - [biodegradable, 可降解, 生物降解]
+  - [machine washable, 可机洗, 机洗]
+  - [dishwasher safe, 洗碗机]
+  - [microwave safe, 微波炉]
+  - [fire resistant, flame retardant, fireproof, 阻燃, 防火]
+  - [uv resistant, uv protection, 防紫外线, 抗紫外线]
+  - [tear resistant, tear proof, 防撕, 抗撕裂, 耐撕]
+  - [shockproof, shock resistant, 防震, 抗震, 防摔]
+  - [leakproof, leak proof, 防漏]
+  - [rustproof, rust proof, rust resistant, 防锈]
+  - [breathable, 透气]
+  - [certified, certification, certificate, 认证, 证书]
+  - [fda, 美国食品药品]
+  - [patented, patent, 专利]
+  - [warranty, 保修, 质保]
+  - [handmade, hand made, 手工]
+  - [genuine leather, real leather, 真皮]
+  - [durable, long lasting, sturdy, heavy duty, 耐用, 结实, 坚固]
+  - [extra thick, 加厚, 特厚]
+  - [lightweight, light weight, 轻便, 轻量, 轻巧]
+  - [safe for kids, kid safe, child safe, baby safe, 儿童安全, 婴儿安全]
+  - [vegan, 纯素]
+  - [made in usa, made in the usa, american made, 美国制造]
+  - [scratch resistant, scratch proof, scratchproof, 防刮, 耐刮]
+  - [wear resistant, abrasion resistant, 耐磨]
+  - [stain resistant, stain proof, 防污, 耐污]
+  - [heat resistant, heat proof, heatproof, 耐热, 耐高温]
+  - [wrinkle free, wrinkle resistant, 防皱, 抗皱, 免烫]
+  - [sweat proof, sweatproof, sweat resistant, 防汗]
+  - [dust proof, dustproof, dust resistant, 防尘]
+  - [wind proof, windproof, wind resistant, 防风]
+  - [lead free, 无铅, 不含铅]
+  - [gluten free, 无麸质, 不含麸质]
+  - [sugar free, 无糖, 不含糖]
+  - [fragrance free, unscented, 无香, 不含香精]
+  - [oven safe, 烤箱]
+  - [freezer safe, 可冷冻]
+  - [hand washable, hand wash, 可手洗, 手洗]
+# Words that turn the one before them into a claim: "glare resistant", "CE certified". Each has
+# the other ways a fact may say the same about that word: "通过 CE 认证", 不含 PVC.
+claim_endings:
+  proof: []
+  resistant: []
+  free: ['不含{}', '无{}', 'without {}', 'no {}', 'contains no {}']
+  safe: ['{}安全']
+  certified: ['{}认证', '{}证书', '{} certificate', '{} certification', '{} approved']
+  approved: ['{}认证', '{}批准', '{}证书', '{} certified', '{} certificate']
+  tested: ['{}测试', '{}检测']
+  friendly: ['{}友好']
+  washable: []
+  grade: ['{}级']
+  compliant: ['符合{}', '{}认证']
+  rated: ['{}级']
+  proven: []
+not_claims: [feel free]
+
+# A complaint with one of these words is about the product itself, whatever the model says:
+# better text cannot fix it.
+product_faults: [broke, broken, breaks, breaking, ripped, rips, tore, torn, tears apart, cracked,
+                 cracks, leaks, leaked, leaking, peeling, peeled, peels, fell apart, falls apart,
+                 falling apart, stopped working, does not work, doesn't work, defective, defect,
+                 rusted, rust, mold, moldy, melted, burned, caught fire, injured, rash, 坏了, 破了,
+                 裂了, 断了, 漏水, 掉皮, 起皮, 开裂, 生锈, 发霉, 不能用, 过敏]
+
+# Units, so "6 mm" is not read as "6 inch". Counting words (pack, pieces) are not units.
+units:
+  mm: [mm, millimeter, millimeters, millimetre, millimetres, 毫米]
+  cm: [cm, centimeter, centimeters, centimetre, centimetres, 厘米, 公分]
+  m: [m, meter, meters, metre, metres, 米]
+  inch: [inch, inches, in, '"', ″, ”, 英寸]
+  ft: [ft, foot, feet, 英尺]
+  g: [g, gram, grams, 克]
+  kg: [kg, kgs, kilogram, kilograms, 公斤, 千克]
+  oz: [oz, ounce, ounces, 盎司]
+  lb: [lb, lbs, pound, pounds, 磅]
+  ml: [ml, milliliter, milliliters, 毫升]
+  l: [liter, liters, litre, litres, 升]         # a lone L, W or V may be length, width…
+  "%": ["%", percent, 百分比]
+  year: [year, years, 年]
+  month: [month, months, 个月]
+  day: [day, days, 天]
+  hour: [hour, hours, 小时]
+  w: [watt, watts, 瓦]
+  v: [volt, volts, 伏]
+number_words: {two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+               eleven: 11, twelve: 12, dozen: 12}
+# In the seller's facts only: 两条绑带 supports "two straps".
+fact_numerals: {一: 1, 两: 2, 双: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10}
+
+# Reading reviews: pasted from an Amazon page, or a file with one of these columns.
+reviews:
+  columns:
+    text: [Review, Review Text, Review Body, Body, Content, Comment, Reviews, 评论, 评论内容,
+           评价内容, 评价, 内容, 买家评论]
+    title: [Title, Review Title, Headline, 标题, 评论标题]
+    stars: [Rating, Stars, Star Rating, 评分, 星级]
+  star_lines:             # the line after the buyer's name; the rest of it is the title
+    - '(\d(?:[.,]\d)?) out of 5 stars'
+    - '(\d(?:[.,]\d)?)\s*颗星[，,]\s*最多\s*5\s*颗星'
+    - '(\d(?:[.,]\d)?) von 5 Sternen'
+    - '(\d(?:[.,]\d)?) sur 5\s*étoiles'
+    - '(\d(?:[.,]\d)?) de 5 estrellas'
+    - '(\d(?:[.,]\d)?) su 5 stelle'
+  end_lines: ['helpful', 'report', '有用', '报告', '举报', 'nützlich', 'utile', 'útil']
+  drop_lines:             # whole lines that are not the buyer's words
+    - 'reviewed in .+ on .+'
+    - '\d{4}\s*年\s*\d+\s*月\s*\d+\s*日.*(评论|审核|评价).*'
+    - '.*verified purchase'
+    - '.*(已验证购买|已确认购买|确认购买|已购买)'
+    - '(one person|[\d,]+ people) found this helpful'
+    - '[\d,]+\s*(个人|人)(发现|觉得|认为)此?.*有用'
+    - 'read more|show more|translate review.*|see more reviews|展开|阅读更多|.*翻译.*评论.*'
+    - '(color|colour|size|style|pattern name|style name|flavor name|颜色|尺寸|尺码|款式|样式)\s*[:：].*'

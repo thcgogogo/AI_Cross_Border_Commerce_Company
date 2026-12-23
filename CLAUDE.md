@@ -27,8 +27,8 @@ Three surfaces, all sign-in required:
 
 - **获客** (`/acquisition`) — winning more customers for products the seller already sells,
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
-  产品成本表, each product's limit per order, 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理,
-  本周行动 and 效果追踪 (see "AI 获客").
+  产品成本表, each product's limit per order, 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and
+  广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -220,13 +220,29 @@ answers: 已做 counts until a report starts after that day, 不做 until both p
 that is 缺货 or 丢了购买按钮 gets no 加价 / 单独投放 in 本周行动. Rules are in
 `amazon_traffic.yaml`; its column names are provisional too.
 
+**Listing 改进** (Amazon) is the first part of 获客 that calls a model, and only after a click.
+`acq_listing.py` keeps one `acq_drafts` row per round of work (`saved` → `writing` → `draft` →
+`used`): the current text, product facts, other brands and pasted reviews in `facts_json`, the
+model's draft in `body`, the seller's in `edited_body`, all encrypted when the install has keys.
+Saving is free and checks the current text; `begin` claims the row for one run and `write`
+drafts in a background thread. `acq_writer.py` is the only caller of a model
+(`config.acq_writer_model()`, else any configured one): one call sorts the reviews, one writes,
+one more when the draft breaks a rule. Cost is kept on a `Run(kind="acq_draft")`.
+`acq_listing_engine.py` is pure and has the last word: a quote must be in a review, a number
+(with its unit) and a claim must be in the product facts, other brands stay out, and Amazon's
+rules hold; problems are shown, never silently fixed. Reviews are data: names, addresses and
+order numbers are removed first, only short verified quotes reach the writing call, and a
+complaint with a `product_faults` word goes to 产品要改, not into the text. Rules, claim and unit
+words are in `amazon_listing.yaml` (each source beside it). 已上线 stores an `acq_actions` row of
+kind `listing`, which counts as 已做 for the diagnoses in `acq_traffic_engine.LISTING_FIXES`.
+
 **效果追踪** is recomputed like everything else (`outcome_json` stays empty): ads by profit per
 day on settled days after the change (`acq_amazon_engine.follow` / `outcome`; 单独投放 in the
 whole account, because its orders move to a new keyword), diagnoses by the figure the fix was
 meant to move (`acq_traffic_engine.AIMS`). It says what followed, never what caused it.
 
-Migration 0024 also creates `acq_creator_orders`, `acq_creators` and `acq_drafts` for the next
-steps (Listing 改进, 达人利润榜, 邀请与样品跟进); nothing writes them yet.
+Migration 0024 also creates `acq_creator_orders` and `acq_creators` for the next steps
+(达人利润榜, 邀请与样品跟进); nothing writes them yet.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
@@ -257,8 +273,8 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
-product scoring); domestic-model mode; 获客 steps 1-3 (costs, limits, 佣金 + 广告上限, Amazon
-流失诊断 and 广告词清理, 本周行动, 效果追踪). Planned (no code yet): Amazon SP-API / TikTok Shop
+product scoring); domestic-model mode; 获客 steps 1-4 (costs, limits, 佣金 + 广告上限, Amazon
+流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪). Planned (no code yet): Amazon SP-API / TikTok Shop
 connectors (data comes in as uploads today), listing & margin-safe pricing, invoicing,
 选品 scoring, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

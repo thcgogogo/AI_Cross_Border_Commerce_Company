@@ -49,6 +49,10 @@ HOW = {
 # What each fix is meant to move, and so what 效果追踪 looks at.
 AIMS = {NO_STOCK: "units", BUY_BUTTON: "units", VISITS: "visits", UNSEEN: "visits",
         UNCLICKED: "visits", CONVERSION: "conversion", UNBOUGHT: "conversion"}
+# A new listing (acq_listing) is no diagnosis, but it answers these and is followed like one.
+LISTING = "listing"
+LISTING_FIXES = (UNCLICKED, UNBOUGHT, CONVERSION)
+AIMS[LISTING] = "conversion"
 MAX_SEARCHES = 5
 
 
@@ -258,6 +262,8 @@ def outcome(diagnosis, base, now, rules):
     """What a later report shows about the figure a fix was meant to move. Says what
     followed, never that the fix caused it."""
     aim = AIMS[diagnosis]
+    if not base:                        # nothing was known before the change
+        return {"state": UNCLEAR, "aim": aim, "before": None, "after": None}
     if now is None:
         return {"state": WAITING, "aim": aim, "before": None, "after": None}
     top, under = ("sessions", "days") if aim == "visits" else (
