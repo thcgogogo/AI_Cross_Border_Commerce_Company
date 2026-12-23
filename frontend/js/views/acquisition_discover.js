@@ -66,18 +66,26 @@ function recoverNote(c) {
     r.orders != null && r.beyond_batch ? "，比首批数量还多" : ""}。完全不投广告是 ${esc(r.without_ads)} 单。</li>`;
 }
 
+// The trend columns of a table of search words; 找点子 has them too.
+export function trendHead(words) {
+  const recent = words.some((w) => w.grain === "month") ? "近 3 个月" : "近 12 周";
+  return `<th>走势</th><th class="num">${recent}<br>比去年同期</th><th class="num">全年<br>比前一年</th>
+        <th class="num">到货时<br>现在是 100%</th>`;
+}
+
+export function trendCells(w) {
+  const change = (n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${n}%`);
+  return `<td><span class="pill ${TREND_PILL[w.label]}">${esc(w.label_text)}</span></td>
+      <td class="num">${esc(change(w.recent_pct))}</td><td class="num">${esc(change(w.year_pct))}</td>
+      <td class="num">${w.forecast ? `${esc(w.forecast.low_pct)}% – ${esc(w.forecast.high_pct)}%` : "—"}</td>`;
+}
+
 // Every search word that has a file, then how the forecast of the first one was made.
 function demandHTML(c) {
   const { words, links } = c.demand;
-  const change = (n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${n}%`);
-  const rows = words.map((w) => `<tr><td>${esc(w.word)}</td>
-      <td><span class="pill ${TREND_PILL[w.label]}">${esc(w.label_text)}</span></td>
-      <td class="num">${esc(change(w.recent_pct))}</td><td class="num">${esc(change(w.year_pct))}</td>
-      <td class="num">${w.forecast ? `${esc(w.forecast.low_pct)}% – ${esc(w.forecast.high_pct)}%` : "—"}</td></tr>`).join("");
-  const recent = words.some((w) => w.grain === "month") ? "近 3 个月" : "近 12 周";
+  const rows = words.map((w) => `<tr><td>${esc(w.word)}</td>${trendCells(w)}</tr>`).join("");
   const table = rows ? `<div class="acq-scroll"><table class="acq-table">
-      <thead><tr><th>搜索词</th><th>走势</th><th class="num">${recent}<br>比去年同期</th><th class="num">全年<br>比前一年</th>
-        <th class="num">到货时<br>现在是 100%</th></tr></thead><tbody>${rows}</tbody></table></div>` : "";
+      <thead><tr><th>搜索词</th>${trendHead(words)}</tr></thead><tbody>${rows}</tbody></table></div>` : "";
   const open = links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${
     links.length > 1 ? esc(l.words.join("、")) : "打开 Google Trends"}</a>`).join("；");
   return `<h3 class="acq-sub">需求走势</h3>${table}
@@ -191,8 +199,9 @@ function formHTML(data, c) {
 }
 
 // ---------------------------------------------------------------------------
-export function discoverCard() {
-  const el = document.createElement("div");
+// `onChange` runs after an idea was saved or deleted here.
+export function discoverCard({ onChange }) {
+  const el = Object.assign(document.createElement("div"), { className: "acq-discover" });
   el.innerHTML = skeletonCard();
   let data = null;
 
@@ -218,8 +227,8 @@ export function discoverCard() {
 
   function edit(c) {
     el.innerHTML = formHTML(data, c);
-    el.querySelector("#disc_name").focus();
-    window.scrollTo({ top: 0 });
+    el.querySelector("#disc_name").focus({ preventScroll: true });
+    el.scrollIntoView();
   }
 
   const place = (id) => el.querySelector(`.acq-todo[data-id="${id}"]`);
@@ -246,7 +255,8 @@ export function discoverCard() {
     const out = await send(form.querySelector("[type=submit]"), () => api.saveCandidate(form.dataset.id, values));
     if (out && await load()) {
       say(esc(`已保存「${out.candidate.name}」：${out.candidate.verdict.label}。`), true);
-      window.scrollTo({ top: 0 });
+      el.scrollIntoView();
+      onChange();
     }
   });
 
@@ -275,9 +285,10 @@ export function discoverCard() {
     const c = data.candidates.find((x) => String(x.id) === button.closest("[data-id]").dataset.id);
     if (what === "edit") edit(c);
     else if (what === "delete" && window.confirm(`从候选清单删除「${c.name}」？填过的成本会一起删除。`)) {
-      if (await send(button, () => api.deleteCandidate(c.id))) await load();
+      if (await send(button, () => api.deleteCandidate(c.id)) && await load()) onChange();
     }
   });
 
-  return { el, refresh: load };
+  // A form the seller may be typing in stays; saving it loads the list again.
+  return { el, refresh: () => (el.querySelector("form") ? null : load()) };
 }

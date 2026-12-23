@@ -1,7 +1,7 @@
 """
 acq_drafts.py — AI 获客: what every text a model drafts has in common (design doc: "AI 获客:
 design of the first six features", steps 4 and 6): Listing 改进 and the messages of
-邀请与样品跟进.
+邀请与样品跟进. 找点子 (disc_ideas) keeps its lists of searches here too, sorted instead of written.
 
 One text is worked on in one `acq_drafts` row:
 
@@ -74,17 +74,17 @@ def state(row, minutes):
     return row.state, row.audit_warning or ""
 
 
-def need_model():
+def need_model(work="写文案"):
     """The model that will write."""
     name = acq_writer.model()
     if name is None:
         key = config.PROVIDERS[config.provider_for(config.acq_writer_model())]["env_key"]
-        raise NoModel(f"写文案要用到模型，但还没有配置 API 密钥。请在服务器的 .env 中设置 {key}"
+        raise NoModel(f"{work}要用到模型，但还没有配置 API 密钥。请在服务器的 .env 中设置 {key}"
                       "（其他模型的密钥也可以）后重试。")
     return name
 
 
-def claim(company_id, draft_id, title, minutes):
+def claim(company_id, draft_id, title, minutes, busy="已经在写了，请等一会儿。"):
     """Claim a row for one new run and return the run's id."""
     run_id = metrics_store.create_run(company_id, title, kind=RUN_KIND_ACQ_DRAFT)
     with session_scope() as session:
@@ -99,7 +99,7 @@ def claim(company_id, draft_id, title, minutes):
                   "updated_at": datetime.utcnow()}, synchronize_session=False)
     if not claimed:
         metrics_store.finish_run(run_id, RUN_FAILED)
-        raise ProductError("已经在写了，请等一会儿。", 409)
+        raise ProductError(busy, 409)
     return run_id
 
 

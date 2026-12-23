@@ -1217,7 +1217,8 @@ class AcqDraft(Base):
     creator_id = Column(Integer, ForeignKey("acq_creators.id"), nullable=True, index=True)
     platform = Column(String(16), nullable=False)
     product_id = Column(String(64), nullable=True)
-    kind = Column(String(16), nullable=False)  # listing | invite | reminder | checkin | facts
+    # listing | invite | reminder | checkin | facts | ideas (发现新品: a list of rising searches)
+    kind = Column(String(16), nullable=False)
     state = Column(String(16), nullable=False, default=ACQ_DRAFT_OPEN)
     facts_json = Column(Text, nullable=True)
     body = Column(Text, nullable=True)
@@ -1256,12 +1257,16 @@ class AcqAction(Base):
 
 # ===========================================================================
 # 发现新品 — finding new products worth selling, a part of 获客. Migration 0025 creates all
-# four tables at once: 候选清单 (disc_candidates, the only one written so far), 需求走势和预测
-# (disc_trend_points, disc_forecasts) and Amazon 市场检查 (disc_market_rows).
+# four tables at once: 候选清单 (disc_candidates), 需求走势和预测 (disc_trend_points,
+# disc_forecasts) and Amazon 市场检查 (disc_market_rows, not written yet). The lists of 找点子
+# are acq_drafts of kind "ideas".
 # A candidate is not a product yet, so it has no ASIN and cannot live in acq_products.
 # ===========================================================================
 DISC_CANDIDATE = "candidate"       # on the 候选清单
+DISC_REJECTED = "rejected"         # a suggested word the seller does not want to see again
 DISC_SOURCE_OWN = "own"            # the seller's own idea
+DISC_SOURCE_TRENDS = "trends"      # a rising search of 找点子
+DISC_IDEAS = "ideas"               # a kind of acq_drafts: one list of rising searches
 
 
 class DiscCandidate(Base):
