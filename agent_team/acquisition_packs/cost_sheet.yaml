@@ -1,0 +1,19 @@
+# 产品成本表 — shared by every platform. Column names are matched after dropping spaces,
+# case and anything in brackets, so "售价（折后）" and "售价" are the same column.
+stale_days: 90                     # older costs are flagged on every page that uses them
+currencies: [USD, EUR, GBP, CAD, AUD, JPY, MXN, BRL, SGD, MYR, THB, VND, PHP, IDR, CNY]
+
+# field: the first name is the one written in the template; the others are also accepted.
+columns:
+  platform: [平台, 销售平台, platform]
+  product_id: [商品 ID, ASIN, 子ASIN, 产品ID, product id]
+  sku: [SKU, 卖家SKU, seller sku, MSKU]
+  name: [商品名称, 产品名称, 品名, name, title]
+  currency: [币种, 货币, currency]
+  price: [售价（折后）, 价格, 单价, price]
+  product_cost: [商品成本, 采购成本, 产品成本, 成本, product cost]
+  shipping_cost: [运费和履约, 运费, 物流成本, 头程和配送, shipping]
+  fee_pct: [平台费率（%）, 平台佣金率, 销售佣金率, fee rate]
+  keep_profit: [每单想留的利润, 目标利润, 想留利润, keep profit]
+  refund_pct: [退款率（%）, 退货率, refund rate]
+  stock: [库存, 库存数量, stock]

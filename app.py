@@ -48,6 +48,7 @@ from agent_team import config  # noqa: E402 — first, so .env loads before the 
 config.load_env()
 
 from agent_team import (  # noqa: E402
+    acq_costs,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -368,6 +369,10 @@ def _validate_industry_packs_or_exit():
         settlement_templates.validate_all_packs()
     except settlement_templates.PlatformPackError as e:
         raise SystemExit(f"  [!!]  Platform pack error — the app cannot start: {e}")
+    try:                                    # and for the AI 获客 platform files
+        acq_costs.validate_all_packs()
+    except acq_costs.PackError as e:
+        raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
 
 _validate_industry_packs_or_exit()
@@ -576,6 +581,8 @@ def company_brain_page():
 @app.route("/schedule")
 @app.route("/brain")
 @app.route("/today")
+@app.route("/acquisition")
+@app.route("/acquisition/<tab>")
 def spa_page(run_id=None, tab=None):
     """Serve the SPA shell for the redesigned customer pages.
 
@@ -3944,6 +3951,103 @@ def today_pickup_check():
         return jsonify({"error": "请先开启自动收取。"}), 400
     _start_pickup_check(company_id, _current_customer()["id"])
     return jsonify({**file_pickup.payload(company_id), "checking": True})
+
+
+# ---------------------------------------------------------------------------
+# AI 获客 — 产品成本表 and what each product can afford to spend on winning an order
+# (acq_costs). Figures only: no model is called and no run is recorded.
+# ---------------------------------------------------------------------------
+def _json_dict():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _product_error(e):
+    return jsonify({"error": str(e), "errors": e.messages}), e.status
+
+
+@app.route("/api/acquisition")
+def acquisition_data():
+    """The whole 获客 section: platforms, products and every computed limit."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify(acq_costs.payload(company_id))
+
+
+@app.route("/api/acquisition/products", methods=["POST"])
+@app.route("/api/acquisition/products/<int:product_id>", methods=["POST"])
+def acquisition_save_product(product_id=None):
+    """Add a product to the cost sheet, or change one of the seller's own."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        product = acq_costs.save_product(company_id, _json_dict(), product_id)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    if product is None:
+        return jsonify({"error": "无权操作该商品，或商品不存在。"}), 404
+    return jsonify({"ok": True, "product": product})
+
+
+@app.route("/api/acquisition/products/<int:product_id>", methods=["DELETE"])
+def acquisition_delete_product(product_id):
+    company_id, err = _today_company()
+    if err:
+        return err
+    if not acq_costs.delete_product(company_id, product_id):
+        return jsonify({"error": "无权操作该商品，或商品不存在。"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/acquisition/products/<int:product_id>/tiktok", methods=["POST"])
+def acquisition_save_tiktok(product_id):
+    """佣金 + 广告上限: {commission_pct, creator_share_pct} are kept with the product, and
+    the product comes back with the new ad target."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        product = acq_costs.save_tiktok(company_id, product_id, _json_dict())
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    if product is None:
+        return jsonify({"error": "无权操作该商品，或它不是 TikTok Shop 的商品。"}), 404
+    return jsonify({"ok": True, "product": product})
+
+
+@app.route("/api/acquisition/products/import", methods=["POST"])
+def acquisition_import():
+    """Fill the cost sheet from one .xlsx / .csv file. All or nothing. The file is read in
+    memory and not kept."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "请选择文件。"}), 400
+    try:
+        workflow_chassis.screen_uploads([("file", "产品成本表", f)],
+                                        config.MAX_UPLOAD_BYTES_PER_FILE)
+        out = acq_costs.import_products(company_id, f.read(), f.filename)
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify({"ok": True, **out})
+
+
+@app.route("/api/acquisition/template")
+def acquisition_template():
+    """An empty 产品成本表 to fill in."""
+    _company_id, err = _today_company()
+    if err:
+        return err
+    return send_file(
+        io.BytesIO(acq_costs.template_xlsx()), as_attachment=True,
+        download_name="产品成本表模板.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/api/crossborder/<kind>/schedule", methods=["POST"])

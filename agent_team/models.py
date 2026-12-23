@@ -22,7 +22,7 @@ Accounts and operations:
   onboarding_events   the setup wizard's progress: one row per (account, step, action)
   changelog_seen      which CHANGELOG entry each account last viewed (新功能 badge)
 
-The workflows (对账, 应收账款 + 催收, 跨境财务, 市场情报, 现金位置) and Fusion chat
+The workflows (对账, 应收账款 + 催收, 跨境财务, 市场情报, 现金位置), AI 获客 and Fusion chat
 have their own tables further down; each section says what it stores.
 
 Written in the classic-declarative style so the same code runs on SQLAlchemy
@@ -1032,3 +1032,201 @@ class OperatorItemEvent(Base):
     amount = Column(Numeric(14, 2), nullable=True)
     actor = Column(String(8), nullable=False, default="system")   # system | user
     note = Column(Text, nullable=True)
+
+
+# ===========================================================================
+# AI 获客 — winning more customers for products the seller already sells (design doc:
+# "AI 获客: design of the first six features"). Migration 0024 creates all seven tables at
+# once; step 1 writes acq_products only. Later steps fill the rest: 广告词清理
+# (acq_search_terms, acq_actions), 流失诊断 (acq_traffic), Listing 改进 (acq_drafts),
+# 达人利润榜 (acq_creator_orders), 邀请与样品跟进 (acq_creators, acq_drafts).
+# Amounts stay in the product's own currency and are never added across currencies.
+# ===========================================================================
+ACQ_DRAFT_OPEN = "draft"
+ACQ_ACTION_OPEN = "open"
+ACQ_CREATOR_TO_CONTACT = "to_contact"
+
+
+class AcqProduct(Base):
+    """产品成本表: one row per product per platform, typed in or imported by the seller. A
+    NULL cost means "not filled in": the product then gets no limit and no verdict, and
+    `acq_costs` names what is missing. `costs_at` is when the seller last saved or
+    imported the costs, so an old sheet can be flagged."""
+    __tablename__ = "acq_products"
+    __table_args__ = (UniqueConstraint("company_id", "platform", "product_id", "sku",
+                                       name="uq_acq_product"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    platform = Column(String(16), nullable=False)       # an acquisition_packs/ key
+    product_id = Column(String(64), nullable=False)     # ASIN / TikTok 商品 ID
+    sku = Column(String(128), nullable=False, default="")
+    name = Column(String(255), nullable=False, default="")
+    currency = Column(String(8), nullable=False)
+    price = Column(Numeric(14, 2), nullable=True)           # after discounts
+    product_cost = Column(Numeric(14, 2), nullable=True)
+    shipping_cost = Column(Numeric(14, 2), nullable=True)   # shipping + fulfilment, per order
+    fee_pct = Column(Numeric(6, 3), nullable=True)          # platform fee, % of price
+    keep_profit = Column(Numeric(14, 2), nullable=True)     # what the seller wants to keep
+    refund_pct = Column(Numeric(6, 3), nullable=True)       # NULL = unknown, treated as 0
+    stock = Column(Integer, nullable=True)
+    commission_pct = Column(Numeric(6, 3), nullable=True)   # TikTok: what creators are paid
+    creator_share_pct = Column(Numeric(6, 3), nullable=True)  # TikTok: % of sales by creators
+    costs_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AcqSearchTerm(Base):
+    """One search term over one period: a day of an ad report (`source` = ads), or a week of
+    the search query report (`source` = queries, whose market totals sit in `market_json`).
+    `row_key` identifies the row, so uploading the same days again replaces them."""
+    __tablename__ = "acq_search_terms"
+    __table_args__ = (UniqueConstraint("company_id", "row_key", name="uq_acq_search_term"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    platform = Column(String(16), nullable=False)
+    source = Column(String(16), nullable=False)
+    row_key = Column(String(64), nullable=False)
+    date_from = Column(Date, nullable=False)
+    date_to = Column(Date, nullable=False)
+    campaign = Column(String(255), nullable=True)
+    ad_group = Column(String(255), nullable=True)
+    targeting = Column(String(255), nullable=True)
+    match_type = Column(String(32), nullable=True)
+    term = Column(String(512), nullable=False)
+    product_id = Column(String(64), nullable=True)
+    impressions = Column(Integer, nullable=True)
+    clicks = Column(Integer, nullable=True)
+    orders = Column(Integer, nullable=True)
+    spend = Column(Numeric(14, 2), nullable=True)
+    sales = Column(Numeric(14, 2), nullable=True)
+    currency = Column(String(8), nullable=True)
+    market_json = Column(Text, nullable=True)
+    digest = Column(String(64), nullable=True)          # the upload it came from
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AcqTraffic(Base):
+    """One product's visits and units over the period the seller says a traffic report covers."""
+    __tablename__ = "acq_traffic"
+    __table_args__ = (UniqueConstraint("company_id", "platform", "product_id", "sku",
+                                       "date_from", "date_to", name="uq_acq_traffic"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    platform = Column(String(16), nullable=False)
+    product_id = Column(String(64), nullable=False)
+    sku = Column(String(128), nullable=False, default="")
+    date_from = Column(Date, nullable=False)
+    date_to = Column(Date, nullable=False)
+    sessions = Column(Integer, nullable=True)
+    page_views = Column(Integer, nullable=True)
+    units = Column(Integer, nullable=True)
+    buy_button_pct = Column(Numeric(6, 3), nullable=True)
+    sales = Column(Numeric(14, 2), nullable=True)
+    currency = Column(String(8), nullable=True)
+    digest = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AcqCreatorOrder(Base):
+    """One SKU line of one creator order. `settlement_status` keeps the platform's own word;
+    only settled lines count towards a verdict."""
+    __tablename__ = "acq_creator_orders"
+    __table_args__ = (UniqueConstraint("company_id", "platform", "order_id", "sku",
+                                       name="uq_acq_creator_order"),
+                      Index("ix_acq_creator_orders_company_creator", "company_id", "creator"))
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    platform = Column(String(16), nullable=False)
+    order_id = Column(String(64), nullable=False)
+    sku = Column(String(128), nullable=False, default="")
+    product_id = Column(String(64), nullable=True)
+    creator = Column(String(128), nullable=False)
+    content_id = Column(String(64), nullable=True)
+    content_type = Column(String(32), nullable=True)
+    ordered_on = Column(Date, nullable=True)
+    price = Column(Numeric(14, 2), nullable=True)
+    quantity = Column(Integer, nullable=False, default=0)
+    refunded_quantity = Column(Integer, nullable=False, default=0)
+    commission_pct = Column(Numeric(6, 3), nullable=True)
+    commission_amount = Column(Numeric(14, 2), nullable=True)
+    settlement_status = Column(String(32), nullable=True)
+    currency = Column(String(8), nullable=True)
+    digest = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AcqCreator(Base):
+    """One creator and where the seller stands with them, from first contact to samples."""
+    __tablename__ = "acq_creators"
+    __table_args__ = (UniqueConstraint("company_id", "platform", "handle",
+                                       name="uq_acq_creator"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    platform = Column(String(16), nullable=False)
+    handle = Column(String(128), nullable=False)
+    state = Column(String(24), nullable=False, default=ACQ_CREATOR_TO_CONTACT)
+    product_id = Column(String(64), nullable=True)
+    commission_pct = Column(Numeric(6, 3), nullable=True)
+    reminders = Column(Integer, nullable=False, default=0)
+    last_contact_on = Column(Date, nullable=True)
+    samples = Column(Integer, nullable=False, default=0)
+    sample_cost = Column(Numeric(14, 2), nullable=True)
+    currency = Column(String(8), nullable=True)
+    sample_delivered_on = Column(Date, nullable=True)
+    note = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AcqDraft(Base):
+    """Text a model drafted for the seller to edit and copy: a listing, an invitation or a
+    reminder. `body` and `edited_body` are encrypted like Fusion messages. The app never
+    sends one; `used_at` is the seller marking it 已发送 / 已上线."""
+    __tablename__ = "acq_drafts"
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    run_id = Column(Integer, ForeignKey("runs.id"), nullable=True)      # records the model cost
+    creator_id = Column(Integer, ForeignKey("acq_creators.id"), nullable=True, index=True)
+    platform = Column(String(16), nullable=False)
+    product_id = Column(String(64), nullable=True)
+    kind = Column(String(16), nullable=False)           # listing | invite | reminder
+    state = Column(String(16), nullable=False, default=ACQ_DRAFT_OPEN)
+    facts_json = Column(Text, nullable=True)
+    body = Column(Text, nullable=True)
+    edited_body = Column(Text, nullable=True)
+    audit_warning = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+
+
+class AcqAction(Base):
+    """One suggestion of 本周行动 and what the seller did with it. `baseline_json` holds the
+    figures at the moment it was done and `outcome_json` what later files showed."""
+    __tablename__ = "acq_actions"
+    __table_args__ = (UniqueConstraint("company_id", "action_key", name="uq_acq_action"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    action_key = Column(String(64), nullable=False)
+    platform = Column(String(16), nullable=False)
+    product_id = Column(String(64), nullable=True)
+    kind = Column(String(32), nullable=False)
+    subject = Column(String(512), nullable=True)
+    state = Column(String(16), nullable=False, default=ACQ_ACTION_OPEN)
+    stake = Column(Numeric(14, 2), nullable=True)
+    currency = Column(String(8), nullable=True)
+    suggestion_json = Column(Text, nullable=True)
+    baseline_json = Column(Text, nullable=True)
+    outcome_json = Column(Text, nullable=True)
+    snooze_until = Column(Date, nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)

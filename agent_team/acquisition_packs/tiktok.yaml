@@ -1,0 +1,7 @@
+# TikTok Shop — what the 获客 pages need to know about the platform. Content, not code.
+label: TikTok Shop
+order: 2
+names: [tiktok, tiktokshop, tk]
+id_label: 商品 ID
+id_pattern: "[0-9]{8,20}"
+id_hint: TikTok Shop 的商品 ID 是一长串数字，在商品管理页可以复制

@@ -1,0 +1,7 @@
+# Amazon — what the 获客 pages need to know about the platform. Content, not code.
+label: Amazon
+order: 1
+names: [amazon, 亚马逊]            # what a seller may write in the 平台 column
+id_label: ASIN
+id_pattern: "[A-Z0-9]{10}"
+id_hint: ASIN 是 10 位字母和数字，例如 B0ABCD1234

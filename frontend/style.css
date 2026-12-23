@@ -1474,6 +1474,45 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .td-pick-folder code { user-select: all; -webkit-user-select: all; word-break: break-all; background: var(--inset); border-radius: 6px; padding: 2px 8px; }
 .td-pick-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 
+/* 获客 — cost sheet, ACOS targets, 佣金 + 广告上限 (views/acquisition.js) */
+.acq-h { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
+.acq-tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 14px 0 4px; }
+.acq-tools .ghost-btn { width: auto; padding: 8px 16px; }
+.acq-tools .run-btn, .acq .acq-go { width: auto; margin-top: 0; padding: 9px 26px; }
+.acq-link { font-size: 14px; font-weight: 600; }
+.acq-msg:empty { display: none; }
+.acq-errors { margin: 0; padding-left: 18px; }
+.acq-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 12px; }
+.acq-table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.acq-table th { text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 8px 10px; white-space: nowrap; border-bottom: 1px solid var(--line-2); }
+.acq-table td { padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.acq-table tr:last-child td { border-bottom: none; }
+.acq-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.acq-table td:first-child { min-width: 180px; overflow-wrap: anywhere; }
+.acq-key { font-weight: 700; }
+.acq-id { font-size: 12.5px; }
+.acq-why { color: #b9770e; }
+.acq-row-acts { white-space: nowrap; text-align: right; }
+.acq-row-acts .link-btn + .link-btn { margin-left: 12px; }
+.acq-del { color: var(--muted); }
+.acq-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 18px; }
+.acq-hint { font-size: 12.5px; margin-top: 4px; }
+.acq-block { margin: 14px 0 4px; }
+.acq .acq-go { margin-top: 16px; }
+.acq-notes { margin: 12px 0 0; padding-left: 20px; font-size: 14px; }
+.acq-notes li { margin: 4px 0; }
+.acq-result { margin-top: 18px; padding: 16px 18px; border-radius: 12px; background: var(--accent-soft); }
+.acq-result.warn { background: var(--amber-soft); }
+.acq-result span { font-size: 13px; color: var(--muted); }
+.acq-result b { display: block; font-size: 30px; line-height: 1.25; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.acq-result p { margin: 4px 0 0; font-size: 14px; }
+@media (max-width: 640px) {      /* a phone shows the product and the answer */
+  .acq-table .acq-wide { display: none; }
+  .acq-table td:first-child { min-width: 150px; }
+  .acq-table th, .acq-table td { padding-left: 6px; padding-right: 6px; }
+  .acq-row-acts .link-btn { display: block; margin: 0 0 6px auto; }
+}
+
 /* ===========================================================================
    工作流 hub (/workflow) — workflow_hub.js
    =========================================================================== */
