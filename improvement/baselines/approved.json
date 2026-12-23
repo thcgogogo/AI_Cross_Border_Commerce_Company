@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "v4",
-  "commit": "778c61ac13acc065ce31a8139541a509cfb2d913",
-  "test_inventory_sha256": "145763167699180a0eadf39b2e8471293d7a44257587b2da18fbd293aaa4e467",
-  "regression_test_count": 573,
+  "version": "v5",
+  "commit": "60c6bfe8481c8aaa25ab9f33577c35b662bc5d1a",
+  "test_inventory_sha256": "1056e33c384e2f987ddfdb7a7e48dc0b2d33bd55752017254c4aa793240b90eb",
+  "regression_test_count": 886,
   "approved": true,
   "approved_by": "Bruce Tang",
-  "approved_at": "2026-12-21",
-  "approval_note": "Daily operator step 1 (event dates and file coverage, migration 0023) merged into main as PR #2 and promoted after BASELINE_OK, the 573-test suite and the evaluator and Company Lab self-tests passed. The pinned inventory adds the 22 tests from step 1; the only existing test edit moves the migration-head pin from 0022 to 0023. The protected architecture is unchanged. v1-v3 are archived."
+  "approved_at": "2026-12-23",
+  "approval_note": "Daily operator steps 2-5 with their fixes, file pickup, tax deadlines (PRs #5, #8-#12) and customer acquisition step 1 with migration 0024 (PR #13), merged into main and promoted after BASELINE_OK, the 886-test suite and the evaluator and Company Lab self-tests passed. The pinned inventory adds 313 tests in 8 new modules; the only existing test edit moves the migration-head pin from 0023 to 0024. The protected architecture is unchanged. v1-v4 are archived."
 }
