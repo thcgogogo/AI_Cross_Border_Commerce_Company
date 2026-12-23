@@ -1,0 +1,37 @@
+# 发现新品 — reading a Google Trends file and judging whether people still search for a product.
+# Content, not code. "Ours" marks a rule we chose; everything else has its source beside it.
+#
+# Google has two pages, and both export "interest over time" as a CSV file. No help page
+# describes the files, so the layouts below come from public copies of real exports (2017-2026):
+#   * classic, trends.google.com/trends/explore: "Category: …", an empty line, then
+#     "Week,portable blender: (United States)". Five years come as weeks. Google says this page
+#     will go, without a date (December 2026).
+#   * new, trends.google.com/explore: "Time,portable blender", no country; the country and the
+#     day it was made are in the file name (time_series_US_20210912-0854_20260912-0854.csv).
+#     Five years come as months.
+# PROVISIONAL until a seller's own file has been read, above all the Chinese names.
+# Export and use with the source named: https://support.google.com/trends/answer/4365538
+
+property: web             # web search; the files do not say, so the link below sets it
+country: US
+# How the classic file writes the country, in the languages of the sellers' own browsers.
+country_names: [United States, 美国, 美國]
+
+# The first column of the header.
+time_columns: [Week, Month, Time, Day, 周, 週, 月, 日, 天, 时间, 時間]
+
+# The classic page, because only its five years come as weeks. It compares up to 5 words at once.
+link: https://trends.google.com/trends/explore?date=today%205-y&geo=US&hl=zh-CN&q=
+link_words: 5
+
+rules:
+  years: 5                # ours: older points say little about today
+  change_pct: 15          # ours: growth or decline that counts, for the last 12 weeks and the year
+  before_pct: 10          # ours: growth that was there before the last 12 weeks, else 突然爆发
+  small_value: 20         # ours: a word that never gets this high needs a file of its own
+  max_zero_pct: 10        # ours: more zero weeks than this in two years is too little to judge
+  max_lead_weeks: 26      # ours: beyond this, five years give too few tries
+  chance: 0.05            # the seasonal way must beat "same as now" more often than luck would
+  max_width: 4            # ours: a range whose top is over 4 times its bottom says nothing
+  season_pct: 80          # ours: months at least this close to the best month are the season
+  stale_days: 60          # ours

@@ -1,9 +1,11 @@
 // ===========================================================================
-// acquisition_discover.js — 获客: 发现新品. 候选清单 with 利润和本金.
+// acquisition_discover.js — 获客: 发现新品. 候选清单 with 利润和本金 and 需求走势.
 //
-// The seller types in a product they might sell. Python says whether it can make money and
-// the most it can lose (GET /api/acquisition/discover, `check` of every candidate); this
-// card lays it out and sends the form back. Nothing here asks a model.
+// The seller types in a product they might sell and uploads its Google Trends file. Python
+// says whether it can make money (`check`), whether people will still search for it when the
+// stock arrives (`demand`) and the answer of both (`verdict`), all in GET
+// /api/acquisition/discover; this card lays it out and sends the form and the files back.
+// Nothing here asks a model.
 //
 // The card is one element with its own listeners (data-do), like acquisition_outreach.js.
 // ===========================================================================
@@ -13,6 +15,7 @@ import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { costBadge, errorHTML, money } from "./acquisition_ads.js";
 
 const PILL = { go: "pill-done", unknown: "pill-idle", no: "pill-error" };
+const TREND_PILL = { rising: "pill-done", burst: "pill-error", falling: "pill-error", flat: "pill-idle", short: "pill-idle" };
 
 // [field, label, hint, optional]. Amounts are in the candidate's currency.
 const COSTS = [
@@ -27,7 +30,7 @@ const TRIAL = [
   ["first_batch", "首批数量（件）", "第一次准备进多少件"],
   ["one_off_cost", "一次性费用（美元）", "证书、拍照、样品等加起来。没有就填 0"],
   ["click_cost", "每次点击的广告费（美元）", "买家点一次广告你要付多少，可以先估一个"],
-  ["lead_weeks", "多少周后能开卖", "从下单到货进 Amazon 仓库", true],
+  ["lead_weeks", "多少周后能开卖", "从下单到货进 Amazon 仓库。用来预测到货时的需求"],
 ];
 
 // ---- one candidate ------------------------------------------------------------------
@@ -63,21 +66,67 @@ function recoverNote(c) {
     r.orders != null && r.beyond_batch ? "，比首批数量还多" : ""}。完全不投广告是 ${esc(r.without_ads)} 单。</li>`;
 }
 
+// Every search word that has a file, then how the forecast of the first one was made.
+function demandHTML(c) {
+  const { words, links } = c.demand;
+  const change = (n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${n}%`);
+  const rows = words.map((w) => `<tr><td>${esc(w.word)}</td>
+      <td><span class="pill ${TREND_PILL[w.label]}">${esc(w.label_text)}</span></td>
+      <td class="num">${esc(change(w.recent_pct))}</td><td class="num">${esc(change(w.year_pct))}</td>
+      <td class="num">${w.forecast ? `${esc(w.forecast.low_pct)}% – ${esc(w.forecast.high_pct)}%` : "—"}</td></tr>`).join("");
+  const recent = words.some((w) => w.grain === "month") ? "近 3 个月" : "近 12 周";
+  const table = rows ? `<div class="acq-scroll"><table class="acq-table">
+      <thead><tr><th>搜索词</th><th>走势</th><th class="num">${recent}<br>比去年同期</th><th class="num">全年<br>比前一年</th>
+        <th class="num">到货时<br>现在是 100%</th></tr></thead><tbody>${rows}</tbody></table></div>` : "";
+  const open = links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${
+    links.length > 1 ? esc(l.words.join("、")) : "打开 Google Trends"}</a>`).join("；");
+  return `<h3 class="acq-sub">需求走势</h3>${table}
+      ${words.length ? `<ul class="acq-notes">${forecastNotes(c)}</ul>` : ""}
+      ${links.length ? `<details class="acq-more"${words.length ? "" : " open"}><summary>怎么下载走势文件</summary><ol class="acq-notes">
+        <li>${links.length > 1 ? "分别打开这几页 Google Trends：" : ""}${open}。地区已经选好美国，时间是过去 5 年。</li>
+        <li>在「热度随时间变化的趋势」那张图的右上角点下载。</li>
+        <li>回到这里点「上传走势文件」。不要改文件名，也不要先用 Excel 打开再保存。</li></ol></details>` : ""}`;
+}
+
+function forecastNotes(c) {
+  const main = c.demand.words.find((w) => w.word === c.words[0]);
+  if (!main) return "";
+  const f = main.forecast;
+  const how = f && (f.method === "seasonal"
+    ? `拿这个词的过去试算了 ${f.tries} 次，按「去年的季节 × 今年的涨幅」有 ${f.wins} 次更接近实际，所以这样预测。`
+    : `拿这个词的过去试算了 ${f.tries} 次，按季节算只有 ${f.wins} 次更接近实际，不到 ${f.needed} 次，所以按「和现在一样」预测。`);
+  return `${c.words.length > 1 ? `<li>按写在第一行的「${esc(main.word)}」判断，其他词只作参考。</li>` : ""}
+    ${f ? `<li>${esc(how)}范围取试算里最大的偏差，大约 ${esc(f.hold_pct)}% 的时候是对的。</li>` : ""}
+    ${f && f.method === "seasonal" ? `<li>往年搜索最多的是 ${esc(main.months.map((m) => `${m} 月`).join("、"))}。</li>` : ""}
+    <li class="${main.stale ? "acq-why" : "muted"}">数据来源：Google Trends，美国，到 ${esc(main.until)}。${
+      main.stale ? "已经有些旧了，请重新下载。" : ""}这是相对热度，不是搜索次数，更不是销量。</li>`;
+}
+
+function trackNote(t) {
+  if (!t.checked && !t.waiting) return "";
+  const waiting = t.waiting ? `${t.checked ? "另有" : "有"} ${t.waiting} 次预测还没到期，以后上传新的走势文件时会核对。` : "";
+  return `<li>${t.checked ? `到期的需求预测 ${esc(t.checked)} 次，对了 ${esc(t.right)} 次。` : ""}${esc(waiting)}</li>`;
+}
+
 function candidateHTML(c, open) {
-  const { check } = c;
+  const { check, verdict } = c;
   const about = [c.branded ? "自己的品牌" : "不用品牌", c.words.join("、")].filter(Boolean).join(" · ");
   return `<li class="acq-todo" data-id="${esc(c.id)}">
-      <div class="acq-todo-head"><span class="pill ${PILL[check.answer]}">${esc(check.label)}</span>
+      <div class="acq-todo-head"><span class="pill ${PILL[verdict.answer]}">${esc(verdict.label)}</span>
         <b>${esc(c.name)}</b> <span class="muted acq-id">${esc(about)}</span>
         ${check.stake.missing.length ? "" : `<span class="acq-stake">最多亏 ${esc(money(check.stake.total, c.currency))}</span>`}</div>
-      <p>${esc(check.reason)} ${costBadge(c)}</p>
+      ${verdict.reasons.map((r, i) => `<p>${esc(r)}${i ? "" : ` ${costBadge(c)}`}</p>`).join("")}
       <details class="acq-more"${open ? " open" : ""}><summary>看怎么算的</summary>
-        ${pricesHTML(c)}
+        <h3 class="acq-sub">利润和本金</h3>${pricesHTML(c)}
         <ul class="acq-notes">${stakeNote(c)}${recoverNote(c)}
           ${check.needed_pct == null ? "" : `<li>每 100 次点击至少要成 ${esc(check.needed_pct)} 单，才留得住你想要的利润。</li>`}
           ${c.lead_weeks ? `<li>大约 ${esc(c.lead_weeks)} 周后能开卖。</li>` : ""}
-          <li class="muted">成本填于 ${esc(c.costs_at)}。</li></ul></details>
-      <div class="acq-answers"><button type="button" class="link-btn" data-do="edit">编辑</button>
+          <li class="muted">成本填于 ${esc(c.costs_at)}。</li></ul>
+        ${demandHTML(c)}</details>
+      <div class="acq-msg" role="status"></div>
+      <div class="acq-answers">${c.words.length ? `<button type="button" class="link-btn" data-do="upload">上传走势文件</button>
+        <input type="file" accept=".csv,.xlsx" multiple hidden>` : ""}
+        <button type="button" class="link-btn" data-do="edit">编辑</button>
         <button type="button" class="link-btn acq-del" data-do="delete">删除</button></div>
     </li>`;
 }
@@ -86,13 +135,14 @@ function listHTML(data, open) {
   const list = data.candidates;
   return `<section class="card">
       <h2 class="acq-h">候选清单</h2>
-      <p class="muted">进货之前，先算这个商品能不能赚钱，以及最多会亏多少。目前按 Amazon 美国站来算，金额都是美元。</p>
+      <p class="muted">进货之前，先看这个商品能不能赚钱、最多会亏多少、到货时还有没有人搜。目前按 Amazon 美国站来算，金额都是美元。</p>
       <div class="acq-tools"><button type="button" class="${list.length ? "ghost-btn" : "run-btn"}" data-do="add">添加想卖的商品</button></div>
       <div class="acq-msg" role="status"></div>
       ${list.length ? `<ul class="acq-todos">${list.map((c) => candidateHTML(c, open.has(String(c.id)))).join("")}</ul>
       <ul class="acq-notes muted">
-        <li>「可以继续查」只说明按这个价格能赚钱，还没有查需求、证书和竞争，不等于可以进货。</li>
-        <li>「每单最多花」要够 ${esc(data.min_clicks)} 次广告点击，不够就算赚不到。这个次数是我们定的，不是 Amazon 的规定。</li></ul>` : ""}
+        <li>「可以继续查」说明按这个价格能赚钱，搜索也没有在降。证书、品牌和竞争还没有查，不等于可以进货。</li>
+        <li>「每单最多花」要够 ${esc(data.min_clicks)} 次广告点击，不够就算赚不到。这个次数是我们定的，不是 Amazon 的规定。</li>
+        ${trackNote(data.forecasts)}</ul>` : ""}
     </section>`;
 }
 
@@ -120,7 +170,7 @@ function formHTML(data, c) {
         ${field("branded", "用自己的品牌卖吗", `<select class="field-input" id="disc_branded" name="branded">
           ${choice("", "请选择", !c)}${choice("yes", "用自己的品牌", c && c.branded)}${choice("no", "不用品牌", c && !c.branded)}</select>`)}
         ${field("words", `买家会搜的词${optional}`, `<textarea class="field-input" id="disc_words" name="words" rows="3">${
-          esc(c ? c.words.join("\n") : "")}</textarea>`, `英文，每行一个，最多 ${esc(data.max_words)} 个`)}
+          esc(c ? c.words.join("\n") : "")}</textarea>`, `英文，每行一个，最多 ${esc(data.max_words)} 个。最主要的写在第一行，需求走势按它判断`)}
       </div>
       <h3 class="acq-sub">价格</h3>
       <div class="acq-grid">
@@ -146,13 +196,12 @@ export function discoverCard() {
   el.innerHTML = skeletonCard();
   let data = null;
 
-  function say(html, ok = false) {
-    const box = el.querySelector(".acq-msg");
+  function say(html, ok = false, box = el.querySelector(".acq-msg")) {
     if (box) { box.innerHTML = html; box.className = `acq-msg ${ok ? "form-ok" : "form-error"}`; }
   }
 
   function draw() {
-    const open = new Set([...el.querySelectorAll("[data-id] details[open]")].map((d) => d.closest("[data-id]").dataset.id));
+    const open = new Set([...el.querySelectorAll(".acq-todo > details[open]")].map((d) => d.closest("[data-id]").dataset.id));
     el.innerHTML = listHTML(data, open);
   }
 
@@ -173,13 +222,15 @@ export function discoverCard() {
     window.scrollTo({ top: 0 });
   }
 
-  async function send(button, call) {
+  const place = (id) => el.querySelector(`.acq-todo[data-id="${id}"]`);
+
+  async function send(button, call, box) {
     button.disabled = true;
     try {
       return await call();
     } catch (e) {
       if (isAuthError(e)) requestLogin();
-      say(errorHTML(e));
+      say(errorHTML(e), false, box);
       return null;
     } finally {
       button.disabled = false;
@@ -194,9 +245,24 @@ export function discoverCard() {
     const values = { ...Object.fromEntries(fields), similar_prices: fields.getAll("similar_prices") };
     const out = await send(form.querySelector("[type=submit]"), () => api.saveCandidate(form.dataset.id, values));
     if (out && await load()) {
-      say(esc(`已保存「${out.candidate.name}」：${out.candidate.check.label}。`), true);
+      say(esc(`已保存「${out.candidate.name}」：${out.candidate.verdict.label}。`), true);
       window.scrollTo({ top: 0 });
     }
+  });
+
+  el.addEventListener("change", async (e) => {
+    if (e.target.type !== "file" || !e.target.files.length) return;
+    const item = e.target.closest("[data-id]");
+    const { id } = item.dataset;
+    const files = new FormData();
+    for (const f of e.target.files) files.append("files", f);
+    e.target.value = "";
+    const out = await send(item.querySelector("[data-do=upload]"), () => api.importCandidateTrends(id, files),
+      item.querySelector(".acq-msg"));
+    if (!out || !await load()) return;
+    const now = place(id);              // the answer may have moved it in the list
+    say(esc(`已读取「${out.words.join("」「")}」的走势。`), true, now.querySelector(".acq-msg"));
+    now.scrollIntoView({ block: "nearest" });
   });
 
   el.addEventListener("click", async (e) => {
@@ -205,6 +271,7 @@ export function discoverCard() {
     const what = button.dataset.do;
     if (what === "add") { edit(null); return; }
     if (what === "cancel") { draw(); return; }
+    if (what === "upload") { button.nextElementSibling.click(); return; }
     const c = data.candidates.find((x) => String(x.id) === button.closest("[data-id]").dataset.id);
     if (what === "edit") edit(c);
     else if (what === "delete" && window.confirm(`从候选清单删除「${c.name}」？填过的成本会一起删除。`)) {

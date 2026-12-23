@@ -1489,6 +1489,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-table tr:last-child td { border-bottom: none; }
 .acq-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .acq-table td:first-child { min-width: 180px; overflow-wrap: anywhere; }
+.acq-table .pill { white-space: nowrap; }
 .acq-key { font-weight: 700; }
 .acq-id { font-size: 12.5px; }
 .acq-why { color: #b9770e; }

@@ -151,8 +151,8 @@ first six features of 获客 (`/acquisition`: product costs, the most each produ
 win an order, TikTok Shop commission + ad limits, TikTok Shop creators ranked by profit, who to
 write to today and which samples led to nothing, Amazon search terms judged by profit, why a
 product sells less, a better listing written only from facts the seller gives, and what followed
-each fix), its 发现新品 tab for products not sold yet (whether an idea leaves enough profit, and the
-most it can lose), and China/domestic mode.
+each fix), its 发现新品 tab for products not sold yet (whether an idea leaves enough profit, the
+most it can lose, and whether people will still search for it when the stock arrives), and China/domestic mode.
 
 **Roadmap** (in build order):
 

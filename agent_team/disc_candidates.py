@@ -1,5 +1,5 @@
 """
-disc_candidates.py — 发现新品: 候选清单 and 利润和本金 (step 1 of the feature).
+disc_candidates.py — 发现新品: 候选清单, 利润和本金 and the answer for each idea.
 
 A candidate is a product the seller might sell. Before any money goes into it, this module
 says whether it can make money and the most that can be lost by trying it. It uses the maths
@@ -11,7 +11,10 @@ of 产品成本表 (acq_costs), judged at a careful price:
 
     赚不到       nothing is left after costs and the profit to keep, or too few clicks
     还不知道     a figure this needs is not filled in; the page names it
-    可以继续查   it can make money at this price; nothing else has been checked yet
+    可以继续查   it can make money at this price
+
+需求走势 (disc_trends) is the second check. `verdict` joins them: the first check an idea fails
+is its answer, a check that lacks something says 还不知道, and there is no total score.
 
 Only what the seller typed is stored. The answer is worked out again on every request, and no
 model is called. Rules are in acquisition_packs/discover.yaml.
@@ -22,7 +25,7 @@ from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from statistics import median_low
 
-from . import acq_costs, operator_items
+from . import acq_costs, disc_trends, operator_items
 from .acq_costs import PackError, ProductError, as_text
 from .db import session_scope
 from .models import DiscCandidate
@@ -234,6 +237,17 @@ def _answer(key, reason):
     return {"answer": key, "label": ANSWERS[key], "reason": reason}
 
 
+def verdict(profit, demand):
+    """The answer for one idea: {answer, label, reasons}. The first check it fails decides;
+    `reasons` holds what every check says when none fails."""
+    for found, label in ((profit, ANSWERS[NO]), (demand, demand["title"])):
+        if found["answer"] == NO:
+            return {"answer": NO, "label": label, "reasons": [found["reason"]]}
+    answer = GO if profit["answer"] == demand["answer"] == GO else UNKNOWN
+    return {"answer": answer, "label": ANSWERS[answer],
+            "reasons": [profit["reason"], demand["reason"]]}
+
+
 # ---------------------------------------------------------------------------
 # The list
 # ---------------------------------------------------------------------------
@@ -245,15 +259,17 @@ def _row(d):
     return out
 
 
-def _public(row, rules, sheet, now=None):
+def _public(row, rules, sheet, trends):
     money = lambda value: acq_costs.money_text(value, row["currency"], sheet)
-    age = max(((now or datetime.utcnow()) - row["costs_at"]).days, 0)
+    age = max((datetime.utcnow() - row["costs_at"]).days, 0)
     out = {k: float(v) if isinstance(v, Decimal) else v for k, v in row.items()}
     out.update(similar_prices=[float(p) for p in row["similar_prices"]],
                costs_at=operator_items._business_date(row["costs_at"]).isoformat(),
                costs_age_days=age,
                costs_stale=age > sheet["stale_days"],
-               check=check(row, rules["rules"]["min_clicks"], money))
+               check=check(row, rules["rules"]["min_clicks"], money),
+               demand=disc_trends.demand(trends, row["words"], row["lead_weeks"]))
+    out["verdict"] = verdict(out["check"], out["demand"])
     return out
 
 
@@ -268,12 +284,16 @@ def payload(company_id):
     with session_scope() as session:
         rows = [_row(d) for d in session.query(DiscCandidate).filter_by(company_id=company_id)
                 .order_by(DiscCandidate.created_at.desc(), DiscCandidate.id.desc())]
-    found = [_public(r, rules, sheet) for r in rows]
+        trends = disc_trends.load(session, company_id)
+        track = disc_trends.track_record(session, company_id, trends)
+    found = [_public(r, rules, sheet, trends) for r in rows]
     order = list(ANSWERS)
-    found.sort(key=lambda c: order.index(c["check"]["answer"]))
+    found.sort(key=lambda c: (order.index(c["verdict"]["answer"]),
+                              order.index(c["check"]["answer"])))
     return {"currency": rules["currency"], "fees_url": rules["fees_url"],
             "min_clicks": rules["rules"]["min_clicks"], "max_words": rules["max_words"],
-            "similar_count": rules["similar_prices"], "candidates": found}
+            "similar_count": rules["similar_prices"], "candidates": found,
+            "forecasts": track}
 
 
 def save(company_id, data, candidate_id=None):
@@ -299,7 +319,20 @@ def save(company_id, data, candidate_id=None):
         d.costs_at = d.updated_at = now
         session.flush()
         row = _row(d)
-    return _public(row, rules, acq_costs.sheet_pack())
+        disc_trends.remember(session, company_id, row["words"], row["lead_weeks"])
+        trends = disc_trends.load(session, company_id, row["words"])
+    return _public(row, rules, acq_costs.sheet_pack(), trends)
+
+
+def import_trends(company_id, candidate_id, files):
+    """Save Google Trends files, given as [(name, bytes)], for one candidate. Returns the words
+    they held, or None when the candidate is not this company's."""
+    with session_scope() as session:
+        d = _find(session, company_id, candidate_id)
+        if d is None:
+            return None
+        row = _row(d)
+    return disc_trends.import_files(company_id, row["words"], row["lead_weeks"], files)
 
 
 def delete(company_id, candidate_id):
