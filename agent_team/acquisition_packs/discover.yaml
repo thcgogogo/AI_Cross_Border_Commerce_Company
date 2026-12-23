@@ -1,0 +1,21 @@
+# 发现新品 — where new products are looked for, and the rules of 利润和本金. Content, not code.
+# "Ours" marks a rule we chose; everything else has its source beside it.
+platform: amazon
+country: US
+currency: USD             # Amazon US sells in dollars; every amount of a candidate is in it
+
+# Google Trends compares up to 8 words at once.
+# https://support.google.com/trends/answer/4359550
+max_words: 8
+word_chars: 100           # ours
+similar_prices: 5         # ours: an odd number, so the middle one is a real price
+max_lead_weeks: 104       # ours
+
+rules:
+  # Ours. The limit per order must pay for at least this many ad clicks: with fewer, more
+  # than one visitor in four has to buy.
+  min_clicks: 4
+
+# Amazon's own fee calculator. Works without a seller account ("Continue as guest"):
+# https://sell.amazon.com/blog/amazon-fba-for-beginners
+fees_url: https://sell.amazon.com/pricing/estimate

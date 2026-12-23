@@ -29,6 +29,7 @@ Three surfaces, all sign-in required:
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
   产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
   广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
+  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; step 1 is built.
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -58,7 +59,7 @@ python scripts/reset_password.py you@example.com    # forgotten password (asks t
 
 # Server
 docker compose up -d                    # nginx → gunicorn app + scheduler worker + Postgres 16 + redis
-alembic upgrade head                    # Postgres schema; head = 0024_acquisition
+alembic upgrade head                    # Postgres schema; head = 0025_discover
 ```
 
 There is **no configured linter/formatter**; match the surrounding style. `pytest` and
@@ -137,7 +138,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
 - **SQLite (default, zero-config):** `db.init_db` drops the retired SaaS-era tables and
   columns (`RETIRED_TABLES` / `RETIRED_COLUMNS`, rebuilding tables with Alembic batch
   ops), then `create_all`, then adds missing columns. Must run before the first insert.
-- **Postgres:** Alembic only (`migrations/versions/`, head `0024_acquisition`).
+- **Postgres:** Alembic only (`migrations/versions/`, head `0025_discover`).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
@@ -271,6 +272,16 @@ at night: stages follow from dates on every request. An offer above the product'
 product without one, is refused. The app never sends a message; the seller marks 已发送. Rules are in
 `tiktok_outreach.yaml`, which says which ones TikTok itself does not confirm.
 
+**发现新品** judges products the seller does not sell yet, for Amazon US. `disc_candidates.py` keeps the
+候选清单 (`disc_candidates`, not `acq_products`: an idea has no ASIN) and answers 利润和本金 with
+the maths of `acq_costs`, at the lower of the seller's price and the middle one of five similar
+prices they typed: 赚不到 (no room, or the limit pays for fewer than `min_clicks` ad clicks, our own
+rule), 还不知道 (names what is missing) or 可以继续查, which says nothing about demand, certificates or
+competition. `freight_cost` is paid before the first sale and `delivery_cost` on it, so the most that
+can be lost is units × (goods + freight) + one-off costs. No total score, no model call, no run
+record. Rules are in `discover.yaml`. Migration 0025 also made `disc_trend_points`, `disc_forecasts`
+and `disc_market_rows` for later steps; nothing writes them yet.
+
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
 after that only emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
@@ -301,9 +312,11 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
-邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪). Planned (no code yet): Amazon SP-API / TikTok Shop
-connectors (data comes in as uploads today), listing & margin-safe pricing, invoicing,
-选品 scoring, the "Experience Architecture", a setup wizard for keys, an action ledger.
+邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪);
+发现新品 step 1 (候选清单 + 利润和本金). Planned (no code yet): the other steps of 发现新品 (demand trends
+and forecast, ideas, certificates and brands, the Amazon market check, the test sale), Amazon
+SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
+invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.
 
 ## Conventions & gotchas
 

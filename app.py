@@ -65,6 +65,7 @@ from agent_team import (  # noqa: E402
     db,
     deliverables,
     delivery,
+    disc_candidates,
     file_pickup,
     fusion_attachments,
     fusion_runtime,
@@ -380,6 +381,7 @@ def _validate_industry_packs_or_exit():
         acq_actions.validate_packs()
         acq_listing.validate_pack()
         acq_outreach.validate_pack()
+        disc_candidates.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3966,7 +3968,8 @@ def today_pickup_check():
 # AI 获客 — 产品成本表 and what each product can afford to spend on winning an order
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
 # acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
-# acq_tiktok_engine), 邀请与样品跟进 (acq_outreach) and 本周行动 and 效果追踪 (acq_actions).
+# acq_tiktok_engine), 邀请与样品跟进 (acq_outreach), 本周行动 and 效果追踪 (acq_actions) and
+# 发现新品 (disc_candidates).
 # Figures only, no model and no run, except the two buttons that ask for a text.
 # ---------------------------------------------------------------------------
 def _json_dict():
@@ -4460,6 +4463,41 @@ def acquisition_undo(action_id):
         return err
     if not acq_actions.undo(company_id, action_id):
         return jsonify({"error": "这条记录不存在。"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/acquisition/discover")
+def acquisition_discover():
+    """发现新品: the 候选清单, each idea with whether it can make money and the most it can lose."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify(disc_candidates.payload(company_id))
+
+
+@app.route("/api/acquisition/discover", methods=["POST"])
+@app.route("/api/acquisition/discover/<int:candidate_id>", methods=["POST"])
+def acquisition_save_candidate(candidate_id=None):
+    """Add an idea to the 候选清单, or change one of the seller's own."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        candidate = disc_candidates.save(company_id, _json_dict(), candidate_id)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    if candidate is None:
+        return jsonify({"error": "候选清单里没有这个商品，请刷新页面。"}), 404
+    return jsonify({"ok": True, "candidate": candidate})
+
+
+@app.route("/api/acquisition/discover/<int:candidate_id>", methods=["DELETE"])
+def acquisition_delete_candidate(candidate_id):
+    company_id, err = _today_company()
+    if err:
+        return err
+    if not disc_candidates.delete(company_id, candidate_id):
+        return jsonify({"error": "候选清单里没有这个商品，请刷新页面。"}), 404
     return jsonify({"ok": True})
 
 

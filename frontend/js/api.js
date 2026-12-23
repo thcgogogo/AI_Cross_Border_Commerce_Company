@@ -221,6 +221,11 @@ export const moveAcqCreator = (id, values) => postJSON(acqOutreach(`/${id}`), va
 export const deleteAcqCreator = (id) => delJSON(acqOutreach(`/${id}`));
 export const decideAcqActions = (keys, decision) => postJSON("/api/acquisition/actions", { keys, decision });
 export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeURIComponent(id)}`);
+// 发现新品: {currency, min_clicks, candidates: [{…what was typed, check: {answer, reason, prices, stake}}]}.
+export const getDiscover = () => getJSON("/api/acquisition/discover");
+export const saveCandidate = (id, values) =>
+  postJSON(`/api/acquisition/discover${id ? "/" + encodeURIComponent(id) : ""}`, values);
+export const deleteCandidate = (id) => delJSON(`/api/acquisition/discover/${encodeURIComponent(id)}`);
 
 // ---- Fusion chat (sign-in required) ---------------------------------------------
 export const getFusionModels = () => getJSON("/api/fusion/models");

@@ -1252,3 +1252,122 @@ class AcqAction(Base):
     decided_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ===========================================================================
+# 发现新品 — finding new products worth selling, a part of 获客. Migration 0025 creates all
+# four tables at once: 候选清单 (disc_candidates, the only one written so far), 需求走势和预测
+# (disc_trend_points, disc_forecasts) and Amazon 市场检查 (disc_market_rows).
+# A candidate is not a product yet, so it has no ASIN and cannot live in acq_products.
+# ===========================================================================
+DISC_CANDIDATE = "candidate"       # on the 候选清单
+DISC_SOURCE_OWN = "own"            # the seller's own idea
+
+
+class DiscCandidate(Base):
+    """One product idea and what the seller knows about it. A NULL figure means "not filled
+    in": `disc_candidates` then says 还不知道 and names it. `freight_cost` is paid before the
+    first sale and `delivery_cost` only when something sells; together they are the
+    `shipping_cost` of 产品成本表. The `*_json` columns belong to later steps: the answers of
+    能不能卖, figures Amazon shows only on screen, and the plan of the test sale."""
+    __tablename__ = "disc_candidates"
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    platform = Column(String(16), nullable=False)       # an acquisition_packs/ key
+    country = Column(String(8), nullable=False)
+    source = Column(String(16), nullable=False, default=DISC_SOURCE_OWN)
+    state = Column(String(16), nullable=False, default=DISC_CANDIDATE)
+    name = Column(String(255), nullable=False)
+    branded = Column(Boolean, nullable=False)           # sold under the seller's own brand
+    words = Column(Text, nullable=True)                 # what buyers search for, one per line
+    currency = Column(String(8), nullable=False)
+    price = Column(Numeric(14, 2), nullable=True)
+    similar_prices = Column(Text, nullable=True)        # JSON list, read off Amazon by hand
+    product_cost = Column(Numeric(14, 2), nullable=True)
+    freight_cost = Column(Numeric(14, 2), nullable=True)
+    delivery_cost = Column(Numeric(14, 2), nullable=True)
+    fee_pct = Column(Numeric(6, 3), nullable=True)
+    keep_profit = Column(Numeric(14, 2), nullable=True)
+    refund_pct = Column(Numeric(6, 3), nullable=True)   # NULL = unknown, treated as 0
+    click_cost = Column(Numeric(14, 2), nullable=True)  # what one ad click may cost
+    first_batch = Column(Integer, nullable=True)        # units
+    one_off_cost = Column(Numeric(14, 2), nullable=True)
+    lead_weeks = Column(Integer, nullable=True)         # until the stock can be sold
+    product_id = Column(String(64), nullable=True)      # the ASIN, once it is listed
+    rules_json = Column(Text, nullable=True)
+    market_json = Column(Text, nullable=True)
+    test_json = Column(Text, nullable=True)
+    costs_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class DiscTrendPoint(Base):
+    """One week of one search word in a Google Trends file, on that file's own 0-100 scale.
+    A new file replaces all weeks of its word: two files are never on the same scale."""
+    __tablename__ = "disc_trend_points"
+    __table_args__ = (UniqueConstraint("company_id", "country", "property", "term", "week",
+                                       name="uq_disc_trend_point"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    country = Column(String(8), nullable=False)
+    property = Column(String(16), nullable=False)       # web search or Google Shopping
+    term = Column(String(255), nullable=False)
+    week = Column(Date, nullable=False)                 # its first day
+    value = Column(Integer, nullable=False)
+    digest = Column(String(64), nullable=True)          # the upload it came from
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class DiscForecast(Base):
+    """A forecast as it was shown, kept so that a later file can prove it right or wrong. The
+    level and its range are multiples of the level in `last_week`, which holds on any scale."""
+    __tablename__ = "disc_forecasts"
+    __table_args__ = (UniqueConstraint("company_id", "country", "property", "term",
+                                       "last_week", "target_week", name="uq_disc_forecast"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    country = Column(String(8), nullable=False)
+    property = Column(String(16), nullable=False)
+    term = Column(String(255), nullable=False)
+    last_week = Column(Date, nullable=False)            # the newest week it was made from
+    target_week = Column(Date, nullable=False)
+    label = Column(String(16), nullable=False)
+    method = Column(String(16), nullable=False)
+    level = Column(Numeric(10, 4), nullable=False)
+    low = Column(Numeric(10, 4), nullable=False)
+    high = Column(Numeric(10, 4), nullable=False)
+    tries = Column(Integer, nullable=False)
+    wins = Column(Integer, nullable=False)              # tries the seasonal way was closer
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class DiscMarketRow(Base):
+    """One line of an Amazon Opportunity Explorer file for a candidate: a product or a search
+    term of the niche (`kind`), with what Amazon counted over the past 360 days."""
+    __tablename__ = "disc_market_rows"
+    __table_args__ = (UniqueConstraint("company_id", "candidate_id", "kind", "row_key",
+                                       name="uq_disc_market_row"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    candidate_id = Column(Integer, ForeignKey("disc_candidates.id"), nullable=False, index=True)
+    kind = Column(String(16), nullable=False)
+    row_key = Column(String(64), nullable=False)
+    name = Column(String(512), nullable=False)          # product name or search term
+    product_id = Column(String(64), nullable=True)
+    brand = Column(String(255), nullable=True)
+    launched_on = Column(Date, nullable=True)
+    searches = Column(Integer, nullable=True)
+    clicks = Column(Integer, nullable=True)
+    click_share_pct = Column(Numeric(6, 3), nullable=True)
+    conversion_pct = Column(Numeric(6, 3), nullable=True)
+    price = Column(Numeric(14, 2), nullable=True)
+    currency = Column(String(8), nullable=True)
+    extra_json = Column(Text, nullable=True)
+    as_of = Column(Date, nullable=True)                 # "Last updated on" in the file
+    digest = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
