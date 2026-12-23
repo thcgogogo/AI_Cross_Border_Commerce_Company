@@ -5,21 +5,32 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 4 (active)
+## Version 5 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v4` |
-| Commit | `778c61ac13acc065ce31a8139541a509cfb2d913` |
-| Regression tests | 573 |
-| Approval | Bruce Tang, 2026-12-21 |
+| Version | `v5` |
+| Commit | `60c6bfe8481c8aaa25ab9f33577c35b662bc5d1a` |
+| Regression tests | 886 |
+| Approval | Bruce Tang, 2026-12-23 |
 
-Version 4 promotes daily operator step 1 (merged as PR #2): every finance
-engine dates each exception and records what its input files cover, with
-migration `0023_operator_items`. The pinned inventory adds 22 tests
-(`tests/test_coverage.py`). The only edit to an existing test moves the
-migration-head pin in `tests/test_migration_0020.py` from 0022 to 0023; no
-test was removed or skipped. The protected architecture is unchanged.
+Version 5 promotes everything merged since v4: the lasting items, the 今日 page
+and the 晨报, with their fixes (PRs #5, #8, #9 and #12), file pickup (#10), 退税
+deadlines (#11), and 获客 step 1 with migration `0024_acquisition` (#13). The
+pinned inventory adds 313 tests in 8 new modules. The only edit to an existing
+test moves the migration-head pin in `tests/test_migration_0020.py` from 0023 to
+0024; no test was removed or skipped. The protected architecture is unchanged.
+
+The reference now has the 今日 page, so it passes the daily operator months of
+the Company Lab that v4 failed. A change there has to hold that score; it no
+longer earns a gain for having the page.
+
+## Version 4 (archived)
+
+`archive/v4.json` records daily operator step 1 (PR #2): every finance engine
+dates each exception and records what its input files cover, with migration
+`0023_operator_items`. Its source commit is
+`778c61ac13acc065ce31a8139541a509cfb2d913` (573 tests).
 
 ## Version 3 (archived)
 

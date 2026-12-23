@@ -166,9 +166,11 @@ problem on the first day of the range, the day of a cut-off file), either
 answer is accepted.
 
 A revision without the morning page is scored on its old worklists, where each
-upload adds its rows again. Baseline `v4` therefore fails every case, and a
-candidate that passes all 18 is a measurable gain. The 0.90 confidence gate
-needs 35 passes, so use `--replicates 2`.
+upload adds its rows again. Baseline `v4` therefore failed every case, and a
+candidate that passed all 18 was a measurable gain (the 0.90 confidence gate
+needs 35 passes, so with `--replicates 2`). Baseline `v5` has the page and
+passes all 18, so the expected result is now a tie, and a new failure is a
+regression.
 
 **Findings (December 22, 2026).** The first runs passed 16 of 18 and found two
 defects. Both are fixed, and all 18 pass:
