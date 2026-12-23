@@ -115,7 +115,8 @@ def platform_packs():
 
 
 def sheet_pack():
-    pack = need(load_yaml("cost_sheet"), "cost_sheet", ("stale_days", "currencies", "columns"))
+    pack = need(load_yaml("cost_sheet"), "cost_sheet",
+                ("stale_days", "currencies", "columns", "signs", "whole_currencies"))
     unknown = set(pack["columns"]) - set(LABELS)
     if unknown:
         raise PackError(f"cost_sheet.yaml: unknown columns {sorted(unknown)}")
@@ -247,14 +248,19 @@ def clean(data, packs, sheet, *, from_file=False, saved=None):
 # ---------------------------------------------------------------------------
 # The limit
 # ---------------------------------------------------------------------------
+def other_costs(product, price):
+    """What one item sold at this price costs besides ads and commission."""
+    return (Decimal(product["product_cost"]) + Decimal(product["shipping_cost"])
+            + price * Decimal(product["fee_pct"]) / _HUNDRED)
+
+
 def _exact(product):
     """(state, figures) with exact Decimals. `product` maps field -> Decimal or None."""
     missing = [f for f in NEEDED if product.get(f) is None]
     if missing:
         return STATE_MISSING, {"missing": missing}
     price = Decimal(product["price"])
-    other = (Decimal(product["product_cost"]) + Decimal(product["shipping_cost"])
-             + price * Decimal(product["fee_pct"]) / _HUNDRED)
+    other = other_costs(product, price)
     kept = price * (1 - Decimal(product.get("refund_pct") or 0) / _HUNDRED) - other
     spend = kept - Decimal(product["keep_profit"])
     state = STATE_LOSS if kept <= 0 else STATE_NO_ROOM if spend < CENT else STATE_OK
@@ -279,6 +285,13 @@ def _up(value, step="0.01"):
 
 def _money(value):
     return float(value.quantize(CENT, ROUND_HALF_UP))
+
+
+def money_text(value, currency, sheet):
+    """An amount inside a sentence, written as the page writes amounts."""
+    step = Decimal(1) if currency in sheet["whole_currencies"] else CENT
+    sign = sheet["signs"].get(currency, currency + " ")
+    return f"{'-' if value < 0 else ''}{sign}{abs(value).quantize(step, ROUND_HALF_UP):,}"
 
 
 def limit(product):

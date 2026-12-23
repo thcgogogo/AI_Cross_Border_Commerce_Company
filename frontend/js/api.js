@@ -201,6 +201,10 @@ export const deleteAcqListing = (id) => delJSON(acqListing(id));
 export const draftAcqListing = (id) => postJSON(acqListing(id, "/draft"));
 export const saveAcqListingText = (id, text) => postJSON(acqListing(id, "/text"), text);
 export const putAcqListingLive = (id) => postJSON(acqListing(id, "/live"));
+export const getAcqCreators = () => getJSON("/api/acquisition/creators");
+export const importAcqCreators = (formData) => postForm("/api/acquisition/creators", formData);
+export const clearAcqCreators = () => delJSON("/api/acquisition/creators");
+export const saveAcqSamples = (values) => postJSON("/api/acquisition/creators/samples", values);
 export const decideAcqActions = (keys, decision) => postJSON("/api/acquisition/actions", { keys, decision });
 export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeURIComponent(id)}`);
 

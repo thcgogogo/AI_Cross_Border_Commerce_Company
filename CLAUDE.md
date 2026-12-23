@@ -27,8 +27,8 @@ Three surfaces, all sign-in required:
 
 - **获客** (`/acquisition`) — winning more customers for products the seller already sells,
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
-  产品成本表, each product's limit per order, 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and
-  广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
+  产品成本表, each product's limit per order, TikTok Shop 达人利润榜 and 佣金 + 广告上限, Amazon
+  流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -203,7 +203,7 @@ the conversion needed to break even and to keep the profit → 停投 / 降价 /
 currency or no room for ads gets a reason instead of verdicts. `acq_actions.py` recomputes
 all of it per request and stores only the seller's answers (`acq_actions`): 已做 keeps the
 figures of that moment in `baseline_json` and judges the term on later clicks only. 本周行动
-is the top five by money at stake, across ad verdicts and diagnoses. Brand words are in `profile_json["acquisition"]`. Thresholds
+is the top five by money at stake, across ad verdicts, diagnoses and creators. Brand words are in `profile_json["acquisition"]`. Thresholds
 and column names are in `amazon_ads.yaml`; the names are **provisional** until checked against
 a real export. Nothing here changes an ad.
 
@@ -238,11 +238,25 @@ kind `listing`, which counts as 已做 for the diagnoses in `acq_traffic_engine.
 
 **效果追踪** is recomputed like everything else (`outcome_json` stays empty): ads by profit per
 day on settled days after the change (`acq_amazon_engine.follow` / `outcome`; 单独投放 in the
-whole account, because its orders move to a new keyword), diagnoses by the figure the fix was
-meant to move (`acq_traffic_engine.AIMS`). It says what followed, never what caused it.
+whole account, because its orders move to a new keyword), diagnoses and creators by the figure
+the fix was meant to move (`AIMS` in `acq_traffic_engine` and `acq_tiktok_engine`; 暂停 is not
+followed). It says what followed, never what caused it.
 
-Migration 0024 also creates `acq_creator_orders` and `acq_creators` for the next steps
-(达人利润榜, 邀请与样品跟进); nothing writes them yet.
+**达人利润榜** (TikTok Shop) ranks creators by what the seller keeps. `acq_imports.py` reads the
+affiliate order export into `acq_creator_orders` (one row per order and SKU, no buyer data):
+the line that is further along wins (`_progress`: final status, more refunded, commission
+known), so files overlap and arrive in any order. A cancelled order costs nothing, a refunded
+one its full cost, and an unknown status word waits and is named on the page.
+`acq_tiktok_engine.py` is pure: profit per creator → 加大合作 / 降佣金 / 查退款 / 暂停, or 观察 when
+the refunds may be chance, or 数据不足 under 10 settled orders. `acq_creators.py` joins orders of
+the last 90 days, cost sheet, samples (`acq_creators`, a total the seller enters) and answers:
+after 已做 only later orders and samples are judged (after 降佣金, orders from 30 days later).
+Samples "without an order" are judged only when a file reaches past them. A creator who also
+sells a product without costs gets no profit. `fill_share` turns a product's total sales into
+the creator share for 佣金 + 广告上限. No ad cost per creator exists, so every profit says
+未含广告费. Rules are in `tiktok_orders.yaml`; its column names are provisional too.
+
+`acq_creators` also has the columns the next step (邀请与样品跟进) needs; nothing writes those yet.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
@@ -273,8 +287,8 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
-product scoring); domestic-model mode; 获客 steps 1-4 (costs, limits, 佣金 + 广告上限, Amazon
-流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪). Planned (no code yet): Amazon SP-API / TikTok Shop
+product scoring); domestic-model mode; 获客 steps 1-5 (costs, limits, TikTok Shop 达人利润榜 and
+佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪). Planned (no code yet): Amazon SP-API / TikTok Shop
 connectors (data comes in as uploads today), listing & margin-safe pricing, invoicing,
 选品 scoring, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

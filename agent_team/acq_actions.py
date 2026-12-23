@@ -1,18 +1,18 @@
 """
-acq_actions.py — AI 获客: 广告词清理 and 流失诊断 as pages, 本周行动, 效果追踪, and what the
-seller did with each suggestion (design doc: "AI 获客: design of the first six features",
-steps 2 to 4).
+acq_actions.py — AI 获客: 广告词清理, 流失诊断 and 达人利润榜 as pages, 本周行动, 效果追踪, and
+what the seller did with each suggestion (design doc: "AI 获客: design of the first six
+features", steps 2 to 5).
 
 Suggestions are worked out from the stored reports and the cost sheet on every request, so a
 changed cost or a new file updates them all at once. Only the seller's answer is stored, one
 `acq_actions` row each:
 
-  * 已做    the change was made in Amazon today. The figures of that moment are kept as the
-            starting point for 效果追踪, and only later days are judged from then on.
+  * 已做    the change was made on the platform today. The figures of that moment are kept as
+            the starting point for 效果追踪, and only later days are judged from then on.
   * 不做    not suggested again, unless the verdict changes (a diagnosis: see acq_diagnosis).
   * 稍后    hidden for a week.
 
-Nothing here changes an ad: the seller makes every change in Amazon.
+Nothing here changes an ad or a commission: the seller makes every change on the platform.
 """
 import hashlib
 import io
@@ -24,10 +24,11 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from . import acq_amazon_engine as engine
-from . import acq_costs, acq_diagnosis, acq_imports, metrics_store, operator_items
+from . import acq_costs, acq_creators, acq_diagnosis, acq_imports, metrics_store, operator_items
+from . import acq_tiktok_engine as tiktok
 from . import acq_traffic_engine as traffic
 from .acq_costs import ProductError
-from .acq_imports import AMAZON, SOURCE_ADS, SOURCE_PRODUCTS
+from .acq_imports import AMAZON, SOURCE_ADS, SOURCE_PRODUCTS, TIKTOK
 from .db import session_scope
 from .models import (ACQ_ACTION_DECLINED, ACQ_ACTION_DONE, ACQ_ACTION_LATER, ACQ_DRAFT_OPEN,
                      ACQ_DRAFT_USED, AcqAction, AcqDraft, AcqSearchTerm)
@@ -35,6 +36,8 @@ from .models import (ACQ_ACTION_DECLINED, ACQ_ACTION_DONE, ACQ_ACTION_LATER, ACQ
 DECISIONS = {ACQ_ACTION_DONE: "已做", ACQ_ACTION_DECLINED: "不做", ACQ_ACTION_LATER: "稍后"}
 MAX_WATCH = 100            # terms under 观察 on the page; the download has them all
 MAX_OTHERS = 10            # products outside the cost sheet the page names
+MAX_CREATORS = 100         # creators on the page, and MAX_FEW with too few orders to judge
+MAX_FEW = 50
 HOLD = {traffic.NO_STOCK: "缺货，先补货", traffic.BUY_BUTTON: "先拿回购买按钮"}
 # What the traffic reports can follow: the fixes, and a new listing going live.
 FOLLOWED = {**traffic.FIXES, traffic.LISTING: "新文案"}
@@ -84,7 +87,7 @@ def _reports(company_id, rules):
     return ads, adverts
 
 
-def _answers(company_id, kinds):
+def _answers(company_id, kinds, platform=AMAZON):
     """The seller's stored answers to suggestions of these kinds, newest first."""
     with session_scope() as session:
         return [{"id": a.id, "key": a.action_key, "state": a.state, "kind": a.kind,
@@ -92,13 +95,17 @@ def _answers(company_id, kinds):
                  "baseline": json.loads(a.baseline_json or "{}"),
                  **json.loads(a.suggestion_json)}
                 for a in session.query(AcqAction)
-                .filter(AcqAction.company_id == company_id, AcqAction.platform == AMAZON,
+                .filter(AcqAction.company_id == company_id, AcqAction.platform == platform,
                         AcqAction.kind.in_(kinds))
                 .order_by(AcqAction.decided_at.desc(), AcqAction.id.desc())]
 
 
 def _diagnose(company_id):
     return acq_diagnosis.judge(company_id, _answers(company_id, FOLLOWED))
+
+
+def _creators(company_id):
+    return acq_creators.judge(company_id, _answers(company_id, tiktok.FIXES, TIKTOK))
 
 
 def _judge(company_id):
@@ -275,64 +282,153 @@ def diagnosis(company_id):
     }
 
 
+def _creator(item, board):
+    """One creator of 达人利润榜 for the pages."""
+    units, start = item["units"], item["answered"]
+    profit, fix = item.get("profit"), item["verdict"] in tiktok.FIXES
+    if not units and not item["samples"]:
+        profit = None                      # nothing settled and nothing sent: no result yet
+    since = max(d for d in (board["from"], start) if d) if board["from"] else None
+    return {
+        "type": "creator", "key": item["action_key"], "verdict": item["verdict"], "fix": fix,
+        "label": tiktok.VERDICTS.get(item["verdict"], "没有判断"), "creator": item["creator"],
+        "why": item["why"], "how": item["how"], "stake": _float(item["stake"]),
+        "hold": HOLD[traffic.NO_STOCK] if item["verdict"] == tiktok.MORE and item["sold_out"]
+        else None,
+        "rate": _float(item["rate"]), "currency": item["currency"],
+        "from": since and since.isoformat(), "to": board["last"] and board["last"].isoformat(),
+        "product": {"product_id": item["product_id"], "name": item["product"],
+                    "count": item["products"]},
+        "sales": _float(item["sales"]), "orders": item["orders"], "units": units,
+        "refunded": item["refunded"], "commission": _float(item["commission"]),
+        "commission_pct": _percent(item["commission"] / item["revenue"]) if item["revenue"]
+        else None,
+        "samples": item["samples"], "sample_cost": _float(item.get("sample_cost")),
+        "profit": _float(profit), "each": _float(profit / units) if profit and units else None,
+        "keep": _float(item["target"] / units) if units and profit is not None else None,
+        "cost": _float((item["costs"] + item["refund_cost"]) / units)
+        if units and profit is not None else None,
+        "pending": item["pending"], "pending_sales": _float(item["pending_sales"]),
+        "reason": item["reason"], "lacking": item["lacking"], "guessed": item["guessed"],
+        "costs_age_days": item["costs_age_days"], "costs_stale": item["costs_stale"],
+        "samples_age_days": item["samples_age_days"],
+        "samples_stale": item["samples_age_days"] > board["rules"]["judge_days"],
+        "answer": item["answer"] and {"id": item["answer"]["id"],
+                                      "label": DECISIONS[item["answer"]["state"]]},
+    }
+
+
+def _ranked(board):
+    """Creators by what the seller keeps, then those without a profit by their sales."""
+    rough = actions_pack()["rough_usd"]
+    return sorted(board["creators"], key=lambda c: (
+        "profit" not in c, -float(c.get("profit", c["sales"])) * rough[c["currency"]],
+        c["creator"], c["currency"]))
+
+
+def creators(company_id):
+    """Everything 达人利润榜 shows."""
+    board, pack = _creators(company_id), actions_pack()
+    ranked, few = [], []
+    for c in _ranked(board):
+        small = c["orders"] < board["rules"]["min_orders"] and c["verdict"] not in tiktok.FIXES
+        (few if small else ranked).append(c)
+    recent = (board["today"] - timedelta(days=pack["handled_days"])).isoformat()
+    return {
+        "creators": [_creator(c, board) for c in ranked[:MAX_CREATORS]],
+        "few": [_creator(c, board) for c in few[:MAX_FEW]],
+        "more": max(len(ranked) - MAX_CREATORS, 0), "few_count": len(few),
+        "from": board["from"] and board["from"].isoformat(),
+        "to": board["last"] and board["last"].isoformat(),
+        "age_days": board["age_days"], "stale": board["stale"], "unknown": board["unknown"],
+        "min_orders": board["rules"]["min_orders"], "judge_days": board["rules"]["judge_days"],
+        "handled": [{"id": a["id"], "label": DECISIONS[a["state"]],
+                     "verdict": tiktok.FIXES[a["kind"]], "creator": a["place"][0],
+                     "rate": a["rate"] if a["kind"] == tiktok.CUT else None,
+                     "decided_on": a["decided_on"],
+                     "snooze_until": a["snooze_until"] and a["snooze_until"].isoformat()}
+                    for a in board["answers"] if a["decided_on"] >= recent],
+        "shares": {str(pk): {"sales": _float(s["sales"]), "from": s["from"].isoformat(),
+                             "to": s["to"].isoformat(),
+                             "commission_pct": s["commission_pct"] and round(
+                                 float(s["commission_pct"]), 1)}
+                   for pk, s in board["shares"].items()},
+    }
+
+
 def overview(company_id):
     """总览: 本周行动 and 效果追踪."""
     ads, flow, pack = _judge(company_id), _diagnose(company_id), actions_pack()
-    return {"actions": _weekly(ads, flow, pack), "results": _results(ads, flow, pack)}
+    board = _creators(company_id)
+    return {"actions": _weekly(ads, flow, board, pack),
+            "results": _results(ads, flow, board, pack)}
 
 
-def _weekly(ads, flow, pack):
-    """本周行动: the few open suggestions with the most money at stake. Old data gives none,
-    and nothing asks for more ads on a product that cannot sell."""
+def _weekly(ads, flow, board, pack):
+    """本周行动: the few open suggestions with the most money at stake, on every platform.
+    Old data gives none, and nothing asks for more of a product that cannot sell."""
     fresh = [t for t in _open(ads) if not ads["markets"][t["key"][:2]]["stale"]
              and not _held(t, flow["hold"])]
     waiting = [(t, _term(t, ads["markets"], flow["hold"])) for t in fresh]
     if not flow["stale"]:
         waiting += [(p, _product(p, flow)) for p in flow["products"]
                     if p["diagnosis"] and p["stake"] and not p["answer"]]
+    if not board["stale"]:
+        shown = [(c, _creator(c, board)) for c in board["creators"]
+                 if c["verdict"] in tiktok.FIXES and c["stake"] and not c["answer"]]
+        waiting += [(c, page) for c, page in shown if not page["hold"]]
     waiting.sort(key=lambda w: (-float(w[0]["stake"]) * pack["rough_usd"][w[0]["currency"]],
                                 w[0]["action_key"]))
-    ages = [m["stale"] for m in ads["markets"].values()] + ([flow["stale"]] if flow["now"] else [])
+    ages = ([m["stale"] for m in ads["markets"].values()]
+            + ([flow["stale"]] if flow["now"] else []) + ([board["stale"]] if board["last"] else []))
     return {"items": [shown for _s, shown in waiting[:pack["top"]]],
             "more": max(len(waiting) - pack["top"], 0),
             "has_data": bool(ages), "stale": bool(ages) and all(ages)}
 
 
-def _results(ads, flow, pack):
+def _results(ads, flow, board, pack):
     """效果追踪: what followed each change the seller marked 已做, newest first."""
     since, out = (ads["today"] - timedelta(days=pack["handled_days"])).isoformat(), []
     names = {p["product_id"]: p["name"] for p in flow["products"]}
-    results = {**ads["results"], **flow["results"]}
-    for a in ads["answers"] + flow["answers"]:
+    results = {**ads["results"], **flow["results"], **board["results"]}
+    for a in ads["answers"] + flow["answers"] + board["answers"]:
         found = results.get(a["id"])
         if not found or a["decided_on"] < since:
             continue
-        term = a["kind"] in engine.VERDICTS
+        term, creator = a["kind"] in engine.VERDICTS, a["kind"] in tiktok.FIXES
         aim = found.get("aim", "profit")
+        show = _percent if aim in ("conversion", "commission", "refunds") else _float
         out.append({
             "id": a["id"], "decided_on": a["decided_on"], "currency": a["currency"],
             "follow_days": ads["rules"]["follow_days"],
-            "label": engine.VERDICTS[a["kind"]] if term else FOLLOWED[a["kind"]],
-            "title": a["place"][4] if term else names.get(a["place"][0], a["subject"]),
-            "where": f"{a['place'][2]} › {a['place'][3]}" if term else a["place"][0],
+            "label": engine.VERDICTS[a["kind"]] if term else tiktok.FIXES[a["kind"]] if creator
+            else FOLLOWED[a["kind"]],
+            "title": a["place"][4] if term else f"@{a['subject']}" if creator
+            else names.get(a["place"][0], a["subject"]),
+            "where": f"{a['place'][2]} › {a['place'][3]}" if term else "TikTok Shop 达人"
+            if creator else a["place"][0],
             "state": found["state"], "state_label": engine.RESULTS[found["state"]], "aim": aim,
-            "before": _percent(found["before"]) if aim == "conversion" else _float(found["before"]),
-            "after": _percent(found["after"]) if aim == "conversion" else _float(found["after"]),
+            "before": show(found["before"]), "after": show(found["after"]),
+            "note": _follow_note(a["kind"], found, board["rules"]) if creator else "",
             # A term that was stopped and still gets clicks was probably not blocked.
             "still_clicks": found["clicks"] if a["kind"] == engine.STOP
             and found["state"] in (engine.UNCLEAR, engine.WORSE) else 0})
     return sorted(out, key=lambda r: (r["decided_on"], r["id"]), reverse=True)
 
 
+def _follow_note(kind, found, rules):
+    """Why there is nothing to compare yet after a change to a creator, "" when there is."""
+    if found["state"] != tiktok.WAITING:
+        return "" if found["before"] is not None else "这些订单都退款了，没有佣金可以对比。"
+    if kind == tiktok.MORE:
+        return f"之后的订单还不满 {rules['follow_days']} 天，请继续每周上传联盟订单。"
+    later = f"新佣金 {rules['rate_wait_days']} 天后才生效。" if kind == tiktok.CUT else ""
+    return f"{later}之后已结算的订单还不满 {rules['min_orders']} 个，请继续每周上传联盟订单。"
+
+
 def export_xlsx(company_id):
     """Every judged term as a table to work through in Amazon."""
-    from openpyxl import Workbook
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-    from openpyxl.styles import Font
     result = _judge(company_id)
-    book = Workbook()
-    page = book.active
-    page.title = "广告词清理"
     head = ("判断", "搜索词", "怎么改", "建议出价", "币种", "国家", "广告活动", "广告组", "匹配",
             "商品", "ASIN", "点击", "花费", "订单", "平均点击价格", "广告后利润", "原因", "处理")
     rows = [(engine.VERDICTS[t["verdict"]], t["term"], t["how"], _float(t["bid"]), t["currency"],
@@ -341,16 +437,44 @@ def export_xlsx(company_id):
              _float(t["cpc"]), _float(t["profit"]), t["why"],
              DECISIONS[t["answer"]["state"]] if t["answer"] else "")
             for t in result["terms"]]
+    return _workbook("广告词清理", head, rows, dict(zip("ABCGHQ", (10, 32, 30, 26, 22, 60))))
+
+
+def export_creators_xlsx(company_id):
+    """Every creator of 达人利润榜, also the ones the page has no room for."""
+    board = _creators(company_id)
+    head = ("判断", "达人", "怎么做", "币种", "商品", "商品 ID", "已结算订单", "件数", "退款件数",
+            "销售额", "佣金", "佣金比例（%）", "样品", "样品成本", "利润（未含广告费）",
+            "平均每件利润", "待结算订单", "原因", "处理")
+    rows = [(c["label"], c["creator"], c["how"], c["currency"], c["product"]["name"],
+             c["product"]["product_id"], c["orders"], c["units"], c["refunded"], c["sales"],
+             c["commission"], c["commission_pct"], c["samples"], c["sample_cost"], c["profit"],
+             c["each"], c["pending"],
+             c["why"] or f"{'币种不同' if c['reason'] == tiktok.OTHER_CURRENCY else '还没填好成本'}："
+                         f"{'、'.join(c['lacking'])}",
+             c["answer"]["label"] if c["answer"] else "")
+            for c in (_creator(item, board) for item in _ranked(board))]
+    return _workbook("达人利润榜", head, rows, dict(zip("ABCEFR", (10, 24, 44, 24, 22, 60))))
+
+
+def _workbook(title, head, rows, widths):
+    """One table as an .xlsx file."""
+    from openpyxl import Workbook
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    from openpyxl.styles import Font
+    book = Workbook()
+    page = book.active
+    page.title = title
     for line, values in enumerate((head, *rows), start=1):
         for at, value in enumerate(values, start=1):
             if isinstance(value, str):
                 value = ILLEGAL_CHARACTERS_RE.sub("", value)
             cell = page.cell(row=line, column=at, value=value)
             if isinstance(value, str):
-                cell.data_type = "s"          # shoppers write the terms: never a formula
+                cell.data_type = "s"          # others write terms and names: never a formula
             if line == 1:
                 cell.font = Font(bold=True)
-    for column, width in zip("ABCGHQ", (10, 32, 30, 26, 22, 60)):
+    for column, width in widths.items():
         page.column_dimensions[column].width = width
     page.freeze_panes = "C2"
     out = io.BytesIO()
@@ -367,25 +491,27 @@ def decide(company_id, keys, decision):
     if decision not in DECISIONS:
         raise ProductError("请选择：已做、不做或稍后。")
     if not isinstance(keys, list) or not keys or len(keys) > MAX_KEYS:
-        raise ProductError("请选择要处理的搜索词。")
+        raise ProductError("请选择要处理的建议。")
     wanted, now = {k for k in keys if isinstance(k, str)}, datetime.utcnow()
-    ads, flow = _judge(company_id), _diagnose(company_id)
+    ads, flow, board = _judge(company_id), _diagnose(company_id), _creators(company_id)
     found = [_term_record(t, ads["markets"]) for t in ads["terms"]
              if t["action_key"] in wanted and t["verdict"] != engine.WATCH]
     found += [_product_record(p, flow) for p in flow["products"]
               if p["diagnosis"] in traffic.FIXES and p["action_key"] in wanted]
+    found += [_creator_record(c, board) for c in board["creators"]
+              if c["verdict"] in tiktok.FIXES and c["action_key"] in wanted]
     if not found:
         raise ProductError("这条建议已经变了，请刷新页面再看。", 409)
     later = ads["today"] + timedelta(days=actions_pack()["snooze_days"])
     try:
         with session_scope() as session:
             saved = {a.action_key: a for a in session.query(AcqAction).filter_by(
-                company_id=company_id, platform=AMAZON)}
+                company_id=company_id)}
             for r in found:
                 action = saved.get(r["key"])
                 if action is None:
-                    action = AcqAction(company_id=company_id, platform=AMAZON, created_at=now,
-                                       action_key=r["key"], kind=r["kind"])
+                    action = AcqAction(company_id=company_id, created_at=now, kind=r["kind"],
+                                       platform=r.get("platform", AMAZON), action_key=r["key"])
                     session.add(action)
                 action.product_id, action.currency = r["product_id"], r["currency"]
                 action.subject, action.state = r["subject"][:512], decision
@@ -432,6 +558,22 @@ def _product_record(item, flow):
                      "from": flow["now"][0].isoformat(), "to": flow["now"][1].isoformat()}}
 
 
+def _creator_record(item, board):
+    """What is stored with an answer about a creator. The samples counted so far belong to
+    the orders so far; later verdicts count only new ones."""
+    first = max(d for d in (board["from"], item["answered"]) if d) if board["from"] else None
+    return {
+        "platform": TIKTOK, "key": item["action_key"], "kind": item["verdict"],
+        "stake": item["stake"], "product_id": item["product_id"] or None,
+        "subject": item["creator"], "currency": item["currency"],
+        "suggestion": {"place": [item["creator"], item["currency"]], "rate": _float(item["rate"])},
+        "baseline": {
+            **{f: item[f] for f in ("orders", "units", "refunded", "placed")},
+            **{f: _float(item[f]) for f in ("sales", "revenue", "commission", "profit")},
+            "samples": item["samples_total"],
+            "days": (board["last"] - first).days + 1 if first else 0}}
+
+
 def listing_action(company_id, product, draft_id):
     """The row that says a new listing went live today, for 效果追踪. It starts from the newest
     traffic report; without one, from a report uploaded later (acq_diagnosis)."""
@@ -453,7 +595,7 @@ def undo(company_id, action_id):
     was not live after all is a draft again."""
     with session_scope() as session:
         action = session.query(AcqAction).filter_by(
-            company_id=company_id, id=action_id, platform=AMAZON).one_or_none()
+            company_id=company_id, id=action_id).one_or_none()
         if action is None:
             return False
         if action.kind == traffic.LISTING:
