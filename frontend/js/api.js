@@ -174,6 +174,17 @@ export const getTodayPickup = () => getJSON("/api/today/pickup");
 export const saveTodayPickup = (enabled) => postJSON("/api/today/pickup", { enabled });
 export const checkTodayPickup = () => postJSON("/api/today/pickup/check");
 
+// ---- 获客 (product costs, and the most each product can spend to win an order) --------
+// {platforms, currencies, stale_days, products: [{…costs, limit, tiktok}]}.
+export const getAcquisition = () => getJSON("/api/acquisition");
+export const saveAcqProduct = (id, product) =>
+  postJSON(`/api/acquisition/products${id ? "/" + encodeURIComponent(id) : ""}`, product);
+export const deleteAcqProduct = (id) =>
+  delJSON(`/api/acquisition/products/${encodeURIComponent(id)}`);
+export const saveAcqTiktok = (id, values) =>
+  postJSON(`/api/acquisition/products/${encodeURIComponent(id)}/tiktok`, values);
+export const importAcqProducts = (formData) => postForm("/api/acquisition/products/import", formData);
+
 // ---- Fusion chat (sign-in required) ---------------------------------------------
 export const getFusionModels = () => getJSON("/api/fusion/models");
 export const fusionChat = (payload) => postJSON("/api/fusion/chat", payload);

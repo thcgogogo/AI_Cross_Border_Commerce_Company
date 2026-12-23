@@ -10,7 +10,7 @@ computer or server and brings their own model API keys. There are no plans, pric
 balances or quotas anywhere: every feature is on for every account, and model costs
 are paid directly by the seller's keys (each run records its cost at catalog prices).
 
-Two surfaces, both sign-in required:
+Three surfaces, all sign-in required:
 
 - **Fusion** (`/fusion`) — a multi-turn, multi-model chat: one question fans out to
   several models and one fused answer is reconciled from them. Conversations are
@@ -24,6 +24,10 @@ Two surfaces, both sign-in required:
   page, **数据分析+报告生成**; the **跨境财务** hub (对账, 应收账款+催收, 三流合一, 发票审核,
   退税, 无票免税, and its lead tab **现金位置/资金跑道**); and the daily **跨境市场情报** report
   (`/markets`).
+
+- **获客** (`/acquisition`) — winning more customers for products the seller already sells,
+  one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
+  产品成本表, each product's limit per order, and 佣金 + 广告上限 (see "AI 获客").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -53,7 +57,7 @@ python scripts/reset_password.py you@example.com    # forgotten password (asks t
 
 # Server
 docker compose up -d                    # nginx → gunicorn app + scheduler worker + Postgres 16 + redis
-alembic upgrade head                    # Postgres schema; head = 0023_operator_items
+alembic upgrade head                    # Postgres schema; head = 0024_acquisition
 ```
 
 There is **no configured linter/formatter**; match the surrounding style. `pytest` and
@@ -62,10 +66,11 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
 ## Architecture
 
 ### The two big files
-- **`app.py`** (~4900 lines, ~127 routes) — the whole Flask web layer: SPA page routes,
+- **`app.py`** (~5700 lines, ~150 routes) — the whole Flask web layer: SPA page routes,
   the `/api/*` JSON API (auth, runs + `/api/status`, `/api/company-brain/*`,
   `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
-  `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`), the help pages and
+  `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`,
+  `/api/acquisition*`), the help pages and
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
@@ -131,7 +136,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
 - **SQLite (default, zero-config):** `db.init_db` drops the retired SaaS-era tables and
   columns (`RETIRED_TABLES` / `RETIRED_COLUMNS`, rebuilding tables with Alembic batch
   ops), then `create_all`, then adds missing columns. Must run before the first insert.
-- **Postgres:** Alembic only (`migrations/versions/`, head `0023_operator_items`).
+- **Postgres:** Alembic only (`migrations/versions/`, head `0024_acquisition`).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
@@ -176,6 +181,18 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   The Company Lab scores the items and the page over simulated 30-day months
   (`improvement/simulator/month.py`, `lab.py run --scope operator`; see `improvement/LAB.md`).
 
+### AI 获客
+`acq_costs.py` owns the 产品成本表 (`acq_products`: one row per company, platform, product ID
+and SKU) and the maths every later 获客 feature uses: `limit` (the most a product can spend
+to win one order: price after refunds, minus every cost, minus the profit to keep) and
+`tiktok` (that limit split between creator commission and GMV Max ads; `ad_share` is the
+exact figure). A missing cost gives no limit, never a guess; ceilings round down and return
+targets round up. Input is read strictly and a file is all or nothing. Platform names, ID
+formats and column names are in `acquisition_packs/*.yaml`, checked at boot. Synchronous, no
+model call, no run record. Migration 0024 also creates `acq_search_terms`, `acq_traffic`,
+`acq_creator_orders`, `acq_creators`, `acq_drafts` and `acq_actions` for the next steps
+(广告词清理, 流失诊断, Listing 改进, 达人利润榜, 邀请与样品跟进); nothing writes them yet.
+
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
 after that only emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
@@ -205,7 +222,7 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
-product scoring); domestic-model mode. Planned (no code yet): Amazon SP-API / TikTok Shop
+product scoring); domestic-model mode; 获客 step 1 (costs, limits, 佣金 + 广告上限). Planned (no code yet): Amazon SP-API / TikTok Shop
 connectors (data comes in as uploads today), listing & margin-safe pricing, invoicing,
 选品 scoring, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

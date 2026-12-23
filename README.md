@@ -146,8 +146,9 @@ is supported today via `templates_platforms/amazon`).
 
 **Shipped:** the Fusion council (chat, file/vision input, web search, agent mode,
 personas), the deterministic finance engines (对账 / AR+催收 / 三流合一 / 退税 / 发票审核 /
-无票免税 / 现金位置 / 市场情报), the report team + company brain, scheduled delivery, and
-China/domestic mode.
+无票免税 / 现金位置 / 市场情报), the report team + company brain, scheduled delivery, the
+first step of 获客 (`/acquisition`: product costs, the most each product can spend to win an
+order, and TikTok Shop commission + ad limits), and China/domestic mode.
 
 **Roadmap** (in build order):
 
