@@ -10,6 +10,7 @@
 // drawn again, so typed text is never lost.
 // ===========================================================================
 import * as api from "../api.js";
+import { copyFrom } from "../clipboard.js";
 import { esc } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
 import { day, money } from "./acquisition_ads.js";
@@ -131,20 +132,6 @@ function workHTML(w) {
 }
 
 // ---------------------------------------------------------------------------
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch (e) {                       // no clipboard on a plain http address
-    const box = Object.assign(document.createElement("textarea"), { value: text });
-    document.body.append(box);
-    box.select();
-    const done = document.execCommand("copy");
-    box.remove();
-    return done;
-  }
-}
-
 // `product` is opened first when the seller has it; `onLive` runs after 已上线.
 export function listingCard({ product, onLive }) {
   const el = Object.assign(document.createElement("section"), { className: "card acq-listing" });
@@ -265,9 +252,7 @@ export function listingCard({ product, onLive }) {
     const id = pick.value;
     const act = button.dataset.do;
     if (act === "copy") {
-      const done = await copyText(button.closest(".acq-line").querySelector("textarea").value);
-      button.textContent = done ? "已复制" : "请手动复制";
-      setTimeout(() => { button.textContent = "复制"; }, 1500);
+      await copyFrom(button, button.closest(".acq-line").querySelector("textarea").value);
     } else if (act === "save-text") {
       const next = await run(button, () => api.saveAcqListingText(id, typed()));
       if (next) { show(next); say("已保存。", true); }

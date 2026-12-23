@@ -27,8 +27,8 @@ Three surfaces, all sign-in required:
 
 - **获客** (`/acquisition`) — winning more customers for products the seller already sells,
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
-  产品成本表, each product's limit per order, TikTok Shop 达人利润榜 and 佣金 + 广告上限, Amazon
-  流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
+  产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
+  广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -222,7 +222,7 @@ that is 缺货 or 丢了购买按钮 gets no 加价 / 单独投放 in 本周行�
 
 **Listing 改进** (Amazon) is the first part of 获客 that calls a model, and only after a click.
 `acq_listing.py` keeps one `acq_drafts` row per round of work (`saved` → `writing` → `draft` →
-`used`): the current text, product facts, other brands and pasted reviews in `facts_json`, the
+`used`; `acq_drafts.py` owns the states, the claim of a row for one run and the cost): the current text, product facts, other brands and pasted reviews in `facts_json`, the
 model's draft in `body`, the seller's in `edited_body`, all encrypted when the install has keys.
 Saving is free and checks the current text; `begin` claims the row for one run and `write`
 drafts in a background thread. `acq_writer.py` is the only caller of a model
@@ -256,7 +256,20 @@ sells a product without costs gets no profit. `fill_share` turns a product's tot
 the creator share for 佣金 + 广告上限. No ad cost per creator exists, so every profit says
 未含广告费. Rules are in `tiktok_orders.yaml`; its column names are provisional too.
 
-`acq_creators` also has the columns the next step (邀请与样品跟进) needs; nothing writes those yet.
+**邀请与样品跟进** (TikTok Shop) says who to write to today. `acq_outreach_engine.py` is pure:
+`follow` (no reply after 3 days → one reminder → closed 3 days later; a sample without a video
+after 14 days → check-in, after 30 → 样品落空), `first_post` (an order from a video or live first
+seen after the invitation or sample shows that something was posted; no file lists videos),
+`quota` (distinct new creators written to since Sunday's refresh; the seller enters the limit,
+`invite_quota` in `profile_json["acquisition"]`) and `check`, which holds a message to the
+product facts, the offered commission and the sample offer. `acq_outreach.py` stores it without
+any new column: an `invite` row of `acq_drafts` per round (its `facts_json` is the offer),
+`reminder` / `checkin` rows when due, and one `facts` row per product. `acq_creators` is shared:
+`product_id`, `currency`, `samples` and `updated_at` belong to the sample total of 达人利润榜, where
+a sample costs from the day it is entered, so 样品落空 never adds it again. Nothing is written
+at night: stages follow from dates on every request. An offer above the product's limit, or for a
+product without one, is refused. The app never sends a message; the seller marks 已发送. Rules are in
+`tiktok_outreach.yaml`, which says which ones TikTok itself does not confirm.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
@@ -287,8 +300,8 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
-product scoring); domestic-model mode; 获客 steps 1-5 (costs, limits, TikTok Shop 达人利润榜 and
-佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪). Planned (no code yet): Amazon SP-API / TikTok Shop
+product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
+邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪). Planned (no code yet): Amazon SP-API / TikTok Shop
 connectors (data comes in as uploads today), listing & margin-safe pricing, invoicing,
 选品 scoring, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

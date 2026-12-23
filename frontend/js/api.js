@@ -205,6 +205,20 @@ export const getAcqCreators = () => getJSON("/api/acquisition/creators");
 export const importAcqCreators = (formData) => postForm("/api/acquisition/creators", formData);
 export const clearAcqCreators = () => delJSON("/api/acquisition/creators");
 export const saveAcqSamples = (values) => postJSON("/api/acquisition/creators/samples", values);
+// 邀请与样品跟进: {today, waiting, over, quota, products, languages, rules, active}. Every change
+// returns the card as it is afterwards.
+const acqOutreach = (part = "") => `/api/acquisition/outreach${part}`;
+export const getAcqOutreach = () => getJSON(acqOutreach());
+export const getAcqOutreachState = () => getJSON(acqOutreach("/state"));
+export const addAcqOutreach = (values) => postJSON(acqOutreach(), values);
+export const saveAcqFacts = (values) => postJSON(acqOutreach("/facts"), values);
+export const saveAcqQuota = (quota) => postJSON(acqOutreach("/quota"), { quota });
+export const draftAcqMessage = (id) => postJSON(acqOutreach(`/${id}/draft`));
+export const saveAcqMessage = (id, text) => postJSON(acqOutreach(`/${id}/text`), { text });
+export const markAcqSent = (id) => postJSON(acqOutreach(`/${id}/sent`));
+export const unmarkAcqSent = (id) => delJSON(acqOutreach(`/${id}/sent`));
+export const moveAcqCreator = (id, values) => postJSON(acqOutreach(`/${id}`), values);
+export const deleteAcqCreator = (id) => delJSON(acqOutreach(`/${id}`));
 export const decideAcqActions = (keys, decision) => postJSON("/api/acquisition/actions", { keys, decision });
 export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeURIComponent(id)}`);
 

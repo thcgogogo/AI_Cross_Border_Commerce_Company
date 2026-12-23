@@ -6,8 +6,9 @@
 // on gets its own tab: Amazon finds out why a product sells less (acquisition_traffic.js),
 // drafts a better listing (acquisition_listing.js, a card with its own listeners), judges
 // search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
-// TikTok Shop ranks creators by profit (acquisition_creators.js) and splits the limit between
-// creator commission and ads. Python computes every number (GET /api/acquisition, …/ads,
+// TikTok Shop ranks creators by profit (acquisition_creators.js), says who to write to today
+// (acquisition_outreach.js, also a card of its own) and splits the limit between creator
+// commission and ads. Python computes every number (GET /api/acquisition, …/ads,
 // …/traffic, …/creators); this view lays them out and sends the seller's inputs back.
 // ===========================================================================
 import * as api from "../api.js";
@@ -16,6 +17,7 @@ import { renderErrorState, isAuthError, requestLogin } from "../errors.js";
 import { adsHTML, day, money, resultsHTML, weeklyHTML } from "./acquisition_ads.js";
 import { creatorsHTML } from "./acquisition_creators.js";
 import { listingCard } from "./acquisition_listing.js";
+import { outreachCard } from "./acquisition_outreach.js";
 import { trafficHTML } from "./acquisition_traffic.js";
 
 const NUMBER_FIELDS = [
@@ -233,6 +235,9 @@ function tiktokListHTML(products, idLabel) {
         <tbody>${rows}</tbody></table></div></section>`;
 }
 
+const dueHTML = (n) => (n ? `<section class="card"><p>今天有 <b>${esc(n)}</b> 位 TikTok 达人要联系。
+    <a href="/acquisition/tiktok" data-nav>去看名单</a></p></section>` : "");
+
 // ---------------------------------------------------------------------------
 export async function mount(el, ctx) {
   const tab = ctx.params.tab;
@@ -245,6 +250,7 @@ export async function mount(el, ctx) {
   // Listing 改进 keeps its own element, so redrawing the tab never loses typed text.
   const listing = tab === "amazon"
     ? listingCard({ product: new URLSearchParams(location.search).get("listing"), onLive: () => load() }) : null;
+  const outreach = tab === "tiktok" ? outreachCard({ onSamples: () => load() }) : null;
 
   el.innerHTML = `<div class="page acq">
     ${pageHead("获客", "推广你已经在卖的商品。先看清每个商品最多能花多少钱拿一单，再去设广告和佣金。")}
@@ -264,6 +270,7 @@ export async function mount(el, ctx) {
     if (!el.isConnected || !body.isConnected) return false;
     draw();
     if (listing && listing.el.isConnected) listing.refresh();
+    if (outreach && outreach.el.isConnected) outreach.refresh(creators.creators);
     return true;
   };
 
@@ -274,7 +281,7 @@ export async function mount(el, ctx) {
       ? tabsHTML([{ key: "overview", label: "总览" }, ...mine], platform ? tab : "overview") : "";
     if (!platform) {
       body.innerHTML = data.products.length
-        ? weeklyHTML(data.actions, mine) + resultsHTML(data.results)
+        ? weeklyHTML(data.actions, mine) + dueHTML(data.creators_due) + resultsHTML(data.results)
           + sheetHTML(data) : emptyHTML();
       return;
     }
@@ -288,6 +295,7 @@ export async function mount(el, ctx) {
       }
       body.innerHTML = creatorsHTML(creators, products, data.currencies)
         + tiktokHTML(products, platform.id_label, products.find((p) => p.id === picked), creators.shares[picked]);
+      body.firstElementChild.after(outreach.el);
     } else {
       const first = ads.verdicts.find((v) => ads.counts[v.key]) || ads.verdicts[0];
       body.innerHTML = trafficHTML(traffic, products) + adsHTML(ads, data.currencies, shown || first.key)
