@@ -1,11 +1,13 @@
 // ===========================================================================
-// acquisition_discover.js — 获客: 发现新品. 候选清单 with 利润和本金, 能不能卖 and 需求走势.
+// acquisition_discover.js — 获客: 发现新品. 候选清单 with 利润和本金, 能不能卖, 需求走势 and
+// Amazon 市场检查.
 //
 // The seller types in a product they might sell, answers a few questions about US rules and
-// uploads its Google Trends file. Python says whether it can make money (`check`), what could
-// stop it (`rules`), whether people will still search for it when the stock arrives (`demand`)
-// and the answer of all three (`verdict`), all in GET /api/acquisition/discover; this card lays
-// it out and sends the form, the answers and the files back. Nothing here asks a model.
+// uploads its Google Trends file and Amazon's files for its niche. Python says whether it can
+// make money (`check`), what could stop it (`rules`), whether people will still search for it
+// when the stock arrives (`demand`), whether new sellers get anywhere (`market`) and the answer
+// of all of them (`verdict`), all in GET /api/acquisition/discover; this card lays it out and
+// sends the form, the answers and the files back. Nothing here asks a model.
 //
 // The card is one element with its own listeners (data-do), like acquisition_outreach.js.
 // ===========================================================================
@@ -110,6 +112,9 @@ function forecastNotes(c) {
       main.stale ? "已经有些旧了，请重新下载。" : ""}这是相对热度，不是搜索次数，更不是销量。</li>`;
 }
 
+// A button that says `wait` while its request runs.
+const waiter = (id, text, wait, attrs) => `<button ${attrs} class="ghost-btn" id="${esc(id)}" data-text="${esc(text)}" data-wait="${esc(wait)}">${esc(text)}</button>`;
+
 // ---- 能不能卖 --------------------------------------------------------------------------
 const outside = ([label, url]) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;
 const source = (r) => `<span class="${r.old ? "acq-why" : "muted"}">${r.links.map(outside).join("、")}，${esc(r.checked)} 核对${
@@ -138,7 +143,7 @@ function recallsHTML(c) {
       ${r.total > r.newest.length ? `<p class="muted acq-id">只列出最近的 ${esc(r.newest.length)} 次。一次召回可能有几个原因。</p>` : ""}
       <p class="muted acq-id">来源：美国消费品安全委员会（CPSC），${esc(r.on)} 查的。</p>` : ""}
       <form class="acq-tools" data-form="recalls"><input class="field-input" id="word_${esc(c.id)}" name="word" aria-label="英文商品词" placeholder="英文商品词，例如 blender" autocomplete="off" value="${esc(word)}">
-        <button type="submit" class="ghost-btn" id="search_${esc(c.id)}">查同类商品的召回</button></form>
+        ${waiter(`search_${c.id}`, "查同类商品的召回", "正在查…", 'type="submit"')}</form>
       <div class="acq-msg" role="alert" data-about="recalls"></div>
       <p class="muted acq-id">点了才会查，只把这个词发给 CPSC 的网站。</p>`;
 }
@@ -153,6 +158,51 @@ function rulesHTML(c, open) {
       ${r.questions.some((q) => q.means === "get") ? `<p>先问清楚办证要多少钱，再点「编辑」加到「一次性费用」里。</p>` : ""}
       ${recallsHTML(c)}
       <p class="muted acq-id">这些只是提醒你去查，不是法律意见。</p></details>`;
+}
+
+// ---- Amazon 市场检查 ---------------------------------------------------------------------
+const pct = (n) => `${Number(n.toFixed(1))}%`;
+
+function marketNotes(c) {
+  const { price, crowd, orders, batch, files, lacks, niche } = c.market;
+  const lasts = batch && batch.lasts_days;
+  return `<ul class="acq-notes">
+      ${price ? `<li>市场中间价 <b>${esc(money(price, c.currency))}</b>：点击多的商品算得多一些。算利润时用它代替你抄的同类价格。</li>` : ""}
+      ${crowd ? `<li>点击最多的 ${esc(crowd.top)} 个商品拿走了 ${esc(pct(crowd.top_pct))} 的点击。${crowd.new
+    ? `近一年上架的有 ${esc(crowd.new)} 个，一共拿到 ${esc(pct(crowd.new_pct))}。` : "没有一个是近一年上架的。"}${
+    crowd.undated ? `有 ${esc(crowd.undated)} 个没写上架日期，没有算进新品。` : ""}
+        <span class="muted">文件里有 ${esc(crowd.count)} 个商品，一共拿到 ${esc(pct(crowd.listed_pct))} 的点击。</span></li>` : ""}
+      ${orders ? `<li>整个细分市场 ${esc(orders.days)} 天大约 <b>${esc(orders.count.toLocaleString("en-US"))}</b> 单：一年 ${esc(orders.searches.toLocaleString("en-US"))} 次搜索，其中 ${esc(orders.conversion_pct)}% 会下单。<span class="muted">只算了文件里的 ${esc(orders.terms)} 个搜索词，是粗略估计。</span></li>` : ""}
+      ${batch ? `<li>上榜的新品一般拿到 ${esc(Number(batch.share_pct.toFixed(2)))}% 的点击，${esc(batch.days)} 天大约能卖 ${esc(batch.sells.toLocaleString("en-US"))} 件${
+    batch.suggested ? `，所以首批建议 <b>${esc(batch.suggested.toLocaleString("en-US"))} 件</b>左右` : "，太少了，首批要很小"}。${
+    lasts > batch.days ? `你填的首批 ${esc(c.first_batch)} 件大约要卖 ${esc(lasts < 60 ? `${lasts} 天` : `${Math.floor(lasts / 30)} 个月`)}。` : ""}<span class="muted">卖得不好的新品不会上榜，所以实际可能更少。</span></li>`
+    : crowd && orders ? `<li>上榜的新品太少，估不出首批该进多少。</li>` : ""}
+      ${files.length && lacks.length ? `<li>还缺 ${esc(lacks.join("、"))} 文件，有些数还算不出来。</li>` : ""}
+      ${files.length ? `<li class="${files.some((f) => f.stale) ? "acq-why" : "muted"}">数据来源：Amazon Product Opportunity Explorer，细分市场「${esc(niche)}」，${
+    files.map((f) => `${esc(f.name)} 到 ${esc(f.as_of)}`).join("，")}。${files.some((f) => f.stale) ? "已经有些旧了，请重新下载。" : ""}</li>` : ""}</ul>`;
+}
+
+function marketHTML(c, open) {
+  const m = c.market;
+  const number = (name, label) => `<div class="field"><label class="field-label" for="${name}_${esc(c.id)}">${label}</label>
+        <input class="field-input" id="${name}_${esc(c.id)}" name="${name}" inputmode="numeric" autocomplete="off" value="${esc(m[name] == null ? "" : m[name])}"></div>`;
+  return `<details class="acq-more" data-part="market"${open ? " open" : ""}><summary>Amazon 市场检查（${esc(m.title)}）</summary>
+      <p class="muted">用 Amazon 自己的数字，看新卖家在这类商品里有没有机会。要有 Amazon 专业卖家账号；没有就先跳过，不影响其他检查。</p>
+      ${m.started ? `<p>${esc(m.reason)}</p>${marketNotes(c)}` : ""}
+      <details class="acq-more"${m.started ? "" : " open"}><summary>怎么拿到这些数字</summary><ol class="acq-notes">
+        <li>把 Seller Central 的语言换成 English，打开 ${outside(["Product Opportunity Explorer", m.link])}（中文叫「商机探测器」）。</li>
+        <li>搜这个商品的英文词，点开最像它的那个细分市场（niche）。</li>
+        <li>在 Products 和 Search Terms 两页各点一次 Download，回到这里把两份文件一起上传。不要改动内容。</li>
+        <li>在 Insights 那一页找到上架的新品数和成功的新品数，填在下面。这两个数只在页面上有，文件里没有。</li></ol></details>
+      <div class="acq-tools">${waiter(`market_${c.id}`, "上传这两份文件", "正在读取…", 'type="button" data-do="upload"')}
+        <input type="file" accept=".csv,.xlsx" multiple hidden data-file="market"></div>
+      <div class="acq-msg" role="alert" data-about="market"></div>
+      <form data-form="launches"><div class="acq-grid">${number("launched", "上架的新品数（New products launched）")}${number("succeeded", "成功的新品数（Successful launches）")}</div>
+        <p class="muted acq-id">两个数要看同一个时间。Amazon 说的「成功」，是一年卖超过 5 万美元。每 ${esc(100 / m.floor_pct)} 个新品至少要有 1 个成功，这个标准是我们定的。${
+    m.on ? `现在的数是 ${esc(m.on)} 填的。` : ""}</p>
+        <div class="acq-tools">${waiter(`launches_${c.id}`, "保存这两个数", "正在保存…", 'type="submit"')}
+          ${m.started ? `<button type="button" class="link-btn acq-del" data-do="clear-market">清除市场数据</button>` : ""}</div></form>
+      <div class="acq-msg" role="alert" data-about="launches"></div></details>`;
 }
 
 function trackNote(t) {
@@ -170,6 +220,7 @@ function candidateHTML(c, open) {
         ${check.stake.missing.length ? "" : `<span class="acq-stake">最多亏 ${esc(money(check.stake.total, c.currency))}</span>`}</div>
       ${verdict.reasons.map((r, i) => `<p>${esc(r)}${i ? "" : ` ${costBadge(c)}`}</p>`).join("")}
       ${rulesHTML(c, open.has(`${c.id}:rules`))}
+      ${marketHTML(c, open.has(`${c.id}:market`))}
       <details class="acq-more" data-part="sums"${open.has(`${c.id}:sums`) ? " open" : ""}><summary>看怎么算的</summary>
         <h3 class="acq-sub">利润和本金</h3>${pricesHTML(c)}
         <ul class="acq-notes">${stakeNote(c)}${recoverNote(c)}
@@ -179,7 +230,7 @@ function candidateHTML(c, open) {
         ${demandHTML(c)}</details>
       <div class="acq-msg" role="status"></div>
       <div class="acq-answers">${c.words.length ? `<button type="button" class="link-btn" data-do="upload">上传走势文件</button>
-        <input type="file" accept=".csv,.xlsx" multiple hidden>` : ""}
+        <input type="file" accept=".csv,.xlsx" multiple hidden data-file="trends">` : ""}
         <button type="button" class="link-btn" data-do="edit">编辑</button>
         <button type="button" class="link-btn acq-del" data-do="delete">删除</button></div>
     </li>`;
@@ -195,7 +246,7 @@ function listHTML(data, open) {
       ${list.length ? `<ul class="acq-todos">${list.map((c) => candidateHTML(c, open)).join("")}</ul>
       <ul class="acq-notes muted">
         <li>「可以继续查」说明按这个价格能赚钱，搜索也没有在降。接着回答「能不能卖」里的问题。</li>
-        <li>「可以试卖」说明这些检查都通过了，可以先进一小批试试，不是大批进货。竞争大不大还没有查。</li>
+        <li>「可以试卖」说明这些检查都通过了，可以先进一小批试试，不是大批进货。没有做「Amazon 市场检查」的，还不知道竞争大不大。</li>
         <li>「每单最多花」要够 ${esc(data.min_clicks)} 次广告点击，不够就算赚不到。这个次数是我们定的，不是 Amazon 的规定。</li>
         ${trackNote(data.forecasts)}</ul>` : ""}
     </section>`;
@@ -251,7 +302,7 @@ export function discoverCard({ onChange }) {
   const el = Object.assign(document.createElement("div"), { className: "acq-discover" });
   el.innerHTML = skeletonCard();
   let data = null;
-  const searching = new Set();          // the ideas whose recalls are being looked up
+  const busy = new Set();               // the ids of buttons whose request is running
 
   function say(html, ok = false, box = el.querySelector(".acq-msg")) {
     if (box) { box.innerHTML = html; box.className = `acq-msg ${ok ? "form-ok" : "form-error"}`; }
@@ -260,18 +311,20 @@ export function discoverCard({ onChange }) {
   function draw() {
     const open = new Set([...el.querySelectorAll(".acq-todo > details[open]")].map((d) =>
       `${d.closest("[data-id]").dataset.id}:${d.dataset.part}`));
-    const typed = new Map(recallForms().map(([id, form]) => [id, form.elements.word.value]));
+    const typed = [...el.querySelectorAll("[data-form] input")].filter((i) => i.value !== i.defaultValue)
+      .map((i) => [i.id, i.value]);     // typed in, not sent yet
     el.innerHTML = listHTML(data, open);
-    for (const [id, form] of recallForms()) if (typed.has(id)) form.elements.word.value = typed.get(id);
-    showSearching();
+    for (const [id, value] of typed) {
+      const input = document.getElementById(id);
+      if (input) input.value = value;
+    }
+    showBusy();
   }
 
-  const recallForms = () => [...el.querySelectorAll("[data-form=recalls]")].map((f) => [f.closest("[data-id]").dataset.id, f]);
-  function showSearching() {
-    for (const [id, form] of recallForms()) {
-      const button = form.querySelector("button");
-      button.disabled = searching.has(id);
-      button.textContent = searching.has(id) ? "正在查…" : "查同类商品的召回";
+  function showBusy() {
+    for (const button of el.querySelectorAll("[data-wait]")) {
+      button.disabled = busy.has(button.id);
+      button.textContent = button.disabled ? button.dataset.wait : button.dataset.text;
     }
   }
 
@@ -307,9 +360,9 @@ export function discoverCard({ onChange }) {
     }
   }
 
-  // 能不能卖: make one change to an idea and show it where it stands; the list is put in order on
-  // the next visit. Answers go out one after another, so that quick ones cannot undo each other,
-  // and the page is drawn again after the last one.
+  // 能不能卖 and Amazon 市场检查: make one change to an idea and show it where it stands; the list is
+  // put in order on the next visit. Answers go out one after another, so that quick ones cannot
+  // undo each other, and the page is drawn again after the last one.
   let line = Promise.resolve();
   let waiting = 0;
   let failed = [];
@@ -345,11 +398,13 @@ export function discoverCard({ onChange }) {
     });
   }
 
-  async function lookUp(id, word) {
-    searching.add(id);
-    showSearching();
-    await change(id, "recalls", () => api.searchRecalls(id, word));
-    searching.delete(id);
+  // The same for a button of its own, which waits until the answer is there.
+  async function press(button, id, about, call) {
+    if (busy.has(button)) return;
+    busy.add(button);
+    showBusy();
+    await change(id, about, call);
+    busy.delete(button);
     show();
   }
 
@@ -359,7 +414,13 @@ export function discoverCard({ onChange }) {
     const form = e.target;
     if (form.dataset.form === "recalls") {
       const { id } = form.closest("[data-id]").dataset;
-      if (!searching.has(id)) lookUp(id, form.elements.word.value);
+      press(`search_${id}`, id, "recalls", () => api.searchRecalls(id, form.elements.word.value));
+      return;
+    }
+    if (form.dataset.form === "launches") {
+      const { id } = form.closest("[data-id]").dataset;
+      const numbers = Object.fromEntries(new FormData(form));
+      press(`launches_${id}`, id, "launches", () => api.saveLaunches(id, numbers));
       return;
     }
     const fields = new FormData(form);
@@ -382,8 +443,13 @@ export function discoverCard({ onChange }) {
     const { id } = item.dataset;
     const files = new FormData();
     for (const f of e.target.files) files.append("files", f);
+    const { file } = e.target.dataset;
     e.target.value = "";
-    const out = await send(item.querySelector("[data-do=upload]"), () => api.importCandidateTrends(id, files),
+    if (file === "market") {
+      press(`market_${id}`, id, "market", () => api.importMarket(id, files));
+      return;
+    }
+    const out = await send(item.querySelector(".acq-answers [data-do=upload]"), () => api.importCandidateTrends(id, files),
       item.querySelector(":scope > .acq-msg"));
     if (!out || !await load()) return;
     const now = place(id);              // the answer may have moved it in the list
@@ -400,6 +466,11 @@ export function discoverCard({ onChange }) {
     if (what === "upload") { button.nextElementSibling.click(); return; }
     const c = data.candidates.find((x) => String(x.id) === button.closest("[data-id]").dataset.id);
     if (what === "edit") edit(c);
+    else if (what === "clear-market") {
+      if (window.confirm(`清除「${c.name}」的 Amazon 市场数据？上传的文件和填的两个数都会删除。`)) {
+        press(`market_${c.id}`, String(c.id), "market", () => api.clearMarket(c.id));
+      }
+    }
     else if (what === "delete" && window.confirm(`从候选清单删除「${c.name}」？填过的成本会一起删除。`)) {
       if (await send(button, () => api.deleteCandidate(c.id)) && await load()) onChange();
     }

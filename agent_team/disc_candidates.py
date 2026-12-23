@@ -6,6 +6,7 @@ says whether it can make money and the most that can be lost by trying it. It us
 of 产品成本表 (acq_costs), judged at a careful price:
 
     price used   = the lower of the seller's price and the middle price of similar products
+                   (Amazon's own figure once its niche file is there)
     clicks       = the most to spend per order / what one ad click may cost
     most to lose = units x (goods + freight) + one-off costs       (as if nothing sells)
 
@@ -13,9 +14,9 @@ of 产品成本表 (acq_costs), judged at a careful price:
     还不知道     a figure this needs is not filled in; the page names it
     可以继续查   it can make money at this price
 
-能不能卖 (disc_rules) and 需求走势 (disc_trends) are the other checks. `verdict` joins them: the
-first check an idea fails is its answer, a check that lacks something says 还不知道, and there is
-no total score.
+能不能卖 (disc_rules), 需求走势 (disc_trends) and Amazon 市场检查 (disc_market) are the other checks.
+`verdict` joins them: the first check an idea fails is its answer, a check that lacks something
+says 还不知道, and there is no total score.
 
 Only what the seller typed is stored. The answer is worked out again on every request, and no
 model is called. Rules are in acquisition_packs/discover.yaml.
@@ -26,7 +27,7 @@ from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from statistics import median_low
 
-from . import acq_costs, disc_rules, disc_trends, operator_items
+from . import acq_costs, disc_market, disc_rules, disc_trends, operator_items
 from .acq_costs import PackError, ProductError, as_text
 from .db import session_scope
 from .models import DISC_CANDIDATE, DISC_SOURCE_OWN, DiscCandidate
@@ -48,8 +49,8 @@ STAKE_NEEDED = ("product_cost", "freight_cost", "first_batch", "one_off_cost")
 TRY, PAPERS, GO, UNKNOWN, NO = "try", "papers", "go", "unknown", "no"
 ANSWERS = {TRY: "可以试卖", PAPERS: "先办证", GO: "可以继续查", UNKNOWN: "还不知道",
            NO: "赚不到"}                                      # in the order shown
-OWN, SIMILAR = "own", "similar"
-BASIS = {OWN: "你的售价", SIMILAR: "同类中间价"}
+OWN, SIMILAR, MARKET = "own", "similar", "market"
+BASIS = {OWN: "你的售价", SIMILAR: "同类中间价", MARKET: "市场中间价"}
 _MAX_WHOLE = 1_000_000
 
 
@@ -202,7 +203,9 @@ def check(c, min_clicks, money):
         return {**out, **_answer(UNKNOWN, f"还没填：{'、'.join(missing)}。")}
 
     found = [_at(c, c["price"], OWN)]
-    if c["similar_prices"]:
+    if c.get("market_price"):                            # it replaces the prices typed by hand
+        found.append(_at(c, c["market_price"], MARKET))
+    elif c["similar_prices"]:
         found.append(_at(c, median_low(c["similar_prices"]), SIMILAR))
     used = min(found, key=lambda x: x["price"])          # the seller's own price on a tie
     clicks, spend = used["clicks"], used["spend"]
@@ -239,18 +242,19 @@ def _answer(key, reason):
     return {"answer": key, "label": ANSWERS[key], "reason": reason}
 
 
-def verdict(profit, demand, allowed=None):
+def verdict(profit, demand, allowed=None, market=None):
     """The answer for one idea: {answer, label, reasons}. The first check it fails decides;
     `reasons` holds what every check says when none fails. Papers cost money, so 先办证 is only
-    said of an idea that can make money and is still searched for."""
+    said of an idea that can make money and is still searched for. Amazon 市场检查 needs a seller
+    account, so an idea can go on without it."""
     for found, label in ((profit, ANSWERS[NO]),
                          *([(allowed, allowed["title"])] if allowed else []),
-                         (demand, demand["title"])):
+                         (demand, demand["title"]),
+                         *([(market, market["title"])] if market else [])):
         if found["answer"] == NO:
             return {"answer": NO, "label": label, "reasons": [found["reason"]]}
     reasons = [profit["reason"], demand["reason"]]
-    if allowed and allowed["started"]:
-        reasons.append(allowed["reason"])
+    reasons += [found["reason"] for found in (allowed, market) if found and found["started"]]
     if not profit["answer"] == demand["answer"] == GO:
         answer = UNKNOWN
     else:
@@ -267,10 +271,13 @@ def _row(d):
     out["words"] = (d.words or "").split("\n") if d.words else []
     out["similar_prices"] = [Decimal(p) for p in json.loads(d.similar_prices or "[]")]
     out["rules"] = json.loads(d.rules_json or "{}")
+    out["market"] = json.loads(d.market_json or "{}")
     return out
 
 
-def _public(row, rules, sheet, trends):
+def _public(row, rules, sheet, trends, lines):
+    """One idea with every answer. `lines` are its Amazon files."""
+    market = disc_market.view(row["market"], lines, row["first_batch"])
     money = lambda value: acq_costs.money_text(value, row["currency"], sheet)
     age = max((datetime.utcnow() - row["costs_at"]).days, 0)
     out = {k: float(v) if isinstance(v, Decimal) else v for k, v in row.items()}
@@ -278,11 +285,21 @@ def _public(row, rules, sheet, trends):
                costs_at=operator_items._business_date(row["costs_at"]).isoformat(),
                costs_age_days=age,
                costs_stale=age > sheet["stale_days"],
-               check=check(row, rules["rules"]["min_clicks"], money),
+               check=check({**row, "market_price": market["price"]},
+                           rules["rules"]["min_clicks"], money),
                demand=disc_trends.demand(trends, row["words"], row["lead_weeks"]),
-               rules=disc_rules.view(row["rules"], row["branded"], row["words"]))
-    out["verdict"] = verdict(out["check"], out["demand"], out["rules"])
+               rules=disc_rules.view(row["rules"], row["branded"], row["words"]),
+               market={**market, "price": market["price"] and float(market["price"])})
+    out["verdict"] = verdict(out["check"], out["demand"], out["rules"], out["market"])
     return out
+
+
+def _now(session, d):
+    """One idea as the page shows it, from inside the transaction that changed it."""
+    row = _row(d)
+    return _public(row, pack(), acq_costs.sheet_pack(),
+                   disc_trends.load(session, d.company_id, row["words"]),
+                   disc_market.load(session, d.company_id, d.id).get(d.id, {}))
 
 
 def _listed(session, company_id):
@@ -302,7 +319,8 @@ def payload(company_id):
             DiscCandidate.created_at.desc(), DiscCandidate.id.desc())]
         trends = disc_trends.load(session, company_id)
         track = disc_trends.track_record(session, company_id, trends)
-    found = [_public(r, rules, sheet, trends) for r in rows]
+        market = disc_market.load(session, company_id)
+    found = [_public(r, rules, sheet, trends, market.get(r["id"], {})) for r in rows]
     order = list(ANSWERS)
     found.sort(key=lambda c: (order.index(c["verdict"]["answer"]),
                               order.index(c["check"]["answer"])))
@@ -342,8 +360,7 @@ def save(company_id, data, candidate_id=None, source=DISC_SOURCE_OWN):
         session.flush()
         row = _row(d)
         disc_trends.remember(session, company_id, row["words"], row["lead_weeks"])
-        trends = disc_trends.load(session, company_id, row["words"])
-    return _public(row, rules, acq_costs.sheet_pack(), trends)
+        return _now(session, d)
 
 
 def import_trends(company_id, candidate_id, files):
@@ -357,26 +374,25 @@ def import_trends(company_id, candidate_id, files):
     return disc_trends.import_files(company_id, row["words"], row["lead_weeks"], files)
 
 
-def _keep_rules(company_id, candidate_id, change):
-    """Store `change(row)` as what is known about 能不能卖. Returns the candidate, or None when
-    it is not this company's."""
+def _change(company_id, candidate_id, column, change):
+    """Store `change(session, d, what the column holds)` in a JSON column of one idea. Returns
+    the idea as it is now, or None when it is not this company's."""
     with session_scope() as session:
         d = (_listed(session, company_id).filter_by(id=candidate_id)
              .with_for_update().one_or_none())
         if d is None:
             return None
-        d.rules_json = json.dumps(change(_row(d)), ensure_ascii=False)
+        saved = change(session, d, json.loads(getattr(d, column) or "{}"))
+        setattr(d, column, json.dumps(saved, ensure_ascii=False) if saved else None)
         d.updated_at = datetime.utcnow()
         session.flush()
-        row = _row(d)
-        trends = disc_trends.load(session, company_id, row["words"])
-    return _public(row, pack(), acq_costs.sheet_pack(), trends)
+        return _now(session, d)
 
 
 def answer_rules(company_id, candidate_id, answers):
     """Keep the seller's answers {key: code} to the questions of 能不能卖."""
-    return _keep_rules(company_id, candidate_id, lambda row: disc_rules.answered(
-        row["rules"], row["branded"], answers))
+    return _change(company_id, candidate_id, "rules_json", lambda _session, d, saved:
+                   disc_rules.answered(saved, d.branded, answers))
 
 
 def search_recalls(company_id, candidate_id, word):
@@ -386,7 +402,26 @@ def search_recalls(company_id, candidate_id, word):
         if _find(session, company_id, candidate_id) is None:
             return None
     found = disc_rules.search_recalls(word)          # outside the transaction: it can be slow
-    return _keep_rules(company_id, candidate_id, lambda row: {**row["rules"], "recalls": found})
+    return _change(company_id, candidate_id, "rules_json", lambda _session, _d, saved:
+                   {**saved, "recalls": found})
+
+
+def import_market(company_id, candidate_id, files):
+    """Save the two files of an Amazon niche, given as [(name, bytes)]."""
+    return _change(company_id, candidate_id, "market_json", lambda session, d, saved:
+                   disc_market.keep(session, d, saved, disc_market.read_files(files, d.currency)))
+
+
+def save_launches(company_id, candidate_id, data):
+    """Keep the two launch numbers of Amazon's page."""
+    return _change(company_id, candidate_id, "market_json", lambda _session, _d, saved:
+                   disc_market.numbers(saved, data))
+
+
+def clear_market(company_id, candidate_id):
+    """Forget what Amazon counted for one idea: its files and the two numbers."""
+    return _change(company_id, candidate_id, "market_json", lambda session, d, _saved:
+                   disc_market.clear(session, d))
 
 
 def delete(company_id, candidate_id):
@@ -394,5 +429,6 @@ def delete(company_id, candidate_id):
         d = _find(session, company_id, candidate_id)
         if d is None:
             return False
+        disc_market.clear(session, d)
         session.delete(d)
     return True

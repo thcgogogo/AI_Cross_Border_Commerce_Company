@@ -1,0 +1,48 @@
+# 发现新品 — reading the two files of Amazon's Product Opportunity Explorer for one niche, and
+# judging whether a new seller gets anywhere in it. Content, not code. "Ours" marks a rule we
+# chose; everything else has its source beside it.
+#
+# What Amazon says (its own guides, read on 2026-12-24):
+#   * the Products tab lists the products that together get 80% of the clicks, and Search Terms
+#     the top search terms:
+#     https://m.media-amazon.com/images/G/01/sell/guides/Product_Opportunity_Explorer_Overview.pdf
+#   * searches x search conversion rate estimates the orders of a year; a successful launch is a
+#     new product that sells more than $50,000 a year; both launch numbers are on the Insights
+#     tab, which has no download:
+#     https://m.media-amazon.com/images/G/28/AS/AGS/SU/CN_GS_Product_Opportunity_Explorer_EN.pdf
+#
+# PROVISIONAL: Amazon does not describe the files. The layout below is from an open-source tool
+# whose author compared it with real files on 2026-07-05. Three lines come first ("Niche Name: …",
+# the tab, "Last updated on 10.1.2026"), then an empty line and the header. Shares are fractions
+# (0.0412 is 4.12%). The page writes the header in the seller's own language; only the English one
+# is known, so the seller switches to English first.
+# https://github.com/Ecom-Wizards-Agency/amazon-poe-downloader
+link: https://sellercentral.amazon.com/opportunity-explorer
+
+niche_line: "Niche Name:"
+updated_line: "Last updated on"
+
+columns:
+  product:
+    name: [Product Name]
+    product_id: [ASIN]
+    brand: [Brand]
+    launched_on: [Launch date]
+    clicks: [Niche Click Count (Past 360 days)]
+    click_share_pct: [Click Share (Past 360 days)]
+    price: [Average Selling Price (Past 360 days)]       # its header also names the currency
+  term:
+    name: [Search term]
+    searches: [Search Volume (Past 360 days)]
+    conversion_pct: [Search Conversion Rate (Past 360 days)]
+
+rules:
+  file_days: 360          # what both files add up
+  floor_pct: 10           # ours: a launch should succeed at least one time in ten
+  chance: 0.05            # how often luck alone may look like more or less than that
+  top: 5                  # Amazon's own "Top 5 Products Click Share"
+  new_days: 365           # ours: a product launched this recently is new
+  min_new: 3              # ours: fewer new products say nothing about a typical one
+  batch_days: 90          # ours: a first batch should sell out in about this time
+  long_batch_days: 180    # ours: say so when it would take longer than this
+  stale_days: 90          # ours; Amazon counts again every week
