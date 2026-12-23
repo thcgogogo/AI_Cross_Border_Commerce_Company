@@ -225,6 +225,8 @@ export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeU
 export const getDiscover = () => getJSON("/api/acquisition/discover");
 export const saveCandidate = (id, values) =>
   postJSON(`/api/acquisition/discover${id ? "/" + encodeURIComponent(id) : ""}`, values);
+export const importCandidateTrends = (id, formData) =>
+  postForm(`/api/acquisition/discover/${encodeURIComponent(id)}/trends`, formData);
 export const deleteCandidate = (id) => delJSON(`/api/acquisition/discover/${encodeURIComponent(id)}`);
 
 // ---- Fusion chat (sign-in required) ---------------------------------------------

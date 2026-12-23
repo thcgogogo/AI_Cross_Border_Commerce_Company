@@ -29,7 +29,7 @@ Three surfaces, all sign-in required:
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
   产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
   广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
-  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; step 1 is built.
+  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; steps 1 and 2 are built.
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -276,11 +276,25 @@ product without one, is refused. The app never sends a message; the seller marks
 候选清单 (`disc_candidates`, not `acq_products`: an idea has no ASIN) and answers 利润和本金 with
 the maths of `acq_costs`, at the lower of the seller's price and the middle one of five similar
 prices they typed: 赚不到 (no room, or the limit pays for fewer than `min_clicks` ad clicks, our own
-rule), 还不知道 (names what is missing) or 可以继续查, which says nothing about demand, certificates or
-competition. `freight_cost` is paid before the first sale and `delivery_cost` on it, so the most that
+rule), 还不知道 (names what is missing) or 可以继续查. `freight_cost` is paid before the first sale and `delivery_cost` on it, so the most that
 can be lost is units × (goods + freight) + one-off costs. No total score, no model call, no run
-record. Rules are in `discover.yaml`. Migration 0025 also made `disc_trend_points`, `disc_forecasts`
-and `disc_market_rows` for later steps; nothing writes them yet.
+record. Rules are in `discover.yaml`. Migration 0025 also made `disc_market_rows` for a later step;
+nothing writes it yet.
+
+**需求走势和预测** is its second check, from the Google Trends file the seller uploads for an idea's
+search words (US, five years; the page gives the link). `disc_trends.py` reads both pages Google runs:
+the old one gives weeks, the new one months and names the country only in the file name. A file for
+another country, an unknown word or a bad cell is refused whole; the period that has not ended is
+dropped. Every file has its own 0-100 scale, so a new one replaces all points of its words
+(`disc_trend_points`) and an older one replaces nothing. `disc_trends_engine.py` is pure: the label
+compares with the same weeks a year before (上升, 突然爆发, 需求在降, 没有明显变化, 数据不足), and the forecast
+for the day the stock arrives uses last year's season only when that beat "the same as now" in enough
+tries on the word's own past (5% test); the range is the worst miss of those tries. A range more than
+`max_width` times as wide as its bottom (a Christmas product at its peak) says 还不知道, never a pass.
+Forecasts are kept in `disc_forecasts` when a file or an idea is saved, and checked when a later file
+reaches their date. The first search word decides; `disc_candidates.verdict` joins both checks: the first one
+failed is the answer (赚不到, then 需求在降 / 突然爆发 / 到货时已过季). Rules are in `google_trends.yaml`; no file
+of the seller's own has been read yet.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
@@ -313,8 +327,8 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪);
-发现新品 step 1 (候选清单 + 利润和本金). Planned (no code yet): the other steps of 发现新品 (demand trends
-and forecast, ideas, certificates and brands, the Amazon market check, the test sale), Amazon
+发现新品 steps 1-2 (候选清单 + 利润和本金, 需求走势和预测). Planned (no code yet): the other steps of
+发现新品 (ideas, certificates and brands, the Amazon market check, the test sale), Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

@@ -66,6 +66,7 @@ from agent_team import (  # noqa: E402
     deliverables,
     delivery,
     disc_candidates,
+    disc_trends,
     file_pickup,
     fusion_attachments,
     fusion_runtime,
@@ -382,6 +383,7 @@ def _validate_industry_packs_or_exit():
         acq_listing.validate_pack()
         acq_outreach.validate_pack()
         disc_candidates.validate_pack()
+        disc_trends.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3969,7 +3971,7 @@ def today_pickup_check():
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
 # acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
 # acq_tiktok_engine), 邀请与样品跟进 (acq_outreach), 本周行动 and 效果追踪 (acq_actions) and
-# 发现新品 (disc_candidates).
+# 发现新品 (disc_candidates, disc_trends).
 # Figures only, no model and no run, except the two buttons that ask for a text.
 # ---------------------------------------------------------------------------
 def _json_dict():
@@ -4468,7 +4470,8 @@ def acquisition_undo(action_id):
 
 @app.route("/api/acquisition/discover")
 def acquisition_discover():
-    """发现新品: the 候选清单, each idea with whether it can make money and the most it can lose."""
+    """发现新品: the 候选清单, each idea with its answer: whether it can make money, the most it
+    can lose, and whether people still search for it when the stock arrives."""
     company_id, err = _today_company()
     if err:
         return err
@@ -4499,6 +4502,30 @@ def acquisition_delete_candidate(candidate_id):
     if not disc_candidates.delete(company_id, candidate_id):
         return jsonify({"error": "候选清单里没有这个商品，请刷新页面。"}), 404
     return jsonify({"ok": True})
+
+
+@app.route("/api/acquisition/discover/<int:candidate_id>/trends", methods=["POST"])
+def acquisition_candidate_trends(candidate_id):
+    """Add Google Trends files (`files`, .csv / .xlsx) for the search words of one idea. All or
+    nothing; only the weekly or monthly figures are kept."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        return jsonify({"error": "请选择文件。"}), 400
+    try:
+        workflow_chassis.screen_uploads([("files", "走势文件", f) for f in files],
+                                        config.MAX_UPLOAD_BYTES_PER_FILE)
+        words = disc_candidates.import_trends(
+            company_id, candidate_id, [(f.filename, f.read()) for f in files])
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    if words is None:
+        return jsonify({"error": "候选清单里没有这个商品，请刷新页面。"}), 404
+    return jsonify({"ok": True, "words": words})
 
 
 @app.route("/api/crossborder/<kind>/schedule", methods=["POST"])
