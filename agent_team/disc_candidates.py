@@ -14,20 +14,21 @@ of 产品成本表 (acq_costs), judged at a careful price:
     还不知道     a figure this needs is not filled in; the page names it
     可以继续查   it can make money at this price
 
-能不能卖 (disc_rules), 需求走势 (disc_trends) and Amazon 市场检查 (disc_market) are the other checks.
-`verdict` joins them: the first check an idea fails is its answer, a check that lacks something
-says 还不知道, and there is no total score.
+能不能卖 (disc_rules), 需求走势 (disc_trends), Amazon 市场检查 (disc_market) and 试卖 (disc_test) are
+the other checks. `verdict` joins them: the first check an idea fails is its answer, a check that
+lacks something says 还不知道, and there is no total score. 交接 copies a product that is on sale
+into 产品成本表 (`hand_over`).
 
 Only what the seller typed is stored. The answer is worked out again on every request, and no
 model is called. Rules are in acquisition_packs/discover.yaml.
 """
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_CEILING, Decimal
 from statistics import median_low
 
-from . import acq_costs, disc_market, disc_rules, disc_trends, operator_items
+from . import acq_costs, disc_market, disc_rules, disc_test, disc_trends, operator_items
 from .acq_costs import PackError, ProductError, as_text
 from .db import session_scope
 from .models import DISC_CANDIDATE, DISC_SOURCE_OWN, DiscCandidate
@@ -46,9 +47,10 @@ POSITIVE = ("price", "click_cost") + WHOLE_FIELDS
 NEEDED = ("price", "product_cost", "freight_cost", "delivery_cost", "fee_pct", "keep_profit")
 STAKE_NEEDED = ("product_cost", "freight_cost", "first_batch", "one_off_cost")
 
+RESTOCK, TESTING = "restock", "testing"
 TRY, PAPERS, GO, UNKNOWN, NO = "try", "papers", "go", "unknown", "no"
-ANSWERS = {TRY: "可以试卖", PAPERS: "先办证", GO: "可以继续查", UNKNOWN: "还不知道",
-           NO: "赚不到"}                                      # in the order shown
+ANSWERS = {RESTOCK: "补货", TESTING: "试卖中", TRY: "可以试卖", PAPERS: "先办证",
+           GO: "可以继续查", UNKNOWN: "还不知道", NO: "赚不到"}   # in the order shown
 OWN, SIMILAR, MARKET = "own", "similar", "market"
 BASIS = {OWN: "你的售价", SIMILAR: "同类中间价", MARKET: "市场中间价"}
 _MAX_WHOLE = 1_000_000
@@ -242,19 +244,29 @@ def _answer(key, reason):
     return {"answer": key, "label": ANSWERS[key], "reason": reason}
 
 
-def verdict(profit, demand, allowed=None, market=None):
+def verdict(profit, demand, allowed=None, market=None, test=None):
     """The answer for one idea: {answer, label, reasons}. The first check it fails decides;
     `reasons` holds what every check says when none fails. Papers cost money, so 先办证 is only
     said of an idea that can make money and is still searched for. Amazon 市场检查 needs a seller
-    account, so an idea can go on without it."""
+    account, so an idea can go on without it. What a running test says is always shown: it can
+    ask to stop the ads."""
+    test = test if test and test["started"] else None
+    sold = [test["reason"]] if test else []
     for found, label in ((profit, ANSWERS[NO]),
                          *([(allowed, allowed["title"])] if allowed else []),
                          (demand, demand["title"]),
                          *([(market, market["title"])] if market else [])):
         if found["answer"] == NO:
-            return {"answer": NO, "label": label, "reasons": [found["reason"]]}
-    reasons = [profit["reason"], demand["reason"]]
+            return {"answer": NO, "label": label, "reasons": [found["reason"], *sold]}
+    if test and test["answer"] == NO:
+        return {"answer": NO, "label": test["title"], "reasons": sold}
+    reasons = [*sold, profit["reason"], demand["reason"]]
     reasons += [found["reason"] for found in (allowed, market) if found and found["started"]]
+    if test:
+        if test["answer"] == GO and allowed and not allowed["started"]:
+            reasons.append("补货之前，先回答「能不能卖」里的问题。")
+        return {"answer": RESTOCK if test["answer"] == GO else TESTING, "label": test["title"],
+                "reasons": reasons}
     if not profit["answer"] == demand["answer"] == GO:
         answer = UNKNOWN
     else:
@@ -272,11 +284,29 @@ def _row(d):
     out["similar_prices"] = [Decimal(p) for p in json.loads(d.similar_prices or "[]")]
     out["rules"] = json.loads(d.rules_json or "{}")
     out["market"] = json.loads(d.market_json or "{}")
+    out["test"], out["product_id"] = json.loads(d.test_json or "{}"), d.product_id
     return out
 
 
-def _public(row, rules, sheet, trends, lines):
-    """One idea with every answer. `lines` are its Amazon files."""
+def _earns(row):
+    """(names of missing figures, earned per order before ads, the most to spend on one) at
+    the seller's own price: that is what buyers of a listed product pay."""
+    missing = [LABELS[f] for f in (*NEEDED, "click_cost") if row[f] is None]
+    if missing:
+        return missing, None, None
+    own = _at(row, row["price"], OWN)
+    return missing, own["kept"], own["spend"]
+
+
+def _sales(session, company_id, rows, currency):
+    """The ads of every idea that is on test sale."""
+    return disc_test.load(session, company_id, {
+        r["product_id"]: date.fromisoformat(r["test"]["start"]) for r in rows if r["test"]},
+        currency)
+
+
+def _public(row, rules, sheet, trends, lines, sales):
+    """One idea with every answer. `lines` are its Amazon files, `sales` from `_sales`."""
     market = disc_market.view(row["market"], lines, row["first_batch"])
     money = lambda value: acq_costs.money_text(value, row["currency"], sheet)
     age = max((datetime.utcnow() - row["costs_at"]).days, 0)
@@ -289,8 +319,11 @@ def _public(row, rules, sheet, trends, lines):
                            rules["rules"]["min_clicks"], money),
                demand=disc_trends.demand(trends, row["words"], row["lead_weeks"]),
                rules=disc_rules.view(row["rules"], row["branded"], row["words"]),
-               market={**market, "price": market["price"] and float(market["price"])})
-    out["verdict"] = verdict(out["check"], out["demand"], out["rules"], out["market"])
+               market={**market, "price": market["price"] and float(market["price"])},
+               test=disc_test.view(row["test"], row["product_id"], *_earns(row),
+                                   row["click_cost"], sales, money))
+    out["verdict"] = verdict(out["check"], out["demand"], out["rules"], out["market"],
+                             out["test"])
     return out
 
 
@@ -299,7 +332,8 @@ def _now(session, d):
     row = _row(d)
     return _public(row, pack(), acq_costs.sheet_pack(),
                    disc_trends.load(session, d.company_id, row["words"]),
-                   disc_market.load(session, d.company_id, d.id).get(d.id, {}))
+                   disc_market.load(session, d.company_id, d.id).get(d.id, {}),
+                   _sales(session, d.company_id, [row], d.currency))
 
 
 def _listed(session, company_id):
@@ -320,7 +354,8 @@ def payload(company_id):
         trends = disc_trends.load(session, company_id)
         track = disc_trends.track_record(session, company_id, trends)
         market = disc_market.load(session, company_id)
-    found = [_public(r, rules, sheet, trends, market.get(r["id"], {})) for r in rows]
+        sales = _sales(session, company_id, rows, rules["currency"])
+    found = [_public(r, rules, sheet, trends, market.get(r["id"], {}), sales) for r in rows]
     order = list(ANSWERS)
     found.sort(key=lambda c: (order.index(c["verdict"]["answer"]),
                               order.index(c["check"]["answer"])))
@@ -422,6 +457,49 @@ def clear_market(company_id, candidate_id):
     """Forget what Amazon counted for one idea: its files and the two numbers."""
     return _change(company_id, candidate_id, "market_json", lambda session, d, _saved:
                    disc_market.clear(session, d))
+
+
+def start_test(company_id, candidate_id, data):
+    """Set the ASIN and the day the ads of a test sale start, and with them when it is judged."""
+    def change(session, d, saved):
+        row = _row(d)
+        d.product_id, plan = disc_test.started(saved, d.product_id, data, *_earns(row)[:2],
+                                               row["click_cost"])
+        other = _listed(session, company_id).filter(
+            DiscCandidate.product_id == d.product_id, DiscCandidate.id != d.id).first()
+        if other:
+            raise ProductError(f"「{other.name}」已经用了这个 ASIN。")
+        return plan
+    return _change(company_id, candidate_id, "test_json", change)
+
+
+def clear_test(company_id, candidate_id):
+    """Take an idea off test sale. The ad reports and 产品成本表 stay as they are."""
+    def change(_session, d, _saved):
+        d.product_id = None
+    return _change(company_id, candidate_id, "test_json", change)
+
+
+def hand_over(company_id, candidate_id):
+    """交接: copy the product and its costs into 产品成本表, with the day they were filled in.
+    A product that is there already is the seller's to edit."""
+    with session_scope() as session:
+        d = _find(session, company_id, candidate_id)
+        if d is None:
+            return None
+        if not d.product_id:
+            raise ProductError("先填好 ASIN，再放进产品成本表。")
+        if d.product_id in acq_costs.listed_ids(session, company_id, d.platform):
+            raise ProductError("这个商品已经在产品成本表里了，请在那里编辑。", 409)
+        row, platform = _row(d), d.platform
+    shipping = [row["freight_cost"], row["delivery_cost"]]
+    acq_costs.save_product(company_id, {
+        **{f: row[f] for f in ("product_id", "name", "currency", "price", "product_cost",
+                               "fee_pct", "keep_profit", "refund_pct")},
+        "platform": platform, "shipping_cost": None if None in shipping else sum(shipping)},
+        costs_at=row["costs_at"])
+    with session_scope() as session:
+        return _now(session, _find(session, company_id, candidate_id))
 
 
 def delete(company_id, candidate_id):

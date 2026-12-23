@@ -227,11 +227,37 @@ def sold_on(ads, adverts, product_id, currency, rules):
         if row["term"] == "*" or not row["orders"] \
                 or row["day"] <= since - timedelta(days=rules["judge_days"]):
             continue
-        sells = ({row["product_id"]} if row["product_id"]
-                 else {asin for asin, _sku in products.get(term_key(row)[:4], ())})
-        if sells == {product_id}:
+        if _sells(row, products) == {product_id}:
             out[row["term"]] = out.get(row["term"], 0) + row["orders"]
     return out
+
+
+def _sells(row, products):
+    """The products a row of the search term report can be about."""
+    return ({row["product_id"]} if row["product_id"]
+            else {asin for asin, _sku in products.get(term_key(row)[:4], ())})
+
+
+def by_day(ads, adverts, product_ids, currency, rules):
+    """{product: (days, shared)} of the ads that sell one product only: `days` as
+    disc_test_engine.judge wants them, `shared` the clicks of ad groups that sell other
+    products too. A day is complete once a file with it reaches a week past it (`read_to`)."""
+    ads = [r for r in ads if r["currency"] == currency]
+    products = _advertised(ads, adverts, rules["quiet_days"])
+    found = {p: ({}, 0) for p in product_ids}
+    for row in ads:
+        sells = _sells(row, products)
+        for p in sells & found.keys():
+            days, shared = found[p]
+            if len(sells) > 1:
+                found[p] = days, shared + (row["clicks"] or 0)
+                continue
+            d = days.setdefault(row["day"], {"day": row["day"], "clicks": 0, "orders": 0,
+                                             "spend": Decimal(0), "complete": False})
+            for f in ("clicks", "orders", "spend"):
+                d[f] += row[f] or 0
+            d["complete"] |= row["read_to"] >= row["day"] + timedelta(days=rules["credit_days"])
+    return {p: ([days[d] for d in sorted(days)], shared) for p, (days, shared) in found.items()}
 
 
 def _aimed_at(row):

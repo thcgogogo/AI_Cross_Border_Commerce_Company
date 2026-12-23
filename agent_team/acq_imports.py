@@ -37,6 +37,7 @@ import re
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
+from itertools import zip_longest
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -387,17 +388,22 @@ def _match(value, targeting, match_types):
 # ---------------------------------------------------------------------------
 @lru_cache(maxsize=4096)
 def facts(market_json):
-    """(country, last day of the row's file) from `market_json`: few distinct values."""
+    """(country, last day of the row's file, last day its figures are complete to) from
+    `market_json`: few distinct values. A file has no line for a day without clicks, so once
+    the ads stop only the day it was saved says how far it reaches."""
     data = json.loads(market_json)
-    return data["country"], date.fromisoformat(data["as_of"])
+    as_of, saved = date.fromisoformat(data["as_of"]), data.get("saved_on")
+    return data["country"], as_of, max(
+        as_of, date.fromisoformat(saved) - timedelta(days=1)) if saved else as_of
 
 
-def import_reports(company_id, files, currency=""):
-    """Save reports given as [(name, bytes)]. Returns what each one held."""
+def import_reports(company_id, files, currency="", saved_on=()):
+    """Save reports given as [(name, bytes)]. `saved_on` are the days the files were saved on
+    the seller's computer, in the same order, None when unknown. Returns what each one held."""
     problems, reports = [], []
-    for name, raw in files:
+    for (name, raw), saved in zip_longest(files, saved_on):
         try:
-            reports.append((name, read_report(raw, name, currency)))
+            reports.append((name, {**read_report(raw, name, currency), "saved_on": saved}))
         except ProductError as e:
             problems += [f"{name}：{m}" if len(files) > 1 else m for m in e.messages]
     if problems:
@@ -418,6 +424,8 @@ def import_reports(company_id, files, currency=""):
 
 def _store(session, company_id, report):
     T, rows, as_of = AcqSearchTerm, report["rows"], report["date_to"]
+    about = {"as_of": as_of.isoformat(),
+             **({"saved_on": report["saved_on"].isoformat()} if report["saved_on"] else {})}
     replaced, newer = [], set()
     for pk, key, market in session.query(T.id, T.row_key, T.market_json).filter(
             T.company_id == company_id, T.platform == AMAZON, T.source == report["kind"],
@@ -442,8 +450,7 @@ def _store(session, company_id, report):
             Decimal("0.01"), ROUND_HALF_UP) for f in AMOUNTS})
         new.append({**values, "company_id": company_id, "platform": AMAZON,
                     "source": report["kind"], "row_key": key, "digest": report["digest"],
-                    "market_json": json.dumps({"country": row["country"],
-                                               "as_of": as_of.isoformat()})})
+                    "market_json": json.dumps({"country": row["country"], **about})})
     if new:
         session.execute(T.__table__.insert(), new)
 
