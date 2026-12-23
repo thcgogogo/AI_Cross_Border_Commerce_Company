@@ -1,8 +1,8 @@
 // ===========================================================================
-// acquisition_ads.js — 获客: the HTML of 本周行动 (总览) and 广告词清理 (Amazon).
+// acquisition_ads.js — 获客: the HTML of 本周行动 and 效果追踪 (总览) and 广告词清理 (Amazon).
 //
-// Python judges every search term and words the reason (GET /api/acquisition/ads and the
-// `actions` of GET /api/acquisition); these builders only lay it out. acquisition.js owns
+// Python judges everything and words the reason (GET /api/acquisition/ads, and `actions` and
+// `results` of GET /api/acquisition); these builders only lay it out. acquisition.js owns
 // the listeners: buttons carry data-act, and data-key names the suggestion they answer.
 // ===========================================================================
 import { esc } from "../components.js";
@@ -12,7 +12,7 @@ export function money(n, currency) {
   return Number(n).toLocaleString("zh-CN", { style: "currency", currency });
 }
 
-const day = (iso) => (iso ? iso.slice(5) : "");
+export const day = (iso) => (iso ? iso.slice(5) : "");
 const PILL = { stop: "pill-error", lower: "pill-running", raise: "pill-done", isolate: "pill-done", watch: "pill-idle" };
 
 // What following the suggestion is about, in money.
@@ -37,37 +37,76 @@ function productText(t) {
 
 const badges = (t) => [
   t.brand && `<span class="td-badge">品牌词</span>`,
+  t.hold && `<span class="td-badge td-badge-stale">${esc(t.hold)}</span>`,
   t.product.costs_stale && `<span class="td-badge td-badge-stale">成本 ${esc(t.product.costs_age_days)} 天没更新</span>`,
 ].filter(Boolean).join(" ");
 
-const answers = (t) => `<button type="button" class="link-btn" data-act="done" data-key="${esc(t.key)}">已做</button>
+export const answers = (t) => `<button type="button" class="link-btn" data-act="done" data-key="${esc(t.key)}">已做</button>
   <button type="button" class="link-btn" data-act="declined" data-key="${esc(t.key)}">不做</button>
   <button type="button" class="link-btn" data-act="later" data-key="${esc(t.key)}">稍后</button>`;
 
 // ---- 总览: 本周行动 --------------------------------------------------------------
+function todoHTML(t) {
+  const product = t.type === "product";
+  const place = product
+    ? `ASIN ${esc(t.product_id)}：每单扣掉成本赚 ${esc(money(t.kept, t.currency))}${t.costs_stale
+      ? ` <span class="td-badge td-badge-stale">成本 ${esc(t.costs_age_days)} 天没更新</span>` : ""}`
+    : `${esc(placeText(t))}<br>${esc(productText(t))} ${badges(t)}`;
+  return `<li class="acq-todo">
+      <div class="acq-todo-head"><span class="pill ${product ? "pill-error" : PILL[t.verdict]}">${esc(t.label)}</span>
+        <b>${esc(product ? t.title : t.term)}</b><span class="acq-stake">${esc(product
+          ? `少赚约 ${money(t.stake, t.currency)}` : stakeText(t))}</span></div>
+      <p>${esc(t.why)}</p>
+      <p><b>${esc(product ? t.how : howText(t))}</b></p>
+      <p class="muted acq-id">${place}<br>${esc(day(t.from))} 到 ${esc(day(t.to))} 的数据</p>
+      <div class="acq-answers">${answers(t)}</div></li>`;
+}
+
 export function weeklyHTML(actions, hasAmazon) {
   if (!actions.has_data) {
     return hasAmazon ? `<section class="card"><h2 class="acq-h">本周行动</h2>
-      <p class="muted">上传 Amazon 广告报告后，这里会列出最值得先处理的几件事。<a href="/acquisition/amazon" data-nav>去上传</a></p></section>` : "";
+      <p class="muted">上传 Amazon 的流量报告或广告报告后，这里会列出最值得先处理的几件事。<a href="/acquisition/amazon" data-nav>去上传</a></p></section>` : "";
   }
-  const items = actions.items.map((t) => `<li class="acq-todo">
-      <div class="acq-todo-head"><span class="pill ${PILL[t.verdict]}">${esc(t.label)}</span>
-        <b>${esc(t.term)}</b><span class="acq-stake">${esc(stakeText(t))}</span></div>
-      <p>${esc(t.why)}</p>
-      <p><b>${esc(howText(t))}</b></p>
-      <p class="muted acq-id">${esc(placeText(t))}<br>${esc(productText(t))} ${badges(t)}</p>
-      <div class="acq-answers">${answers(t)}</div></li>`).join("");
-  const first = actions.items[0];
   const none = actions.stale
-    ? `广告数据太久没更新了。<a href="/acquisition/amazon" data-nav>上传新的报告</a>`
-    : "现在没有要处理的搜索词。";
+    ? `数据太久没更新了。<a href="/acquisition/amazon" data-nav>上传新的报告</a>`
+    : "现在没有要处理的事。";
   return `<section class="card"><h2 class="acq-h">本周行动</h2>
       <div class="acq-msg" role="status"></div>
-      ${items ? `<p class="muted">按涉及的金额排序。请到 Amazon 广告后台修改，改好后回来点「已做」，之后会用新的数据重新判断。</p>
-        <ol class="acq-todos">${items}</ol>
-        <p class="muted acq-id">金额来自 ${esc(day(first.from))} 到 ${esc(day(first.to))} 的广告数据。${actions.more
-          ? `还有 ${esc(actions.more)} 条，<a href="/acquisition/amazon" data-nav>在 Amazon 页查看</a>。` : ""}</p>`
+      ${actions.items.length ? `<p class="muted">按涉及的金额排序。请到 Amazon 后台修改，改好后回来点「已做」，之后会用新的数据重新判断。</p>
+        <ol class="acq-todos">${actions.items.map(todoHTML).join("")}</ol>
+        ${actions.more ? `<p class="muted acq-id">还有 ${esc(actions.more)} 条，<a href="/acquisition/amazon" data-nav>在 Amazon 页查看</a>。</p>` : ""}`
         : `<p class="muted">${none}</p>`}
+    </section>`;
+}
+
+// ---- 总览: 效果追踪 --------------------------------------------------------------
+const RESULT_PILL = { better: "pill-done", worse: "pill-error", unclear: "pill-idle", waiting: "pill-idle" };
+
+function resultText(r) {
+  if (r.state === "waiting") {
+    return r.aim === "profit" ? `改动之后满 ${r.follow_days} 天的数据还没到齐，请继续每周上传广告报告。`
+      : `要等一份从 ${day(r.decided_on)} 之后开始的流量报告。`;
+  }
+  const say = {
+    profit: (n) => `每周${n < 0 ? "亏" : "赚"} ${money(Math.abs(n), r.currency)}`,
+    units: (n) => `每天卖 ${n} 件`,
+    visits: (n) => `每天 ${n} 个访客`,
+    conversion: (n) => `转化率 ${n}%`,
+  }[r.aim];
+  const same = r.state === "unclear" ? "差别不大，可能只是正常波动。" : "";
+  const still = r.still_clicks ? `改动后还有 ${r.still_clicks} 次点击，请检查是不是真的停掉了。` : "";
+  return `之前${say(r.before)}，之后${say(r.after)}。${same}${still}`;
+}
+
+export function resultsHTML(results) {
+  if (!results.length) return "";
+  return `<section class="card"><h2 class="acq-h">效果追踪</h2>
+      <p class="muted">你标记「已做」之后发生了什么。季节和竞争对手也会影响销量，所以变化不一定是改动带来的。</p>
+      <ul class="acq-results">${results.map((r) => `<li>
+        <span class="pill ${RESULT_PILL[r.state]}">${esc(r.state_label)}</span>
+        <div><b>${esc(r.title)}</b> <span class="muted">${esc(day(r.decided_on))} ${esc(r.label)}</span>
+          <div>${esc(resultText(r))}</div><div class="muted acq-id">${esc(r.where)}</div></div>
+        <button type="button" class="link-btn" data-act="undo" data-id="${esc(r.id)}">撤销</button></li>`).join("")}</ul>
     </section>`;
 }
 

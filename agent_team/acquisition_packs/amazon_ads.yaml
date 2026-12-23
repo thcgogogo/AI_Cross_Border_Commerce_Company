@@ -44,4 +44,6 @@ rules:
   stale_days: 21        # older data gives no 本周行动
   average_clicks: 30    # the product's average weighs as much as this many clicks
   max_step_pct: 25      # the most a bid moves at once
+  follow_days: 14       # 效果追踪 needs this many days after a change
+  stopped_pct: 10       # a stopped term with at most this share of its clicks has stopped
   whole_currencies: [JPY]         # bids without decimals

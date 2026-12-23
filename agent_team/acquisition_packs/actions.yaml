@@ -1,7 +1,7 @@
 # 本周行动 — how many actions the page shows, and how it orders them. Content, not code.
 top: 5
 snooze_days: 7
-handled_days: 60          # how long a handled action stays listed and can be undone
+handled_days: 90          # how long an answer stays listed, with what followed it
 
 # Roughly what one unit is worth in USD. Used only to order actions in different currencies;
 # never shown, and never used to convert an amount.

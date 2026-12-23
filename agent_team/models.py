@@ -1049,6 +1049,7 @@ ACQ_ACTION_DECLINED = "declined"
 ACQ_ACTION_LATER = "later"          # hidden until snooze_until
 ACQ_SOURCE_ADS = "ads"
 ACQ_SOURCE_PRODUCTS = "products"
+ACQ_SOURCE_QUERIES = "queries"
 ACQ_CREATOR_TO_CONTACT = "to_contact"
 
 
@@ -1217,7 +1218,8 @@ class AcqDraft(Base):
 
 class AcqAction(Base):
     """One suggestion of 本周行动 and what the seller did with it. `baseline_json` holds the
-    figures at the moment it was done and `outcome_json` what later files showed."""
+    figures at the moment it was done; 效果追踪 compares later files with them on every
+    request, so `outcome_json` stays empty."""
     __tablename__ = "acq_actions"
     __table_args__ = (UniqueConstraint("company_id", "action_key", name="uq_acq_action"),)
 

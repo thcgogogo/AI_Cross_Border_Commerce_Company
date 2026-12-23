@@ -3958,7 +3958,8 @@ def today_pickup_check():
 
 # ---------------------------------------------------------------------------
 # AI 获客 — 产品成本表 and what each product can afford to spend on winning an order
-# (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine) and 本周行动 (acq_actions).
+# (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
+# acq_traffic_engine), and 本周行动 and 效果追踪 (acq_actions).
 # Figures only: no model is called and no run is recorded.
 # ---------------------------------------------------------------------------
 def _json_dict():
@@ -3972,11 +3973,11 @@ def _product_error(e):
 
 @app.route("/api/acquisition")
 def acquisition_data():
-    """总览: platforms, products, every computed limit, and 本周行动."""
+    """总览: platforms, products, every computed limit, 本周行动 and 效果追踪."""
     company_id, err = _today_company()
     if err:
         return err
-    return jsonify({**acq_costs.payload(company_id), "actions": acq_actions.weekly(company_id)})
+    return jsonify({**acq_costs.payload(company_id), **acq_actions.overview(company_id)})
 
 
 @app.route("/api/acquisition/products", methods=["POST"])
@@ -4119,10 +4120,60 @@ def acquisition_brand_words():
     return jsonify({"ok": True, "brand_words": words})
 
 
+@app.route("/api/acquisition/traffic")
+def acquisition_traffic():
+    """流失诊断: why each product sells less than in the four weeks before."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify(acq_actions.diagnosis(company_id))
+
+
+@app.route("/api/acquisition/traffic", methods=["POST"])
+def acquisition_traffic_import():
+    """Add a traffic report or search query reports (`files`, .xlsx / .csv) for the period
+    `date_from` to `date_to`. All or nothing; only the rows are kept. `product_id` is used
+    when a search query report does not say which product it is about."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        return jsonify({"error": "请选择文件。"}), 400
+    try:
+        workflow_chassis.screen_uploads([("files", "流量报告", f) for f in files],
+                                        config.MAX_UPLOAD_BYTES_PER_FILE)
+        reports = acq_imports.import_period_reports(
+            company_id, [(f.filename, f.read()) for f in files], request.form.get("date_from"),
+            request.form.get("date_to"), request.form.get("product_id"))
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify({"ok": True, "reports": reports})
+
+
+@app.route("/api/acquisition/traffic", methods=["DELETE"])
+def acquisition_traffic_delete():
+    """Forget one stored report: ?kind=&from=&to=&product_id=. The seller's answers stay."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        deleted = acq_imports.delete_period_report(
+            company_id, request.args.get("kind"), request.args.get("from"),
+            request.args.get("to"), request.args.get("product_id"))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    if not deleted:
+        return jsonify({"error": "这份报告不存在。"}), 404
+    return jsonify({"ok": True, "deleted": deleted})
+
+
 @app.route("/api/acquisition/actions", methods=["POST"])
 def acquisition_decide():
     """{keys, decision: done | declined | later}: what the seller did with suggestions. The
-    app itself never changes an ad."""
+    app itself never changes anything in Amazon."""
     company_id, err = _today_company()
     if err:
         return err

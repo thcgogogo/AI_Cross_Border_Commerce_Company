@@ -27,8 +27,8 @@ Three surfaces, all sign-in required:
 
 - **获客** (`/acquisition`) — winning more customers for products the seller already sells,
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
-  产品成本表, each product's limit per order, 佣金 + 广告上限, Amazon 广告词清理 and 本周行动
-  (see "AI 获客").
+  产品成本表, each product's limit per order, 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理,
+  本周行动 and 效果追踪 (see "AI 获客").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -203,13 +203,30 @@ the conversion needed to break even and to keep the profit → 停投 / 降价 /
 currency or no room for ads gets a reason instead of verdicts. `acq_actions.py` recomputes
 all of it per request and stores only the seller's answers (`acq_actions`): 已做 keeps the
 figures of that moment in `baseline_json` and judges the term on later clicks only. 本周行动
-is the top five by money at stake. Brand words are in `profile_json["acquisition"]`. Thresholds
+is the top five by money at stake, across ad verdicts and diagnoses. Brand words are in `profile_json["acquisition"]`. Thresholds
 and column names are in `amazon_ads.yaml`; the names are **provisional** until checked against
 a real export. Nothing here changes an ad.
 
-Migration 0024 also creates `acq_traffic`, `acq_creator_orders`, `acq_creators` and
-`acq_drafts` for the next steps (流失诊断, Listing 改进, 达人利润榜, 邀请与样品跟进); nothing
-writes them yet.
+**流失诊断** (Amazon) compares a product's latest four weeks with the four before and names one
+thing to fix. `acq_imports.py` reads the traffic report by child item into `acq_traffic` and
+the search query report into `acq_search_terms` (`source` = `queries`, everyone's totals in
+`market_json`). Both hold totals of a period **the seller enters**, so anything the file does
+say is checked against it, the same file under other dates is refused, and so is another sales
+currency (one marketplace at a time; there is no country column). `acq_traffic_engine.py` is
+pure: 缺货 → 丢了购买按钮 → 没有下降 → 数据不足 → 访客减少 / 转化下降, the last two split into
+没曝光 / 没点击 / 没购买 by comparing each search with the product's share of the step before. A
+fall must be 15% and pass an exact 5% test. `acq_diagnosis.py` joins reports, cost sheet and
+answers: 已做 counts until a report starts after that day, 不做 until both periods do. A product
+that is 缺货 or 丢了购买按钮 gets no 加价 / 单独投放 in 本周行动. Rules are in
+`amazon_traffic.yaml`; its column names are provisional too.
+
+**效果追踪** is recomputed like everything else (`outcome_json` stays empty): ads by profit per
+day on settled days after the change (`acq_amazon_engine.follow` / `outcome`; 单独投放 in the
+whole account, because its orders move to a new keyword), diagnoses by the figure the fix was
+meant to move (`acq_traffic_engine.AIMS`). It says what followed, never what caused it.
+
+Migration 0024 also creates `acq_creator_orders`, `acq_creators` and `acq_drafts` for the next
+steps (Listing 改进, 达人利润榜, 邀请与样品跟进); nothing writes them yet.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
@@ -240,8 +257,8 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
-product scoring); domestic-model mode; 获客 steps 1-2 (costs, limits, 佣金 + 广告上限, Amazon
-广告词清理, 本周行动). Planned (no code yet): Amazon SP-API / TikTok Shop
+product scoring); domestic-model mode; 获客 steps 1-3 (costs, limits, 佣金 + 广告上限, Amazon
+流失诊断 and 广告词清理, 本周行动, 效果追踪). Planned (no code yet): Amazon SP-API / TikTok Shop
 connectors (data comes in as uploads today), listing & margin-safe pricing, invoicing,
 选品 scoring, the "Experience Architecture", a setup wizard for keys, an action ledger.
 
