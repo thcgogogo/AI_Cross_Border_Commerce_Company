@@ -225,6 +225,15 @@ export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeU
 export const getDiscover = () => getJSON("/api/acquisition/discover");
 export const saveCandidate = (id, values) =>
   postJSON(`/api/acquisition/discover${id ? "/" + encodeURIComponent(id) : ""}`, values);
+const ideas = (id, part = "") => `/api/acquisition/discover/ideas/${encodeURIComponent(id)}${part}`;
+export const getIdeas = () => getJSON("/api/acquisition/discover/ideas");
+export const saveIdeas = (formData) => postForm("/api/acquisition/discover/ideas", formData);
+export const saveIdeasSettings = (body) => postJSON("/api/acquisition/discover/ideas/settings", body);
+export const getIdeasState = (id) => getJSON(`/api/acquisition/discover/ideas/state?list=${encodeURIComponent(id)}`);
+export const sortIdeas = (id) => postJSON(ideas(id, "/sort"), {});
+export const importIdeasTrends = (id, formData) => postForm(ideas(id, "/trends"), formData);
+export const changeIdea = (id, body) => postJSON(ideas(id, "/word"), body);
+export const deleteIdeas = (id) => delJSON(ideas(id));
 export const importCandidateTrends = (id, formData) =>
   postForm(`/api/acquisition/discover/${encodeURIComponent(id)}/trends`, formData);
 export const deleteCandidate = (id) => delJSON(`/api/acquisition/discover/${encodeURIComponent(id)}`);

@@ -66,6 +66,7 @@ from agent_team import (  # noqa: E402
     deliverables,
     delivery,
     disc_candidates,
+    disc_ideas,
     disc_trends,
     file_pickup,
     fusion_attachments,
@@ -384,6 +385,7 @@ def _validate_industry_packs_or_exit():
         acq_outreach.validate_pack()
         disc_candidates.validate_pack()
         disc_trends.validate_pack()
+        disc_ideas.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3971,8 +3973,8 @@ def today_pickup_check():
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
 # acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
 # acq_tiktok_engine), 邀请与样品跟进 (acq_outreach), 本周行动 and 效果追踪 (acq_actions) and
-# 发现新品 (disc_candidates, disc_trends).
-# Figures only, no model and no run, except the two buttons that ask for a text.
+# 发现新品 (disc_candidates, disc_trends, disc_ideas).
+# Figures only, no model and no run, except the buttons that ask for a text or a sorting.
 # ---------------------------------------------------------------------------
 def _json_dict():
     data = request.get_json(silent=True)
@@ -4526,6 +4528,117 @@ def acquisition_candidate_trends(candidate_id):
     if words is None:
         return jsonify({"error": "候选清单里没有这个商品，请刷新页面。"}), 404
     return jsonify({"ok": True, "words": words})
+
+
+def _ideas(change=None):
+    """找点子: make one change, then answer with everything the page shows. A model's error can
+    quote a key."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        done = change(company_id) if change else None
+        page = disc_ideas.payload(company_id)
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    for one in page["lists"]:
+        one["error"] = one["error"] and _public_run_error(one["error"])
+    return jsonify({**page, "done": done})
+
+
+def _screened(label):
+    """The uploaded `files` as [(name, bytes)], read in memory."""
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    workflow_chassis.screen_uploads([("files", label, f) for f in files],
+                                    config.MAX_UPLOAD_BYTES_PER_FILE)
+    return [(f.filename, f.read()) for f in files]
+
+
+@app.route("/api/acquisition/discover/ideas")
+def acquisition_ideas():
+    """找点子: the lists of rising searches, sorted and judged."""
+    return _ideas()
+
+
+@app.route("/api/acquisition/discover/ideas", methods=["POST"])
+def acquisition_ideas_save():
+    """Keep the list of one `category`: a Google Trends file as `files`, or pasted `text`.
+    Nothing is sorted yet."""
+    def save(company_id):
+        files = _screened("搜索列表")
+        if len(files) > 1:
+            raise acq_costs.ProductError("一个类目请只上传一份列表。")
+        return disc_ideas.save_list(company_id, request.form.get("category"),
+                                    files[0] if files else None, request.form.get("text", ""))
+    return _ideas(save)
+
+
+@app.route("/api/acquisition/discover/ideas/settings", methods=["POST"])
+def acquisition_ideas_settings():
+    """{lead_weeks, branded}: what every idea is judged with."""
+    return _ideas(lambda company_id: disc_ideas.save_settings(company_id, _json_dict()))
+
+
+@app.route("/api/acquisition/discover/ideas/<int:list_id>", methods=["DELETE"])
+def acquisition_ideas_delete(list_id):
+    return _ideas(lambda company_id: disc_ideas.delete(company_id, list_id))
+
+
+@app.route("/api/acquisition/discover/ideas/state")
+def acquisition_ideas_state():
+    """Whether one `list` is still being sorted."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        return jsonify({"state": disc_ideas.state(
+            company_id, request.args.get("list", type=int))})
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/acquisition/discover/ideas/<int:list_id>/sort", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
+def acquisition_ideas_sort(list_id):
+    """分类: one model call sorts the words, in the background. The page asks /state."""
+    config.load_env()
+    company_id, err = _today_company()
+    if err:
+        return err
+    return _start_draft(disc_ideas, company_id, list_id)
+
+
+@app.route("/api/acquisition/discover/ideas/<int:list_id>/trends", methods=["POST"])
+def acquisition_ideas_trends(list_id):
+    """Add five-year Google Trends files (`files`) for the products of one list."""
+    def save(company_id):
+        files = _screened("走势文件")
+        if not files:
+            raise acq_costs.ProductError("请选择文件。")
+        return disc_ideas.import_trends(company_id, list_id, files)
+    return _ideas(save)
+
+
+@app.route("/api/acquisition/discover/ideas/<int:list_id>/word", methods=["POST"])
+def acquisition_ideas_word(list_id):
+    """{word, kind} corrects the sorting; {word, do} is "add" (to the 候选清单), "hide" or
+    "show"."""
+    data = _json_dict()
+    word, what = acq_costs.as_text(data.get("word")), data.get("do")
+
+    def change(company_id):
+        if what == "add":
+            disc_ideas.add(company_id, list_id, word)
+        elif what == "hide":
+            disc_ideas.hide(company_id, list_id, word)
+        elif what == "show":
+            disc_ideas.show(company_id, word)
+        else:
+            disc_ideas.fix(company_id, list_id, word, data.get("kind"))
+        return word
+    return _ideas(change)
 
 
 @app.route("/api/crossborder/<kind>/schedule", methods=["POST"])

@@ -28,7 +28,7 @@ from statistics import median_low
 from . import acq_costs, disc_trends, operator_items
 from .acq_costs import PackError, ProductError, as_text
 from .db import session_scope
-from .models import DiscCandidate
+from .models import DISC_CANDIDATE, DISC_SOURCE_OWN, DiscCandidate
 
 LABELS = {
     "price": "你的售价", "product_cost": "商品成本", "freight_cost": "头程运费和关税",
@@ -74,7 +74,7 @@ def validate_pack():
 # ---------------------------------------------------------------------------
 # Reading what the seller typed
 # ---------------------------------------------------------------------------
-def _figure(field, value, problems):
+def figure(field, value, problems):
     """One amount, percentage or whole number, or None when it is blank."""
     label, before = LABELS[field], len(problems)
     number = acq_costs._number(field, value, problems, label)
@@ -138,7 +138,7 @@ def clean(data, rules):
            "words": _words(data.get("words"), rules, problems),
            "similar_prices": _similar(data.get("similar_prices"), rules, problems)}
     for field in NUMBER_FIELDS + WHOLE_FIELDS:
-        out[field] = _figure(field, data.get(field), problems)
+        out[field] = figure(field, data.get(field), problems)
     if out["lead_weeks"] and out["lead_weeks"] > rules["max_lead_weeks"]:
         problems.append(f"多少周后能开卖不能超过 {rules['max_lead_weeks']} 周")
     if problems:
@@ -273,17 +273,21 @@ def _public(row, rules, sheet, trends):
     return out
 
 
+def _listed(session, company_id):
+    """The 候选清单: every row but the words rejected in 找点子."""
+    return session.query(DiscCandidate).filter_by(company_id=company_id, state=DISC_CANDIDATE)
+
+
 def _find(session, company_id, candidate_id):
-    return (session.query(DiscCandidate)
-            .filter_by(company_id=company_id, id=candidate_id).one_or_none())
+    return _listed(session, company_id).filter_by(id=candidate_id).one_or_none()
 
 
 def payload(company_id):
     """The 候选清单 with every answer: what can go on first, then what is missing a figure."""
     rules, sheet = pack(), acq_costs.sheet_pack()
     with session_scope() as session:
-        rows = [_row(d) for d in session.query(DiscCandidate).filter_by(company_id=company_id)
-                .order_by(DiscCandidate.created_at.desc(), DiscCandidate.id.desc())]
+        rows = [_row(d) for d in _listed(session, company_id).order_by(
+            DiscCandidate.created_at.desc(), DiscCandidate.id.desc())]
         trends = disc_trends.load(session, company_id)
         track = disc_trends.track_record(session, company_id, trends)
     found = [_public(r, rules, sheet, trends) for r in rows]
@@ -296,7 +300,13 @@ def payload(company_id):
             "forecasts": track}
 
 
-def save(company_id, data, candidate_id=None):
+def listed_words(session, company_id):
+    """Every search word of the 候选清单."""
+    return {w for (words,) in _listed(session, company_id).with_entities(DiscCandidate.words)
+            for w in (words or "").split("\n") if w}
+
+
+def save(company_id, data, candidate_id=None, source=DISC_SOURCE_OWN):
     """Add a candidate, or change one of this company's. Saving also confirms its costs are
     current. Returns it, or None when it is not this company's."""
     rules, now = pack(), datetime.utcnow()
@@ -307,7 +317,7 @@ def save(company_id, data, candidate_id=None):
     with session_scope() as session:
         if candidate_id is None:
             d = DiscCandidate(company_id=company_id, platform=rules["platform"],
-                              country=rules["country"], currency=rules["currency"],
+                              country=rules["country"], currency=rules["currency"], source=source,
                               created_at=now)
             session.add(d)
         else:

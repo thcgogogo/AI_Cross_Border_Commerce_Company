@@ -1,0 +1,63 @@
+# 找点子 — reading a list of rising searches and sorting its words. Content, not code.
+# "Ours" marks a rule we chose; everything else has its source beside it.
+#
+# Google shows what people searched for in a category without any search word, up to 50 rising
+# searches, each with its growth against the same length of time just before:
+# https://support.google.com/trends/answer/4355000
+# So only 12 months are fair to seasonal goods; a shorter list is refused.
+#
+# No help page describes the files. The layouts come from public copies of real exports
+# (2023-2026), read on 2026-12-24:
+#   * new page, trends.google.com/explore: "query,search interest,increase percent". The country
+#     and the period are only in the name: searched_with_rising-searches_queries_US_20250213-…
+#   * classic page: "Category: …", "word: (7/21/23 - 7/21/24, United States)", then TOP and
+#     RISING, each followed by "word,+250%".
+# PROVISIONAL until a seller's own list has been read. Not confirmed: that gprop=froogle still
+# opens Google Shopping on the new page, and the second line of a classic list without a word.
+
+# The new page: the help describes its rising searches and its CSV button. 12 months, US,
+# Google Shopping; the category number goes at the end.
+link: https://trends.google.com/explore?date=today%2012-m&geo=US&gprop=froogle&hl=zh-CN&cat=
+
+columns: {word: query, growth: increase percent}
+topics: topic                      # the first column of a list of topics, not of searches
+rising: RISING                     # the classic heading, in every language seen
+breakout: [Breakout, 飙升, 飆升]     # 5,000% or more: https://support.google.com/trends/answer/4355000
+breakout_pct: 5000
+
+rules:
+  max_words: 100          # ours: Google shows 50
+  period_days: [350, 380] # ours: about a year
+  strongest: 10           # ours: words to look up at a time
+  stuck_minutes: 5        # ours: a sorting not back after this was interrupted
+
+# Google's own numbers and names (https://serpapi.com/google-trends-categories, read on
+# 2026-12-24). Ours: only goods a seller can ship, and the Chinese names.
+categories:
+  - [18, 全部购物]          # Shopping
+  - [11, 家居园艺]          # Home & Garden
+  - [951, 厨房和餐具]       # Kitchen & Dining
+  - [948, 床品和卫浴]       # Bed & Bath
+  - [270, 家具和家饰]       # Home Furnishings
+  - [271, 家用电器]         # Home Appliances
+  - [269, 园艺]            # Gardening & Landscaping
+  - [44, 美容和健身]        # Beauty & Fitness
+  - [146, 头发护理]         # Hair Care
+  - [234, 彩妆]            # Make-Up & Cosmetics
+  - [94, 健身]             # Fitness
+  - [68, 服装]             # Apparel
+  - [697, 鞋]              # Footwear
+  - [124, 服装配件]         # Clothing Accessories
+  - [350, 珠宝首饰]         # Gems & Jewelry
+  - [432, 玩具]            # Toys
+  - [115, 婴儿护理]         # Baby Care & Hygiene
+  - [66, 宠物和动物]        # Pets & Animals
+  - [263, 体育用品]         # Sporting Goods
+  - [542, 徒步和露营]       # Hiking & Camping
+  - [89, 汽车配件]          # Vehicle Parts & Accessories
+  - [78, 消费电子]          # Consumer Electronics
+  - [1171, 手机配件]        # Mobile & Wireless Accessories
+  - [95, 办公用品]          # Office Supplies
+  - [1361, 手工材料]        # Art & Craft Supplies
+  - [324, 派对和节日用品]    # Party & Holiday Supplies
+  - [1003, 箱包和旅行用品]   # Luggage & Travel Accessories

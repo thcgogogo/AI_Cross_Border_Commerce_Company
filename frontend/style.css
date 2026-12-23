@@ -1541,6 +1541,9 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-listing textarea { resize: vertical; line-height: 1.5; }
 .acq-listing .acq-inline input[type="file"] { max-width: 230px; }
 .acq-outreach { scroll-margin-top: 80px; }
+.acq-discover { scroll-margin-top: 80px; }
+.acq-ideas { margin-bottom: 18px; }
+.acq-ideas td .field-input { width: auto; min-width: 124px; padding: 6px 10px; }
 .acq-outreach [hidden] { display: none !important; }   /* must beat display:flex */
 .acq-outreach textarea { resize: vertical; line-height: 1.5; }
 .acq-outreach .acq-answers { flex-wrap: wrap; gap: 6px 18px; }

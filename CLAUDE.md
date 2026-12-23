@@ -29,7 +29,7 @@ Three surfaces, all sign-in required:
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
   产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
   广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
-  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; steps 1 and 2 are built.
+  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; steps 1 to 3 are built.
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -296,6 +296,20 @@ reaches their date. The first search word decides; `disc_candidates.verdict` joi
 failed is the answer (赚不到, then 需求在降 / 突然爆发 / 到货时已过季). Rules are in `google_trends.yaml`; no file
 of the seller's own has been read yet.
 
+**找点子** suggests products, from Google's list of rising searches (one category, Google Shopping, US,
+12 months) that the seller uploads or pastes; nothing is fetched. `disc_ideas.py` keeps one list per
+category in `acq_drafts` (kind `ideas`; states, claim and cost as in Listing 改进): the words and the
+seller's own answers in `facts_json`, the model's in `body`. 分类 is the only model call of 发现新品 and runs
+after a click (`acq_writer.sort_words`): product / brand / other. `disc_ideas_engine.py` is pure and drops
+any word that is not in the list, and a brand named in one word sets aside every word with it. The
+seller's answer always wins, and sorting by hand needs no model. The ten strongest product words are
+then looked up and judged by 需求走势 with one wait and one brand choice for all of them
+(`profile_json["acquisition"]["ideas"]`): 值得查 (rising and not past its season, highest low end of the
+forecast first), 突然爆发 apart, 先不看. It never says 值得做: of 50 words, one to three can look like growth
+by luck. Adding a word makes a `disc_candidates` row with source `trends`; 不要 keeps one with state
+`rejected`, which the 候选清单 never shows. Rules and categories are in `discover_ideas.yaml`; both file layouts
+were taken from public exports, none of the seller's own has been read yet.
+
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
 after that only emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
@@ -327,8 +341,8 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪);
-发现新品 steps 1-2 (候选清单 + 利润和本金, 需求走势和预测). Planned (no code yet): the other steps of
-发现新品 (ideas, certificates and brands, the Amazon market check, the test sale), Amazon
+发现新品 steps 1-3 (候选清单 + 利润和本金, 需求走势和预测, 找点子). Planned (no code yet): the other steps of
+发现新品 (certificates and brands, the Amazon market check, the test sale), Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

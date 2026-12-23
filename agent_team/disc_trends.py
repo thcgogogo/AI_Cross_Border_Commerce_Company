@@ -160,8 +160,10 @@ def _mine(session, table, company_id, rules):
                                           property=rules["property"])
 
 
-def import_files(company_id, words, lead_weeks, files):
-    """Save the files of one idea, given as [(name, bytes)]. Returns the words they held."""
+def import_files(company_id, words, lead_weeks, files,
+                 unknown="不在这个商品的搜索词里。请先在「编辑」里加上，或者重新下载。"):
+    """Save files given as [(name, bytes)] for these words. Returns the words they held;
+    `unknown` is what to say about any other word."""
     rules, today, problems, read = pack(), operator_items.business_today(), [], {}
     if not words:
         raise ProductError("请先在「编辑」里填写买家会搜的词。")
@@ -170,8 +172,7 @@ def import_files(company_id, words, lead_weeks, files):
             one = read_file(raw, name, today)
             for word, values in one["words"].items():
                 if word not in words:
-                    raise ProductError(f"文件里的「{word[:60]}」不在这个商品的搜索词里。"
-                                       "请先在「编辑」里加上，或者重新下载。")
+                    raise ProductError(f"文件里的「{word[:60]}」{unknown}")
                 if word in read:
                     raise ProductError(f"「{word}」在两份文件里都有，请只上传一份。")
                 read[word] = (one, values)
@@ -252,22 +253,26 @@ def load(session, company_id, words=None):
             "points": _points(session, company_id, rules, words)}
 
 
+def judge_word(loaded, word, lead_weeks):
+    """Label and forecast of one word, or None when it has no file."""
+    if word not in loaded["points"]:
+        return None
+    found = _judge(loaded["points"][word], lead_weeks, loaded["today"], loaded["rules"])
+    found.pop("saved")
+    return {**found, "word": word, "until": found["until"].isoformat()}
+
+
 def demand(loaded, words, lead_weeks):
     """需求走势 of one idea: the answer of its first word, and every word that has a file."""
-    rules, points = loaded["rules"], loaded["points"]
-    out = {"words": [], "links": links(words, rules), "title": None, "until": None}
-    for word in words:
-        if word in points:
-            found = _judge(points[word], lead_weeks, loaded["today"], rules)
-            found.pop("saved")
-            found.update(word=word, until=found["until"].isoformat())
-            out["words"].append(found)
+    judged = [judge_word(loaded, word, lead_weeks) for word in words]
+    out = {"words": [w for w in judged if w], "links": links(words, loaded["rules"]),
+           "title": None, "until": None}
     if not words:
         return {**out, "answer": "unknown", "reason": "还没填买家会搜的词，查不了需求走势。"}
-    if words[0] not in points:
+    if judged[0] is None:
         return {**out, "answer": "unknown",
                 "reason": f"还没有「{words[0]}」的需求走势，请上传 Google Trends 文件。"}
-    main = out["words"][0]
+    main = judged[0]
     return {**out, "answer": main["answer"], "title": main["title"], "until": main["until"],
             "reason": f"「{words[0]}」{main['reason']}"}
 

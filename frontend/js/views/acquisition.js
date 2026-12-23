@@ -8,8 +8,8 @@
 // search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
 // TikTok Shop ranks creators by profit (acquisition_creators.js), says who to write to today
 // (acquisition_outreach.js, also a card of its own) and splits the limit between creator
-// commission and ads. 发现新品 (acquisition_discover.js, a card of its own) is about products
-// the seller does not sell yet, so its tab is always there. Python computes every number
+// commission and ads. 发现新品 (acquisition_ideas.js and acquisition_discover.js, cards of
+// their own) is about products the seller does not sell yet, so its tab is always there. Python computes every number
 // (GET /api/acquisition, …/ads, …/traffic, …/creators, …/discover); this view lays them out
 // and sends the seller's inputs back.
 // ===========================================================================
@@ -19,6 +19,7 @@ import { renderErrorState, isAuthError, requestLogin } from "../errors.js";
 import { adsHTML, day, errorHTML, money, resultsHTML, weeklyHTML } from "./acquisition_ads.js";
 import { creatorsHTML } from "./acquisition_creators.js";
 import { discoverCard } from "./acquisition_discover.js";
+import { ideasCard } from "./acquisition_ideas.js";
 import { listingCard } from "./acquisition_listing.js";
 import { outreachCard } from "./acquisition_outreach.js";
 import { trafficHTML } from "./acquisition_traffic.js";
@@ -249,7 +250,8 @@ export async function mount(el, ctx) {
   const listing = tab === "amazon"
     ? listingCard({ product: new URLSearchParams(location.search).get("listing"), onLive: () => load() }) : null;
   const outreach = tab === "tiktok" ? outreachCard({ onSamples: () => load() }) : null;
-  const discover = tab === DISCOVER.key ? discoverCard() : null;
+  const discover = tab === DISCOVER.key ? discoverCard({ onChange: () => ideas.refresh() }) : null;
+  const ideas = discover && ideasCard({ onAdded: () => discover.refresh() });
 
   el.innerHTML = `<div class="page acq">
     ${pageHead("获客", discover ? "找新的商品来卖。先花时间查清楚，再决定要不要花钱进货。"
@@ -271,7 +273,7 @@ export async function mount(el, ctx) {
     draw();
     if (listing && listing.el.isConnected) listing.refresh();
     if (outreach && outreach.el.isConnected) outreach.refresh(creators.creators);
-    if (discover) discover.refresh();
+    if (discover) { ideas.refresh(); discover.refresh(); }
     return true;
   };
 
@@ -281,7 +283,7 @@ export async function mount(el, ctx) {
     tabsHost.innerHTML = tabsHTML([{ key: "overview", label: "总览" }, ...mine, DISCOVER],
       platform || discover ? tab : "overview");
     if (discover) {
-      if (!discover.el.isConnected) body.replaceChildren(discover.el);
+      if (!discover.el.isConnected) body.replaceChildren(ideas.el, discover.el);
       return;
     }
     if (!platform) {
