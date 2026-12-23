@@ -29,7 +29,7 @@ Three surfaces, all sign-in required:
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
   产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
   广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
-  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; steps 1 to 4 are built.
+  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; steps 1 to 5 are built.
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -278,8 +278,7 @@ the maths of `acq_costs`, at the lower of the seller's price and the middle one 
 prices they typed: 赚不到 (no room, or the limit pays for fewer than `min_clicks` ad clicks, our own
 rule), 还不知道 (names what is missing) or 可以继续查. `freight_cost` is paid before the first sale and `delivery_cost` on it, so the most that
 can be lost is units × (goods + freight) + one-off costs. No total score, no model call, no run
-record. Rules are in `discover.yaml`. Migration 0025 also made `disc_market_rows` for a later step;
-nothing writes it yet.
+record. Rules are in `discover.yaml`.
 
 **需求走势和预测** is its second check, from the Google Trends file the seller uploads for an idea's
 search words (US, five years; the page gives the link). `disc_trends.py` reads both pages Google runs:
@@ -304,10 +303,23 @@ was checked are in `discover_rules.yaml` (marked old after 180 days). `disc_rule
 time 发现新品 goes online, after a click, to the US safety agency (CPSC) with one product word. The
 agency ignores a parameter it does not know and then returns everything, and it finds "fan" in
 "infant", so only whole words count. A search that fails is an error (502) and never "no recalls";
-recalls decide nothing. `disc_candidates.verdict` joins the three checks: the first one failed is the
-answer (赚不到, 先别卖, then 需求在降 / 突然爆发 / 到货时已过季); then 还不知道, 可以继续查 (能不能卖 still
-open), 先办证, 可以试卖 (a small test order). Papers cost money, so they are asked for only when profit
-and demand pass.
+recalls decide nothing.
+
+**Amazon 市场检查** asks whether a new seller gets anywhere with this kind of product. It needs an Amazon
+Professional account, so an idea can go on without it. The seller uploads the two files of one niche in
+Product Opportunity Explorer (Products, Search Terms) and types two launch numbers that Amazon shows only
+on screen. `disc_market.py` reads them strictly (US dollars, English headers, shares as fractions) into
+`disc_market_rows`, with the niche and the numbers in `disc_candidates.market_json`. One idea has one
+niche: files of another one replace everything and must come together; an older file replaces nothing.
+`disc_market_engine.py` is pure: 太挤 only when an exact 5% test shows that fewer than 1 launch in 10
+succeeds, else 新品有机会 or 看不出来; the middle price weighted by clicks (it replaces the five typed
+prices in 利润和本金); who gets the clicks; orders = searches × conversion; and a first batch from what a
+typical new product of the list sells in 90 days. Rules and column names are in `amazon_niche.yaml`; the
+names are **provisional** (from an open-source tool, not from Amazon).
+
+`disc_candidates.verdict` joins the checks: the first one failed is the answer (赚不到, 先别卖, then 需求在降 /
+突然爆发 / 到货时已过季, then 太挤); then 还不知道, 可以继续查 (能不能卖 still open), 先办证, 可以试卖 (a small test
+order). Papers cost money, so they are asked for only when profit and demand pass.
 
 **找点子** suggests products, from Google's list of rising searches (one category, Google Shopping, US,
 12 months) that the seller uploads or pastes; nothing is fetched. `disc_ideas.py` keeps one list per
@@ -354,8 +366,8 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪);
-发现新品 steps 1-4 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖). Planned (no code yet): the other
-steps of 发现新品 (the Amazon market check, the test sale), Amazon
+发现新品 steps 1-5 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查). Planned (no code
+yet): the last step of 发现新品 (the test sale), Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

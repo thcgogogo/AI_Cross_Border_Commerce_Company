@@ -229,6 +229,11 @@ export const answerRules = (id, answers) =>
   postJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/rules`, { answers });
 export const searchRecalls = (id, word) =>
   postJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/recalls`, { word });
+export const importMarket = (id, formData) =>
+  postForm(`/api/acquisition/discover/${encodeURIComponent(id)}/market`, formData);
+export const clearMarket = (id) => delJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/market`);
+export const saveLaunches = (id, numbers) =>
+  postJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/launches`, numbers);
 const ideas = (id, part = "") => `/api/acquisition/discover/ideas/${encodeURIComponent(id)}${part}`;
 export const getIdeas = () => getJSON("/api/acquisition/discover/ideas");
 export const saveIdeas = (formData) => postForm("/api/acquisition/discover/ideas", formData);

@@ -1258,7 +1258,7 @@ class AcqAction(Base):
 # ===========================================================================
 # 发现新品 — finding new products worth selling, a part of 获客. Migration 0025 creates all
 # four tables at once: 候选清单 (disc_candidates), 需求走势和预测 (disc_trend_points,
-# disc_forecasts) and Amazon 市场检查 (disc_market_rows, not written yet). The lists of 找点子
+# disc_forecasts) and Amazon 市场检查 (disc_market_rows). The lists of 找点子
 # are acq_drafts of kind "ideas".
 # A candidate is not a product yet, so it has no ASIN and cannot live in acq_products.
 # ===========================================================================

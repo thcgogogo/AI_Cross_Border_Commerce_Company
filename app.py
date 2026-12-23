@@ -67,6 +67,7 @@ from agent_team import (  # noqa: E402
     delivery,
     disc_candidates,
     disc_ideas,
+    disc_market,
     disc_rules,
     disc_trends,
     file_pickup,
@@ -388,6 +389,7 @@ def _validate_industry_packs_or_exit():
         disc_trends.validate_pack()
         disc_ideas.validate_pack()
         disc_rules.validate_pack()
+        disc_market.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3975,7 +3977,7 @@ def today_pickup_check():
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
 # acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
 # acq_tiktok_engine), 邀请与样品跟进 (acq_outreach), 本周行动 and 效果追踪 (acq_actions) and
-# 发现新品 (disc_candidates, disc_trends, disc_ideas, disc_rules).
+# 发现新品 (disc_candidates, disc_trends, disc_ideas, disc_rules, disc_market).
 # Figures only, no model and no run, except the buttons that ask for a text or a sorting.
 # ---------------------------------------------------------------------------
 def _json_dict():
@@ -4475,8 +4477,8 @@ def acquisition_undo(action_id):
 @app.route("/api/acquisition/discover")
 def acquisition_discover():
     """发现新品: the 候选清单, each idea with its answer: whether it can make money, the most it
-    can lose, what could stop it in the US, and whether people still search for it when the
-    stock arrives."""
+    can lose, what could stop it in the US, whether people still search for it when the stock
+    arrives, and whether new sellers get anywhere with it on Amazon."""
     company_id, err = _today_company()
     if err:
         return err
@@ -4533,13 +4535,13 @@ def acquisition_candidate_trends(candidate_id):
     return jsonify({"ok": True, "words": words})
 
 
-def _candidate_rules(change, candidate_id, value):
-    """能不能卖: make one change to an idea and answer with the idea as it is now."""
+def _change_candidate(change, candidate_id, *value):
+    """Make one change to an idea and answer with the idea as it is now."""
     company_id, err = _today_company()
     if err:
         return err
     try:
-        candidate = change(company_id, candidate_id, value)
+        candidate = change(company_id, candidate_id, *value)
     except acq_costs.ProductError as e:
         return _product_error(e)
     if candidate is None:
@@ -4551,8 +4553,8 @@ def _candidate_rules(change, candidate_id, value):
 def acquisition_candidate_rules(candidate_id):
     """{answers: {question: answer}}: what the seller knows about certificates, brands and
     patents."""
-    return _candidate_rules(disc_candidates.answer_rules, candidate_id,
-                            _json_dict().get("answers"))
+    return _change_candidate(disc_candidates.answer_rules, candidate_id,
+                             _json_dict().get("answers"))
 
 
 @app.route("/api/acquisition/discover/<int:candidate_id>/recalls", methods=["POST"])
@@ -4560,7 +4562,35 @@ def acquisition_candidate_rules(candidate_id):
 def acquisition_candidate_recalls(candidate_id):
     """{word}: ask the US safety agency for past recalls of such products. Only the word is
     sent."""
-    return _candidate_rules(disc_candidates.search_recalls, candidate_id, _json_dict().get("word"))
+    return _change_candidate(disc_candidates.search_recalls, candidate_id,
+                             _json_dict().get("word"))
+
+
+@app.route("/api/acquisition/discover/<int:candidate_id>/market", methods=["POST", "DELETE"])
+def acquisition_candidate_market(candidate_id):
+    """Amazon 市场检查: add the two files of one niche (`files`, .csv / .xlsx), all or nothing;
+    DELETE forgets the files and the launch numbers of the idea."""
+    if request.method == "DELETE":
+        return _change_candidate(disc_candidates.clear_market, candidate_id)
+    _company, err = _today_company()
+    if err:
+        return err
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        return jsonify({"error": "请选择文件。"}), 400
+    try:
+        workflow_chassis.screen_uploads([("files", "Amazon 市场文件", f) for f in files],
+                                        config.MAX_UPLOAD_BYTES_PER_FILE)
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    return _change_candidate(disc_candidates.import_market, candidate_id,
+                             [(f.filename, f.read()) for f in files])
+
+
+@app.route("/api/acquisition/discover/<int:candidate_id>/launches", methods=["POST"])
+def acquisition_candidate_launches(candidate_id):
+    """{launched, succeeded}: two numbers Amazon shows only on screen. Empty ones forget them."""
+    return _change_candidate(disc_candidates.save_launches, candidate_id, _json_dict())
 
 
 def _ideas(change=None):
