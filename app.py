@@ -51,8 +51,10 @@ from agent_team import (  # noqa: E402
     acq_actions,
     acq_costs,
     acq_creators,
+    acq_drafts,
     acq_imports,
     acq_listing,
+    acq_outreach,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -377,6 +379,7 @@ def _validate_industry_packs_or_exit():
         acq_costs.validate_all_packs()
         acq_actions.validate_packs()
         acq_listing.validate_pack()
+        acq_outreach.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3963,8 +3966,8 @@ def today_pickup_check():
 # AI 获客 — 产品成本表 and what each product can afford to spend on winning an order
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
 # acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
-# acq_tiktok_engine) and 本周行动 and 效果追踪 (acq_actions).
-# Figures only, no model and no run, except 写新文案 of Listing 改进.
+# acq_tiktok_engine), 邀请与样品跟进 (acq_outreach) and 本周行动 and 效果追踪 (acq_actions).
+# Figures only, no model and no run, except the two buttons that ask for a text.
 # ---------------------------------------------------------------------------
 def _json_dict():
     data = request.get_json(silent=True)
@@ -3981,7 +3984,8 @@ def acquisition_data():
     company_id, err = _today_company()
     if err:
         return err
-    return jsonify({**acq_costs.payload(company_id), **acq_actions.overview(company_id)})
+    return jsonify({**acq_costs.payload(company_id), **acq_actions.overview(company_id),
+                    "creators_due": acq_outreach.due(company_id)})
 
 
 @app.route("/api/acquisition/products", methods=["POST"])
@@ -4231,6 +4235,19 @@ def acquisition_listing(product_id):
         return _product_error(e)
 
 
+def _start_draft(module, *which):
+    """Claim the row, then let a model write in the background."""
+    try:
+        job = module.begin(*which)
+    except acq_costs.ProductError as e:
+        body, status = _product_error(e)
+        if isinstance(e, acq_drafts.NoModel):
+            body = jsonify({"error": str(e), "code": "no_models_configured"})
+        return body, status
+    threading.Thread(target=module.write, kwargs=job, daemon=True).start()
+    return jsonify({"ok": True, "state": "writing"}), 202
+
+
 @app.route("/api/acquisition/listing/<product_id>/draft", methods=["POST"])
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def acquisition_listing_draft(product_id):
@@ -4240,15 +4257,7 @@ def acquisition_listing_draft(product_id):
     company_id, err = _today_company()
     if err:
         return err
-    try:
-        job = acq_listing.begin(company_id, product_id)
-    except acq_costs.ProductError as e:
-        body, status = _product_error(e)
-        if isinstance(e, acq_listing.NoModel):
-            body = jsonify({"error": str(e), "code": "no_models_configured"})
-        return body, status
-    threading.Thread(target=acq_listing.write, kwargs=job, daemon=True).start()
-    return jsonify({"ok": True, "state": "writing"}), 202
+    return _start_draft(acq_listing, company_id, product_id)
 
 
 @app.route("/api/acquisition/listing/<product_id>/text", methods=["POST"])
@@ -4332,8 +4341,8 @@ def acquisition_creators_export():
 
 @app.route("/api/acquisition/creators/samples", methods=["POST"])
 def acquisition_creator_samples():
-    """{creator, product, samples}: how many samples a creator got. The order file does not
-    say it."""
+    """{creator, product, samples, delivered_on?}: how many samples a creator got, and when
+    the last one arrived. The order file does not say it."""
     company_id, err = _today_company()
     if err:
         return err
@@ -4342,6 +4351,91 @@ def acquisition_creator_samples():
     except acq_costs.ProductError as e:
         return _product_error(e)
     return jsonify({"ok": True})
+
+
+@app.route("/api/acquisition/outreach")
+def acquisition_outreach():
+    """邀请与样品跟进: the creators to write to today, the waiting ones and the quota."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify(acq_outreach.payload(company_id))
+
+
+@app.route("/api/acquisition/outreach/state")
+def acquisition_outreach_state():
+    """The creators whose message is still being written."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify({"writing": acq_outreach.writing(company_id)})
+
+
+def _outreach(change):
+    """Run one change of 邀请与样品跟进 and return the card as it is afterwards."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        done = change(company_id)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify({**acq_outreach.payload(company_id), "done": done})
+
+
+@app.route("/api/acquisition/outreach", methods=["POST"])
+def acquisition_outreach_add():
+    """{creators (one per line), product, commission_pct, sample}: put creators on the list,
+    or change the offer of those not contacted yet."""
+    return _outreach(lambda company_id: acq_outreach.add(company_id, _json_dict()))
+
+
+@app.route("/api/acquisition/outreach/facts", methods=["POST"])
+def acquisition_outreach_facts():
+    """{product, facts, language}: what the messages about a product may say."""
+    return _outreach(lambda company_id: acq_outreach.save_facts(company_id, _json_dict()))
+
+
+@app.route("/api/acquisition/outreach/quota", methods=["POST"])
+def acquisition_outreach_quota():
+    """{quota}: the seller's own weekly invitation quota on TikTok. Empty forgets it."""
+    return _outreach(lambda company_id: acq_outreach.save_quota(
+        company_id, _json_dict().get("quota")))
+
+
+@app.route("/api/acquisition/outreach/<int:creator_id>", methods=["POST", "DELETE"])
+def acquisition_outreach_creator(creator_id):
+    """POST {to, delivered_on?, samples?}: what happened with a creator on TikTok. DELETE
+    takes them off the list with their messages."""
+    if request.method == "DELETE":
+        return _outreach(lambda company_id: acq_outreach.delete(company_id, creator_id))
+    return _outreach(lambda company_id: acq_outreach.move(company_id, creator_id, _json_dict()))
+
+
+@app.route("/api/acquisition/outreach/<int:creator_id>/draft", methods=["POST"])
+@limiter.limit(config.acq_message_rate_limit, key_func=_run_rate_key)
+def acquisition_outreach_draft(creator_id):
+    """写消息: a model drafts today's message in the background. The page asks /state until
+    it is done."""
+    config.load_env()
+    company_id, err = _today_company()
+    if err:
+        return err
+    return _start_draft(acq_outreach, company_id, creator_id)
+
+
+@app.route("/api/acquisition/outreach/<int:creator_id>/text", methods=["POST"])
+def acquisition_outreach_text(creator_id):
+    """{text}: the seller's own version of today's message, checked again."""
+    return _outreach(lambda company_id: acq_outreach.edit(company_id, creator_id, _json_dict()))
+
+
+@app.route("/api/acquisition/outreach/<int:creator_id>/sent", methods=["POST", "DELETE"])
+def acquisition_outreach_sent(creator_id):
+    """已发送: the seller sent the message on TikTok; the app itself never sends one. DELETE
+    takes that back."""
+    change = acq_outreach.unsend if request.method == "DELETE" else acq_outreach.sent
+    return _outreach(lambda company_id: change(company_id, creator_id))
 
 
 @app.route("/api/acquisition/actions", methods=["POST"])

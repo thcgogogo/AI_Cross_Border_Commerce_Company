@@ -1,0 +1,86 @@
+# When to write to a creator, TikTok's own limits, and the word lists the messages are checked
+# with (邀请与样品跟进). Content, not code. Claims and units are read from amazon_listing.yaml.
+#
+# Where the rules come from (checked 2026-12-23):
+#   weekly quota   "Creator Outreach Quota Rule Adjustment", for partners:
+#                  https://partner.tiktokshop.com/docv2/page/vzfn7sdc
+#                  From 15 October 2026, the US first. It depends on the seller's tier and the
+#                  creator's level, so the seller enters their own number. It "does not come
+#                  back until the next Sunday refresh"; 200 creators a day at most; creators
+#                  already connected do not use it.
+#   five messages  "How to message and chat with creators":
+#                  https://seller-us.tiktok.com/university/essay?knowledge_id=2725932827150123
+#   14 days        A creator has 14 days after delivery to post, once extended by 7. Known only
+#                  from published guides, not from a TikTok page we could open.
+# Everything under "ours" is this project's own rule.
+rules:
+  daily_max: 200
+  unanswered_max: 5             # messages to a creator who has not replied
+  # The hour of the Sunday refresh is only known from other tools: 11 or 12 in California. This
+  # is 12 there in winter, as weekday (Monday is 0) and hour in UTC.
+  week_starts: [6, 20]
+  min_commission_pct: 1
+  max_commission_pct: 80
+  # ours
+  remind_days: 3                # no reply after this many days: one reminder
+  close_days: 3                 # still none after the last message: closed
+  reminders: 1
+  checkin_days: 14              # after a sample arrived without a video
+  lost_days: 30                 # 样品落空
+  message_chars: 500            # an invitation's message box is said to take no more
+  stuck_minutes: 20             # a draft not finished by then has been interrupted
+
+# The languages a message can be written in: [shown, told to the model]. The claims list only
+# knows English and Chinese, so the page asks the seller to read the others more carefully.
+languages:
+  en: [英语, English]
+  es: [西班牙语, Spanish]
+  pt: [葡萄牙语, Portuguese]
+  de: [德语, German]
+  fr: [法语, French]
+  it: [意大利语, Italian]
+  ja: [日语, Japanese]
+  id: [印尼语, Indonesian]
+  ms: [马来语, Malay]
+  th: [泰语, Thai]
+  vi: [越南语, Vietnamese]
+  zh: [中文, Chinese]
+checked_languages: [en, zh]
+
+# A sentence with one of these talks about the creator's pay.
+commission_words: [commission, earn, per sale, each sale, every sale, per order, each order,
+                   every order, you get, you'll get, you will get, payout, 佣金, 提成, 分成,
+                   comisión, comisiones, comissão, provision, commissione, provvigione, komisi,
+                   コミッション, 報酬, ค่าคอม, hoa hồng]
+sample_words: [sample, 样品, 寄样, muestra, amostra, muster, échantillon, campione, campioni,
+               サンプル, sampel, ตัวอย่าง, hàng mẫu, mẫu thử]
+
+# Other ways to be in touch. Talking to a creator outside TikTok is not allowed there.
+contact_words: [whatsapp, whats app, wechat, weixin, 微信, telegram, instagram, facebook, discord,
+                snapchat, skype, viber, zalo, kakaotalk, line id, 加我, e mail, email, gmail,
+                邮箱, 邮件, phone number, call me, text me, 电话, 手机号]
+
+# Phrases that need the seller's own words behind them, by the reason the page shows. One that
+# is in the product facts is allowed.
+promises:
+  你没有答应过这笔钱:
+    [flat fee, fixed fee, upfront, up front, bonus, paid partnership, paid collaboration,
+     sponsorship fee, cash, gift card, 坑位费, 固定费用, 奖金, 保底]
+  不能保证收入或销量:
+    [guaranteed, guarantee, easy money, passive income, will sell out, go viral, 保证, 爆单, 稳赚]
+  商品事实里没有这个说法:
+    ["#1", number one, best seller, best selling, bestseller, bestselling, top rated, thousands,
+     hundreds, millions, everyone loves, customers love, buyers love, limited stock,
+     almost sold out, selling fast, 销量第一, 全网最低, 买家都说, 热卖]
+# Never allowed: paying for a review of one kind breaks the US rule 16 CFR 465.4.
+opinions: [positive review, good review, great review, 5 star, five star, 好评, 五星]
+
+# Two words that look like a claim in a listing but are not one in a message.
+not_claims: [one free, you free, it free, completely free, totally free, absolutely free,
+             hassle free, our friendly, very friendly, super friendly, quick friendly, been approved,
+             get approved, was approved, sample approved, request approved, arrived safe, stay safe,
+             we tested, been tested]
+
+# Orders from here do not show that the creator posted anything. PROVISIONAL, like the other
+# words of the order file.
+not_posts: [showcase, 橱窗, 商品橱窗]

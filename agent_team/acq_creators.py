@@ -29,6 +29,7 @@ from . import acq_tiktok_engine as engine
 from .acq_costs import ProductError
 from .acq_imports import TIKTOK
 from .db import session_scope
+from .acq_outreach_engine import ENDED, SAMPLED
 from .models import ACQ_ACTION_DONE, ACQ_ACTION_LATER, AcqCreator, AcqCreatorOrder
 
 FIELDS = ("order_id", "sku", "product_id", "creator", "currency", "ordered_on", "price",
@@ -65,7 +66,8 @@ def _samples(company_id):
 
 def save_samples(company_id, data):
     """Remember how many samples a creator got of one product: {creator, product (the cost
-    sheet row), samples}. 0 forgets them."""
+    sheet row), samples}. 0 forgets them. With `delivered_on`, the day the last one arrived,
+    邀请与样品跟进 waits for the video."""
     handle = acq_costs.as_text(data.get("creator")).lstrip("@").lower()
     count = acq_costs.plain_number(acq_costs.as_text(data.get("samples")))
     product = next((r for r in acq_costs.cost_rows(company_id, TIKTOK)
@@ -77,6 +79,11 @@ def save_samples(company_id, data):
         problems.append(f"样品数要填 0 到 {MAX_SAMPLES} 的整数。")
     if product is None:
         problems.append("请选择寄出的商品。")
+    delivered = None
+    if "delivered_on" in data:
+        delivered = _delivered(data["delivered_on"], problems)
+        if count == 0:
+            problems.append("寄过样品才有送达日期，样品数至少填 1。")
     if problems:
         raise ProductError(problems)
     now = datetime.utcnow()
@@ -90,8 +97,25 @@ def save_samples(company_id, data):
                 session.add(creator)
             creator.samples, creator.product_id = int(count), product["product_id"]
             creator.currency, creator.updated_at = product["currency"], now
+            if delivered:
+                creator.state, creator.reminders = SAMPLED, 0
+                creator.sample_delivered_on = delivered
+            elif not count and creator.state == SAMPLED:
+                creator.state, creator.sample_delivered_on = ENDED, None
     except IntegrityError as e:              # the same form arrived twice
         raise ProductError("这个达人刚刚已经保存过了，请刷新页面。", 409) from e
+
+
+def _delivered(text, problems):
+    today = operator_items.business_today()
+    try:
+        day = date.fromisoformat(acq_costs.as_text(text))
+    except ValueError:
+        problems.append("请填写样品送达的日期。")
+        return None
+    if not today - timedelta(days=365) <= day <= today:
+        problems.append("送达日期要在过去一年内，不能晚于今天。")
+    return day
 
 
 # ---------------------------------------------------------------------------

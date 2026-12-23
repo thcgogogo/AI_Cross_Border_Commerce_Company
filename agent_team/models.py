@@ -1039,9 +1039,9 @@ class OperatorItemEvent(Base):
 # ===========================================================================
 # AI 获客 — winning more customers for products the seller already sells (design doc:
 # "AI 获客: design of the first six features"). Migration 0024 creates all seven tables at
-# once. Written so far: acq_products (step 1), acq_search_terms and acq_actions (广告词清理,
-# 本周行动). Later steps fill the rest: 流失诊断 (acq_traffic), Listing 改进 (acq_drafts),
-# 达人利润榜 (acq_creator_orders), 邀请与样品跟进 (acq_creators, acq_drafts).
+# once: 产品成本表 (acq_products), 广告词清理 (acq_search_terms), 流失诊断 (acq_traffic), Listing
+# 改进 (acq_drafts), 达人利润榜 (acq_creator_orders), 邀请与样品跟进 (acq_creators, acq_drafts)
+# and 本周行动 (acq_actions).
 # Amounts stay in the product's own currency and are never added across currencies.
 # ===========================================================================
 ACQ_DRAFT_SAVED = "saved"          # what the seller typed in; nothing written yet
@@ -1049,6 +1049,7 @@ ACQ_DRAFT_WRITING = "writing"
 ACQ_DRAFT_OPEN = "draft"
 ACQ_DRAFT_USED = "used"            # the seller put it on the platform
 ACQ_LISTING = "listing"            # a kind of draft, and of action when it goes live
+ACQ_FACTS = "facts"                # a kind of draft: what messages about a product may say
 ACQ_ACTION_OPEN = "open"
 ACQ_ACTION_DONE = "done"            # the seller made the change on the platform
 ACQ_ACTION_DECLINED = "declined"
@@ -1056,7 +1057,7 @@ ACQ_ACTION_LATER = "later"          # hidden until snooze_until
 ACQ_SOURCE_ADS = "ads"
 ACQ_SOURCE_PRODUCTS = "products"
 ACQ_SOURCE_QUERIES = "queries"
-ACQ_CREATOR_TO_CONTACT = "to_contact"
+ACQ_CREATOR_TO_CONTACT = "to_contact"      # the others are in acq_outreach_engine
 
 
 class AcqProduct(Base):
@@ -1176,7 +1177,11 @@ class AcqCreatorOrder(Base):
 
 
 class AcqCreator(Base):
-    """One creator and where the seller stands with them, from first contact to samples."""
+    """One creator and where the seller stands with them, from first contact to samples.
+    `product_id`, `currency` and `updated_at` belong to `samples`, the total the seller
+    entered for 达人利润榜; the product of an invitation is on its draft. `note` is encrypted
+    when the install has keys. The cost of a sample comes from the cost sheet, so
+    `sample_cost` stays empty."""
     __tablename__ = "acq_creators"
     __table_args__ = (UniqueConstraint("company_id", "platform", "handle",
                                        name="uq_acq_creator"),)
@@ -1200,8 +1205,8 @@ class AcqCreator(Base):
 
 
 class AcqDraft(Base):
-    """Text a model drafted for the seller to edit and copy: a listing, an invitation or a
-    reminder. `facts_json` (what it was written from, reviews included), `body` and
+    """Text a model drafted for the seller to edit and copy: a listing or a message to a
+    creator. `facts_json` (what it was written from, reviews included), `body` and
     `edited_body` are encrypted like Fusion messages. The app never sends one; `used_at` is
     the seller marking it 已发送 / 已上线. `audit_warning` is why the last attempt failed."""
     __tablename__ = "acq_drafts"
@@ -1212,7 +1217,7 @@ class AcqDraft(Base):
     creator_id = Column(Integer, ForeignKey("acq_creators.id"), nullable=True, index=True)
     platform = Column(String(16), nullable=False)
     product_id = Column(String(64), nullable=True)
-    kind = Column(String(16), nullable=False)           # listing | invite | reminder
+    kind = Column(String(16), nullable=False)  # listing | invite | reminder | checkin | facts
     state = Column(String(16), nullable=False, default=ACQ_DRAFT_OPEN)
     facts_json = Column(Text, nullable=True)
     body = Column(Text, nullable=True)

@@ -2,18 +2,13 @@
 acq_listing.py — AI 获客, Amazon: Listing 改进, from what the seller types in to the text they
 copy into Amazon (design doc: "AI 获客: design of the first six features", step 4).
 
-One product is worked on in one `acq_drafts` row, the newest of its kind:
-
-    saved    the current text, the product facts and the reviews are stored and checked
-    writing  a model is drafting in the background (run_id says which run)
-    draft    there is a text to edit and copy
-    used     已上线: the seller put it in Amazon. The next save starts a new row
+One product is worked on in one `acq_drafts` row, the newest of its kind; acq_drafts.py has
+its states and runs the model. `used` is 已上线: the next save starts a new row.
 
 Saving is free: it checks the current text against Amazon's rules and lists the searches that
 bring orders but are missing from it. Only 写新文案 calls a model (acq_writer), and its cost is
 kept with the run. Problems are worked out again on every request, so a fact added later
-clears them at once. What the seller types in, the reviews and the texts are encrypted when
-the install has keys.
+clears them at once.
 """
 import hashlib
 import json
@@ -21,30 +16,25 @@ import logging
 import re
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, or_
-
-from . import (acq_actions, acq_costs, acq_diagnosis, acq_imports, acq_writer, config, crypto,
-               metrics_store, operator_items)
+from . import (acq_actions, acq_costs, acq_diagnosis, acq_drafts, acq_imports, acq_writer,
+               operator_items)
 from . import acq_amazon_engine as ads_engine
 from . import acq_listing_engine as engine
 from . import acq_traffic_engine as traffic
 from .acq_costs import PackError, ProductError
+from .acq_drafts import read as _read
+from .acq_drafts import write as _write
 from .acq_imports import AMAZON, SOURCE_QUERIES
 from .db import session_scope
 from .models import (ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING,
-                     ACQ_LISTING, RUN_FAILED, RUN_KIND_ACQ_DRAFT, RUN_SUCCEEDED, AcqDraft, Run)
+                     ACQ_LISTING, AcqDraft, Run)
 
 MAX_REVIEWS, MAX_FACTS, MAX_OTHERS, MAX_LINES = 200, 40, 30, 10
 SHOWN_TERMS = 20
-INTERRUPTED = "上次没有写完，程序中途停了。请再试一次。"
 RULES = ("title_chars", "highlights_chars", "title_symbols", "title_repeats", "bullet_symbols",
          "bullets_min", "bullets_max", "bullet_more_than", "bullet_fewer_than", "bullets_total",
          "quote_words", "quote_chars", "max_terms", "query_days", "stuck_minutes")
 log = logging.getLogger(__name__)
-
-
-class NoModel(ProductError):
-    """No model key is configured."""
 
 
 # ---------------------------------------------------------------------------
@@ -89,26 +79,6 @@ def _rows(session, company_id, product_id=None):
     return found.order_by(AcqDraft.id.desc())
 
 
-def _read(text):
-    plain = crypto.decrypt_string_strict(text)
-    return json.loads(plain) if plain else None
-
-
-def _write(value):
-    return crypto.encrypt_string(json.dumps(value, ensure_ascii=False))
-
-
-def _cutoff(rules):
-    return datetime.utcnow() - timedelta(minutes=rules["stuck_minutes"])
-
-
-def _state(row, rules):
-    """(state, why the last attempt failed). A run that never came back was interrupted."""
-    if row.state == ACQ_DRAFT_WRITING and row.updated_at < _cutoff(rules):
-        return (ACQ_DRAFT_OPEN if row.body else ACQ_DRAFT_SAVED), INTERRUPTED
-    return row.state, row.audit_warning or ""
-
-
 def _product(company_id, product_id):
     product = acq_diagnosis.cost_products(company_id).get(product_id)
     if product is None:
@@ -119,25 +89,10 @@ def _product(company_id, product_id):
 # ---------------------------------------------------------------------------
 # What the seller types in
 # ---------------------------------------------------------------------------
-def _line(value, label, most, problems):
-    text = " ".join(value.split()) if isinstance(value, str) else ""
-    if len(text) > most:
-        problems.append(f"{label}太长，最多 {most} 个字符。")
-    return text
-
-
-def _lines(value, label, count, most, problems):
-    lines = value if isinstance(value, list) else str(value or "").replace("\r", "\n").split("\n")
-    out = [t for t in (_line(v, label, most, problems) for v in lines) if t]
-    if len(out) > count:
-        problems.append(f"{label}最多 {count} 条。")
-    return list(dict.fromkeys(out))
-
-
 def _listing(form, problems):
-    return {"title": _line(form.get("title"), "标题", 500, problems),
-            "highlights": _line(form.get("highlights"), "商品亮点", 500, problems),
-            "bullets": _lines(form.get("bullets"), "五点描述", MAX_LINES, 1000, problems)}
+    return {"title": acq_drafts.line(form.get("title"), "标题", 500, problems),
+            "highlights": acq_drafts.line(form.get("highlights"), "商品亮点", 500, problems),
+            "bullets": acq_drafts.lines(form.get("bullets"), "五点描述", MAX_LINES, 1000, problems)}
 
 
 def read_review_file(raw, filename, rules):
@@ -173,9 +128,9 @@ def save(company_id, product_id, form, file=None):
     (bytes, name) of a review file."""
     product, rules, problems = _product(company_id, product_id), pack(), []
     listing = _listing(form, problems)
-    facts = _lines(form.get("facts"), "商品事实", MAX_FACTS, 300, problems)
-    others = _lines(re.sub("[,，、]", "\n", form.get("others") or "").lower(), "其他品牌",
-                    MAX_OTHERS, 60, problems)
+    facts = acq_drafts.lines(form.get("facts"), "商品事实", MAX_FACTS, 300, problems)
+    others = acq_drafts.lines(re.sub("[,，、]", "\n", form.get("others") or "").lower(),
+                              "其他品牌", MAX_OTHERS, 60, problems)
     if not listing["title"]:
         problems.append("请填写现在的标题。")
     if problems:
@@ -189,7 +144,7 @@ def save(company_id, product_id, form, file=None):
     with session_scope() as session:
         row = _rows(session, company_id, product_id).first()
         old = (_read(row.facts_json) if row else None) or {}
-        if row and _state(row, rules["rules"])[0] == ACQ_DRAFT_WRITING:
+        if row and acq_drafts.state(row, rules["rules"]["stuck_minutes"])[0] == ACQ_DRAFT_WRITING:
             raise ProductError("正在写新文案，请等它写完再改。", 409)
         if row is None or row.state == ACQ_DRAFT_USED:
             row = AcqDraft(company_id=company_id, platform=AMAZON, product_id=product_id,
@@ -252,11 +207,7 @@ def begin(company_id, product_id):
     """Claim the product's row for one run. Returns what `write` needs; the caller starts it
     in the background."""
     _product(company_id, product_id)
-    rules, name = pack()["rules"], acq_writer.model()
-    if name is None:
-        key = config.PROVIDERS[config.provider_for(config.acq_writer_model())]["env_key"]
-        raise NoModel(f"写文案要用到模型，但还没有配置 API 密钥。请在服务器的 .env 中设置 {key}"
-                      "（其他模型的密钥也可以）后重试。")
+    name = acq_drafts.need_model()
     with session_scope() as session:
         row = _rows(session, company_id, product_id).first()
         content = _read(row.facts_json) if row else None
@@ -265,30 +216,15 @@ def begin(company_id, product_id):
         if not content["facts"]:
             raise ProductError("请至少写一条商品事实。新文案里的数字和说法只能来自这里。")
         draft_id = row.id
-    run_id = metrics_store.create_run(company_id, f"Listing 改进 {product_id}",
-                                      kind=RUN_KIND_ACQ_DRAFT)
-    with session_scope() as session:
-        # One statement, so that two clicks cannot both win.
-        claimed = session.query(AcqDraft).filter(
-            AcqDraft.id == draft_id, AcqDraft.state != ACQ_DRAFT_USED,
-            or_(AcqDraft.state != ACQ_DRAFT_WRITING,
-                and_(AcqDraft.state == ACQ_DRAFT_WRITING, AcqDraft.updated_at < _cutoff(rules)))
-        ).update({"state": ACQ_DRAFT_WRITING, "run_id": run_id, "audit_warning": None,
-                  "updated_at": datetime.utcnow()}, synchronize_session=False)
-    if not claimed:
-        metrics_store.finish_run(run_id, RUN_FAILED)
-        raise ProductError("已经在写了，请等一会儿。", 409)
+    run_id = acq_drafts.claim(company_id, draft_id, f"Listing 改进 {product_id}",
+                              pack()["rules"]["stuck_minutes"])
     return {"company_id": company_id, "product_id": product_id, "draft_id": draft_id,
             "run_id": run_id, "model": name}
 
 
 def write(company_id, product_id, draft_id, run_id, model):
     """Draft a listing and store it. Never raises: the page shows what went wrong."""
-    cost, said, draft, error = [0.0], None, None, None
-
-    def tally(name, input_tokens, output_tokens):
-        cost[0] += config.cost_cny(name, input_tokens, output_tokens)
-
+    (cost, tally), said, draft, error = acq_drafts.meter(), None, None, None
     try:
         rules, product = pack(), _product(company_id, product_id)
         with session_scope() as session:
@@ -317,21 +253,8 @@ def write(company_id, product_id, draft_id, run_id, model):
     except Exception:  # noqa: BLE001 — a background job has nobody to raise to
         log.exception("listing draft failed for run %s", run_id)
         error = "写文案时出错了，请再试一次。"
-    try:
-        # The run first: the page reads the cost as soon as the row says it is done.
-        metrics_store.finish_run(run_id, RUN_SUCCEEDED if draft else RUN_FAILED,
-                                 total_cost_yuan=round(cost[0], 4))
-    finally:
-        with session_scope() as session:
-            row = session.query(AcqDraft).filter_by(id=draft_id, run_id=run_id,
-                                                    state=ACQ_DRAFT_WRITING).one_or_none()
-            if row is not None:             # otherwise deleted, or given up on meanwhile
-                if said and said.get("read_from"):    # paid for, so kept even without a draft
-                    row.facts_json = _write({**_read(row.facts_json), "said": said})
-                if draft:
-                    row.body, row.edited_body = _write(draft), None
-                row.state = ACQ_DRAFT_OPEN if row.body else ACQ_DRAFT_SAVED
-                row.audit_warning, row.updated_at = error, datetime.utcnow()
+    acq_drafts.finish(draft_id, run_id, cost[0], draft, error,
+                      {"said": said} if said and said.get("read_from") else None)
 
 
 # ---------------------------------------------------------------------------
@@ -386,7 +309,7 @@ def state(company_id, product_id):
     """Only whether a draft is still being written, for the page to ask often."""
     with session_scope() as session:
         row = _rows(session, company_id, product_id).first()
-        return _state(row, pack()["rules"])[0] if row else ""
+        return acq_drafts.state(row, pack()["rules"]["stuck_minutes"])[0] if row else ""
 
 
 def overview(company_id):
@@ -395,7 +318,8 @@ def overview(company_id):
     with session_scope() as session:
         rows = {}
         for row in _rows(session, company_id):
-            rows.setdefault(row.product_id, (_state(row, rules)[0], row.used_at))
+            rows.setdefault(row.product_id, (acq_drafts.state(row, rules["stuck_minutes"])[0],
+                                             row.used_at))
     out = []
     for p in flow["products"] or [{**p, "diagnosis": None} for p in
                                   acq_diagnosis.cost_products(company_id).values()]:
@@ -435,7 +359,7 @@ def payload(company_id, product_id):
         content = _read(row.facts_json) if row else None
         if not content:
             return out
-        out["state"], out["error"] = _state(row, rules["rules"])
+        out["state"], out["error"] = acq_drafts.state(row, rules["rules"]["stuck_minutes"])
         body, edited = _read(row.body), _read(row.edited_body)
         used, run = row.used_at, session.get(Run, row.run_id) if row.run_id else None
         if run and run.status != "running":

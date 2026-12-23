@@ -316,6 +316,12 @@ def run_rate_limit():
     return _env("RUN_RATE_LIMIT") or "10 per hour"
 
 
+def acq_message_rate_limit():
+    """Per-account limit on drafting messages to creators (获客). One is a single short call,
+    and a morning's list is longer than an hour's report runs."""
+    return _env("ACQ_MESSAGE_RATE_LIMIT") or "120 per hour"
+
+
 def upload_rate_limit():
     """Per-account limit on 数据收件箱 writes (/api/uploads) — generous enough
     for drag-drop bursts, tight enough that the inbox can't be hammered (it was

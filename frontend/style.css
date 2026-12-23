@@ -1534,6 +1534,11 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-listing { scroll-margin-top: 80px; }
 .acq-listing textarea { resize: vertical; line-height: 1.5; }
 .acq-listing .acq-inline input[type="file"] { max-width: 230px; }
+.acq-outreach { scroll-margin-top: 80px; }
+.acq-outreach [hidden] { display: none !important; }   /* must beat display:flex */
+.acq-outreach textarea { resize: vertical; line-height: 1.5; }
+.acq-outreach .acq-answers { flex-wrap: wrap; gap: 6px 18px; }
+.acq-quota .ghost-btn, .acq-arrived .ghost-btn { width: auto; padding: 7px 14px; }
 .acq-problems { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
 .acq-quote { margin-top: 2px; padding-left: 10px; border-left: 2px solid var(--line-2); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .acq-draft { margin-top: 16px; padding: 4px 18px 14px; border: 1px solid var(--line-2); border-radius: 12px; }
