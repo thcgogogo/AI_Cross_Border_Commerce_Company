@@ -1,13 +1,14 @@
 // ===========================================================================
 // acquisition_discover.js — 获客: 发现新品. 候选清单 with 利润和本金, 能不能卖, 需求走势 and
-// Amazon 市场检查.
+// Amazon 市场检查, and 试卖 for the ideas that are on sale.
 //
 // The seller types in a product they might sell, answers a few questions about US rules and
 // uploads its Google Trends file and Amazon's files for its niche. Python says whether it can
 // make money (`check`), what could stop it (`rules`), whether people will still search for it
-// when the stock arrives (`demand`), whether new sellers get anywhere (`market`) and the answer
-// of all of them (`verdict`), all in GET /api/acquisition/discover; this card lays it out and
-// sends the form, the answers and the files back. Nothing here asks a model.
+// when the stock arrives (`demand`), whether new sellers get anywhere (`market`), what the ads of
+// a test sale say (`test`) and the answer of all of them (`verdict`), all in GET
+// /api/acquisition/discover; this card lays it out and sends the form, the answers and the files
+// back. Nothing here asks a model.
 //
 // The card is one element with its own listeners (data-do), like acquisition_outreach.js.
 // ===========================================================================
@@ -16,7 +17,7 @@ import { esc, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { costBadge, errorHTML, money } from "./acquisition_ads.js";
 
-const PILL = { try: "pill-done", papers: "pill-running", go: "pill-done", unknown: "pill-idle", no: "pill-error" };
+const PILL = { restock: "pill-done", testing: "pill-running", try: "pill-done", papers: "pill-running", go: "pill-done", unknown: "pill-idle", no: "pill-error" };
 const TREND_PILL = { rising: "pill-done", burst: "pill-error", falling: "pill-error", flat: "pill-idle", short: "pill-idle" };
 
 // [field, label, hint, optional]. Amounts are in the candidate's currency.
@@ -205,6 +206,56 @@ function marketHTML(c, open) {
       <div class="acq-msg" role="alert" data-about="launches"></div></details>`;
 }
 
+// ---- 试卖和交接 --------------------------------------------------------------------------
+function planHTML(c) {
+  const { plan } = c.test;
+  const cost = (n) => `大约 ${esc(money(n, c.currency))} 广告费`;
+  const row = (when, what, then) => `<tr><td>${when}</td><td>${what}</td><td>${then}</td></tr>`;
+  return `<div class="acq-scroll acq-sums"><table class="acq-table">
+      <thead><tr><th>到这时候</th><th>卖成这样</th><th>怎么办</th></tr></thead><tbody>
+        ${row(`${esc(plan.first)} 次点击<br><span class="muted">${cost(plan.first_cost)}</span>`, "一单都没有", "<b>停</b>")}
+        ${plan.better == null ? "" : row(`${esc(plan.second)} 次点击<br><span class="muted">${cost(plan.second_cost)}</span>`, `${esc(plan.better)} 单或更多`, "<b>补货</b>")}
+        ${plan.worse == null ? "" : row("", plan.worse ? `${esc(plan.worse)} 单或更少` : "一单都没有", "<b>停</b>")}
+        ${row("", "在两者中间", "继续小量卖，或者先降成本、改售价")}</tbody></table></div>
+      <ul class="acq-notes muted">
+        <li>按你的售价和成本，每 100 次点击要有 ${esc(plan.needed_pct)} 单才保本。实际的点击费和你估的不一样时，按实际的判断。</li>
+        <li>只在这两个时候判断。天天看，很容易把碰巧当成真的。</li></ul>`;
+}
+
+function testHTML(c, open) {
+  const t = c.test;
+  const figures = t.started && t.clicks ? `<li>到 ${esc(t.to)}：${esc(t.clicks)} 次点击，${esc(t.orders)} 单，广告费 ${esc(money(t.spend, c.currency))}。<span class="muted">数据来源：Amazon 搜索词报告，从 ${esc(t.start)} 算起。</span></li>` : "";
+  const shared = t.shared ? `<li class="acq-why">另外有 ${esc(t.shared)} 次点击没有算：那些广告组还卖别的商品，分不清是谁的。</li>` : "";
+  const sheet = !t.started ? "" : t.in_sheet
+    ? `<p class="muted">这个商品已经在「产品成本表」里，广告词清理、流失诊断和 Listing 改进都可以用。</p>`
+    : `<p>把商品和成本放进「产品成本表」以后，广告词清理、流失诊断和 Listing 改进就可以用了。</p>
+      <div class="acq-tools">${waiter(`costs_${c.id}`, "放进产品成本表", "正在保存…", 'type="button" data-do="hand-over"')}</div>
+      <div class="acq-msg" role="alert" data-about="costs"></div>`;
+  return `<details class="acq-more" data-part="test"${open ? " open" : ""}><summary>试卖（${esc(t.started && !t.over ? "进行中" : t.title)}）</summary>
+      <p class="muted">先进一小批，投一点广告，看有没有人买。花钱之前先定好什么时候停。</p>
+      ${t.started && t.reason ? `<p>${esc(t.reason)}</p>` : ""}
+      ${figures || shared ? `<ul class="acq-notes">${figures}${shared}</ul>` : ""}
+      ${t.started ? `<div class="acq-tools"><button type="button" class="ghost-btn" data-do="upload">上传广告报告</button>
+        <input type="file" accept=".csv,.xlsx" multiple hidden data-file="ads">
+        <span class="muted acq-id">和「广告词清理」用的是同一份数据，在哪里上传都可以。</span></div>
+      <div class="acq-msg" role="alert" data-about="ads"></div>` : ""}
+      ${t.held_back ? (t.started ? "" : `<p>${esc(t.held_back)}</p>`) : planHTML(c)}
+      ${t.held_back && !t.started ? "" : `<details class="acq-more"${t.started ? "" : " open"}><summary>怎么试</summary><ol class="acq-notes">
+        <li>在 Amazon 上架这个商品，把 ASIN 填在下面。</li>
+        <li>给它单独建一个广告组，不要放别的商品。</li>
+        <li>每周下载「搜索词报告」（时间单位选「每天」）和「推广的商品报告」，日期从开始那天选起，回到这里一起上传。</li></ol></details>
+      <form data-form="test"><div class="acq-grid">
+          <div class="field"><label class="field-label" for="asin_${esc(c.id)}">ASIN</label>
+            <input class="field-input" id="asin_${esc(c.id)}" name="product_id" autocomplete="off" value="${esc(t.product_id || "")}"></div>
+          <div class="field"><label class="field-label" for="start_${esc(c.id)}">广告从哪天开始</label>
+            <input class="field-input" type="date" id="start_${esc(c.id)}" name="start" value="${esc(t.start || t.today)}"></div></div>
+        ${t.started ? `<p class="muted acq-id">改 ASIN 或开始日期，会从新的日期重新算。</p>` : ""}
+        <div class="acq-tools">${waiter(`test_${c.id}`, t.started ? "重新开始" : "开始试卖", "正在保存…", 'type="submit"')}
+          ${t.started ? `<button type="button" class="link-btn acq-del" data-do="clear-test">取消试卖</button>` : ""}</div></form>
+      <div class="acq-msg" role="alert" data-about="test"></div>`}
+      ${sheet}</details>`;
+}
+
 function trackNote(t) {
   if (!t.checked && !t.waiting) return "";
   const waiting = t.waiting ? `${t.checked ? "另有" : "有"} ${t.waiting} 次预测还没到期，以后上传新的走势文件时会核对。` : "";
@@ -221,6 +272,7 @@ function candidateHTML(c, open) {
       ${verdict.reasons.map((r, i) => `<p>${esc(r)}${i ? "" : ` ${costBadge(c)}`}</p>`).join("")}
       ${rulesHTML(c, open.has(`${c.id}:rules`))}
       ${marketHTML(c, open.has(`${c.id}:market`))}
+      ${testHTML(c, open.has(`${c.id}:test`))}
       <details class="acq-more" data-part="sums"${open.has(`${c.id}:sums`) ? " open" : ""}><summary>看怎么算的</summary>
         <h3 class="acq-sub">利润和本金</h3>${pricesHTML(c)}
         <ul class="acq-notes">${stakeNote(c)}${recoverNote(c)}
@@ -237,7 +289,8 @@ function candidateHTML(c, open) {
 }
 
 function listHTML(data, open) {
-  const list = data.candidates;
+  const list = data.candidates.filter((c) => !c.test.started);
+  const onSale = data.candidates.filter((c) => c.test.started);
   return `<section class="card">
       <h2 class="acq-h">候选清单</h2>
       <p class="muted">进货之前，先看这个商品能不能赚钱、最多会亏多少、有没有证书和专利的问题、到货时还有没有人搜。目前按 Amazon 美国站来算，金额都是美元。</p>
@@ -246,10 +299,14 @@ function listHTML(data, open) {
       ${list.length ? `<ul class="acq-todos">${list.map((c) => candidateHTML(c, open)).join("")}</ul>
       <ul class="acq-notes muted">
         <li>「可以继续查」说明按这个价格能赚钱，搜索也没有在降。接着回答「能不能卖」里的问题。</li>
-        <li>「可以试卖」说明这些检查都通过了，可以先进一小批试试，不是大批进货。没有做「Amazon 市场检查」的，还不知道竞争大不大。</li>
+        <li>「可以试卖」说明这些检查都通过了，可以先进一小批试试，不是大批进货。进货前先点开「试卖」，看花多少广告费时该停。没有做「Amazon 市场检查」的，还不知道竞争大不大。</li>
         <li>「每单最多花」要够 ${esc(data.min_clicks)} 次广告点击，不够就算赚不到。这个次数是我们定的，不是 Amazon 的规定。</li>
         ${trackNote(data.forecasts)}</ul>` : ""}
-    </section>`;
+    </section>
+    ${onSale.length ? `<section class="card">
+      <h2 class="acq-h">试卖</h2>
+      <p class="muted">已经上架、正在投广告的商品。每周上传一次广告报告，看是停、继续，还是补货。</p>
+      <ul class="acq-todos">${onSale.map((c) => candidateHTML(c, open)).join("")}</ul></section>` : ""}`;
 }
 
 // ---- the form -------------------------------------------------------------------------
@@ -417,6 +474,14 @@ export function discoverCard({ onChange }) {
       press(`search_${id}`, id, "recalls", () => api.searchRecalls(id, form.elements.word.value));
       return;
     }
+    if (form.dataset.form === "test") {
+      const { id } = form.closest("[data-id]").dataset;
+      const test = Object.fromEntries(new FormData(form));
+      await press(`test_${id}`, id, "test", () => api.startTest(id, test));
+      const item = place(id);           // an idea on test sale has its own list
+      if (item) item.scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (form.dataset.form === "launches") {
       const { id } = form.closest("[data-id]").dataset;
       const numbers = Object.fromEntries(new FormData(form));
@@ -441,10 +506,19 @@ export function discoverCard({ onChange }) {
     if (e.target.type !== "file" || !e.target.files.length) return;
     const item = e.target.closest("[data-id]");
     const { id } = item.dataset;
-    const files = new FormData();
-    for (const f of e.target.files) files.append("files", f);
-    const { file } = e.target.dataset;
+    const [{ file }, picked, files] = [e.target.dataset, [...e.target.files], new FormData()];
+    for (const f of picked) files.append("files", f);
     e.target.value = "";
+    if (file === "ads") {
+      const { currency } = data.candidates.find((c) => String(c.id) === id);
+      const box = () => place(id).querySelector("[data-about=ads]");
+      say("正在读取…", true, box());
+      const read = await send(e.target.previousElementSibling, () => api.importAcqAds(picked, currency), box());
+      if (read && await load()) {
+        say(esc(`已读入${read.reports.map((r) => `${r.label}（${r.date_from} 到 ${r.date_to}）`).join("、")}。`), true, box());
+      }
+      return;
+    }
     if (file === "market") {
       press(`market_${id}`, id, "market", () => api.importMarket(id, files));
       return;
@@ -469,6 +543,12 @@ export function discoverCard({ onChange }) {
     else if (what === "clear-market") {
       if (window.confirm(`清除「${c.name}」的 Amazon 市场数据？上传的文件和填的两个数都会删除。`)) {
         press(`market_${c.id}`, String(c.id), "market", () => api.clearMarket(c.id));
+      }
+    }
+    else if (what === "hand-over") press(`costs_${c.id}`, String(c.id), "costs", () => api.handOver(c.id));
+    else if (what === "clear-test") {
+      if (window.confirm(`取消「${c.name}」的试卖？ASIN 和开始日期会清掉，广告报告不会删除。`)) {
+        press(`test_${c.id}`, String(c.id), "test", () => api.clearTest(c.id));
       }
     }
     else if (what === "delete" && window.confirm(`从候选清单删除「${c.name}」？填过的成本会一起删除。`)) {

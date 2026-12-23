@@ -1,0 +1,12 @@
+# 发现新品, 试卖和交接 — when a small test sale is judged. Content, not code.
+# Every rule here is ours. The click counts follow from the seller's own costs: for a $25
+# product that earns $11 an order before ads, at $0.80 a click, they are 40 and 104.
+rules:
+  chance: 0.05          # an answer only when chance alone would do this less often
+  # The second point is where a good product is proven this often. "Good" sells to
+  # `good_times` as many clicks as breaking even needs, rounded up to a step of
+  # `good_step_pct` (7.3% -> 15%).
+  power: 0.8
+  good_times: 2
+  good_step_pct: 0.5
+  max_days: 365         # a start date further from today than this is a typing mistake

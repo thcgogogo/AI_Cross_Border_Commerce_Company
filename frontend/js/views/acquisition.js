@@ -456,13 +456,11 @@ export async function mount(el, ctx) {
         say(esc(`已读入 ${out.creators} 个达人的 ${out.orders} 个订单（${out.date_from} 到 ${out.date_to}）。${unpaid}`), true, card());
       }
     } else if (e.target.classList.contains("acq-ads-file") && e.target.files.length) {
-      const form = new FormData();
-      for (const file of e.target.files) form.append("files", file);
-      form.append("currency", body.querySelector("#acqAdsCurrency").value);
+      const [files, currency] = [[...e.target.files], body.querySelector("#acqAdsCurrency").value];
       const card = () => body.querySelector(".acq-ads-file").closest(".card");
       e.target.value = "";
       say("正在读取…", true, card());
-      const out = await send(body.querySelector('[data-act="ads-pick"]'), () => api.importAcqAds(form));
+      const out = await send(body.querySelector('[data-act="ads-pick"]'), () => api.importAcqAds(files, currency));
       if (out && await load()) {
         say(esc(`已读入${out.reports.map((r) => `${r.label}（${r.date_from} 到 ${r.date_to}）`).join("、")}。`), true, card());
       }

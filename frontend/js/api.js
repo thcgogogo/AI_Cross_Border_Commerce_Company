@@ -186,7 +186,19 @@ export const saveAcqTiktok = (id, values) =>
 export const importAcqProducts = (formData) => postForm("/api/acquisition/products/import", formData);
 // 广告词清理: {verdicts, counts, terms, markets, blocked, handled, …}.
 export const getAcqAds = () => getJSON("/api/acquisition/ads");
-export const importAcqAds = (formData) => postForm("/api/acquisition/ads", formData);
+// Ad reports. The day each file was saved says how far its orders are complete: a file has no
+// line for a day without clicks.
+export function importAcqAds(files, currency) {
+  const form = new FormData();
+  for (const file of files) {
+    const saved = new Date(file.lastModified);
+    form.append("files", file);
+    form.append("saved_on", [saved.getFullYear(), saved.getMonth() + 1, saved.getDate()]
+      .map((n) => String(n).padStart(2, "0")).join("-"));
+  }
+  form.append("currency", currency);
+  return postForm("/api/acquisition/ads", form);
+}
 export const clearAcqAds = () => delJSON("/api/acquisition/ads");
 export const saveAcqBrand = (words) => postJSON("/api/acquisition/ads/brand", { words });
 export const getAcqTraffic = () => getJSON("/api/acquisition/traffic");
@@ -232,6 +244,10 @@ export const searchRecalls = (id, word) =>
 export const importMarket = (id, formData) =>
   postForm(`/api/acquisition/discover/${encodeURIComponent(id)}/market`, formData);
 export const clearMarket = (id) => delJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/market`);
+export const startTest = (id, test) =>
+  postJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/test`, test);
+export const clearTest = (id) => delJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/test`);
+export const handOver = (id) => postJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/costs`, {});
 export const saveLaunches = (id, numbers) =>
   postJSON(`/api/acquisition/discover/${encodeURIComponent(id)}/launches`, numbers);
 const ideas = (id, part = "") => `/api/acquisition/discover/ideas/${encodeURIComponent(id)}${part}`;

@@ -370,6 +370,12 @@ def list_products(company_id):
     return [_public(r, stale) for r in rows]
 
 
+def listed_ids(session, company_id, platform):
+    """The product IDs of one platform that are in the sheet."""
+    return {p for (p,) in session.query(AcqProduct.product_id).filter_by(
+        company_id=company_id, platform=platform)}
+
+
 def cost_rows(company_id, platform):
     """One platform's products with their exact figures per order, for the ad verdicts."""
     stale, now = sheet_pack()["stale_days"], datetime.utcnow()
@@ -393,9 +399,10 @@ def payload(company_id):
     }
 
 
-def save_product(company_id, data, product_pk=None):
+def save_product(company_id, data, product_pk=None, costs_at=None):
     """Add a product, or change one of this company's. Saving also confirms the costs are
-    current. Returns the product, or None when it is not this company's."""
+    current, unless `costs_at` says when they were. Returns the product, or None when it is
+    not this company's."""
     sheet, now = sheet_pack(), datetime.utcnow()
     values = clean(data, platform_packs(), sheet)
     try:
@@ -409,7 +416,7 @@ def save_product(company_id, data, product_pk=None):
                     return None
             for field, value in values.items():
                 setattr(p, field, value)
-            p.costs_at = p.updated_at = now
+            p.costs_at, p.updated_at = costs_at or now, now
             session.flush()
             row = _row(p)
     except IntegrityError as e:

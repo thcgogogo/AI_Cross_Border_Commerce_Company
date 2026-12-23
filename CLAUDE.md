@@ -29,7 +29,7 @@ Three surfaces, all sign-in required:
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
   产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
   广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
-  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; steps 1 to 5 are built.
+  Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; all six steps are built.
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -317,9 +317,21 @@ prices in 利润和本金); who gets the clicks; orders = searches × conversion
 typical new product of the list sells in 90 days. Rules and column names are in `amazon_niche.yaml`; the
 names are **provisional** (from an open-source tool, not from Amazon).
 
+**试卖和交接** reads whether people buy. The seller enters the ASIN and the day its ads start; that fixes two
+click counts in `disc_candidates.test_json`, and the test is judged only there (looking every day makes luck
+look like proof). `disc_test_engine.py` is pure: no order by the first count (40 for the $25 example) is 停;
+at the second (104) an exact 5% test against breaking even says 补货, 停 or 继续. The counts come from the costs
+at the start and stay; the result uses the current costs and what the clicks really cost. `disc_test.py`
+reads the ad reports of 广告词清理 on every request (`acq_amazon_engine.by_day`): only ad groups that sell this
+product alone, and only days that are complete, a week after them. Once the ads stop no file has a later day,
+so an ad upload also sends the day each file was saved (`saved_on` in `market_json`); 广告词清理 does not use it.
+交接 (`disc_candidates.hand_over`) copies the product and its costs, with their date, into 产品成本表 and never
+over a product that is there. Rules are in `discover_test.yaml`, all ours.
+
 `disc_candidates.verdict` joins the checks: the first one failed is the answer (赚不到, 先别卖, then 需求在降 /
-突然爆发 / 到货时已过季, then 太挤); then 还不知道, 可以继续查 (能不能卖 still open), 先办证, 可以试卖 (a small test
-order). Papers cost money, so they are asked for only when profit and demand pass.
+突然爆发 / 到货时已过季, then 太挤, then 停); then 补货 or 试卖中 / 继续 for an idea on test sale; then 还不知道,
+可以继续查 (能不能卖 still open), 先办证, 可以试卖 (a small test order). Papers cost money, so they are asked for only
+when profit and demand pass.
 
 **找点子** suggests products, from Google's list of rising searches (one category, Google Shopping, US,
 12 months) that the seller uploads or pastes; nothing is fetched. `disc_ideas.py` keeps one list per
@@ -366,8 +378,8 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪);
-发现新品 steps 1-5 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查). Planned (no code
-yet): the last step of 发现新品 (the test sale), Amazon
+发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接). Planned (no code
+yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.
 

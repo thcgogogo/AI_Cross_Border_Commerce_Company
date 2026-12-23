@@ -68,6 +68,7 @@ from agent_team import (  # noqa: E402
     disc_candidates,
     disc_ideas,
     disc_market,
+    disc_test,
     disc_rules,
     disc_trends,
     file_pickup,
@@ -390,6 +391,7 @@ def _validate_industry_packs_or_exit():
         disc_ideas.validate_pack()
         disc_rules.validate_pack()
         disc_market.validate_pack()
+        disc_test.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -3977,7 +3979,8 @@ def today_pickup_check():
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
 # acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
 # acq_tiktok_engine), 邀请与样品跟进 (acq_outreach), 本周行动 and 效果追踪 (acq_actions) and
-# 发现新品 (disc_candidates, disc_trends, disc_ideas, disc_rules, disc_market).
+# 发现新品 (disc_candidates, disc_trends, disc_ideas, disc_rules, disc_market,
+# disc_test).
 # Figures only, no model and no run, except the buttons that ask for a text or a sorting.
 # ---------------------------------------------------------------------------
 def _json_dict():
@@ -4085,10 +4088,22 @@ def acquisition_ads():
     return jsonify(acq_actions.search_terms(company_id))
 
 
+def _saved_on(count):
+    """The days `count` uploaded files were saved on the seller's computer, or nothing when
+    the page did not send one for each."""
+    days, today = request.form.getlist("saved_on"), operator_items.business_today()
+    try:
+        days = [min(datetime.strptime(d, "%Y-%m-%d").date(), today) for d in days]
+    except ValueError:
+        return []
+    return days if len(days) == count else []
+
+
 @app.route("/api/acquisition/ads", methods=["POST"])
 def acquisition_ads_import():
     """Add Amazon ad reports (`files`, .xlsx / .csv). All or nothing. The files are read in
-    memory and only their rows are kept. `currency` is used when a file does not name one."""
+    memory and only their rows are kept. `currency` is used when a file does not name one;
+    `saved_on`, one per file, is the day it was saved on the seller's computer."""
     company_id, err = _today_company()
     if err:
         return err
@@ -4099,7 +4114,8 @@ def acquisition_ads_import():
         workflow_chassis.screen_uploads([("files", "广告报告", f) for f in files],
                                         config.MAX_UPLOAD_BYTES_PER_FILE)
         reports = acq_imports.import_reports(
-            company_id, [(f.filename, f.read()) for f in files], request.form.get("currency"))
+            company_id, [(f.filename, f.read()) for f in files], request.form.get("currency"),
+            _saved_on(len(files)))
     except workflow_chassis.UploadError as e:
         return jsonify({"error": e.message}), e.status
     except acq_costs.ProductError as e:
@@ -4591,6 +4607,21 @@ def acquisition_candidate_market(candidate_id):
 def acquisition_candidate_launches(candidate_id):
     """{launched, succeeded}: two numbers Amazon shows only on screen. Empty ones forget them."""
     return _change_candidate(disc_candidates.save_launches, candidate_id, _json_dict())
+
+
+@app.route("/api/acquisition/discover/<int:candidate_id>/test", methods=["POST", "DELETE"])
+def acquisition_candidate_test(candidate_id):
+    """试卖 {product_id, start}: the ASIN and the day its ads start; DELETE ends the test. The
+    result comes from the ad reports of /api/acquisition/ads."""
+    if request.method == "DELETE":
+        return _change_candidate(disc_candidates.clear_test, candidate_id)
+    return _change_candidate(disc_candidates.start_test, candidate_id, _json_dict())
+
+
+@app.route("/api/acquisition/discover/<int:candidate_id>/costs", methods=["POST"])
+def acquisition_candidate_costs(candidate_id):
+    """交接: copy the product and its costs into 产品成本表."""
+    return _change_candidate(disc_candidates.hand_over, candidate_id)
 
 
 def _ideas(change=None):

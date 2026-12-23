@@ -155,7 +155,8 @@ each fix), its 发现新品 tab for products not sold yet (product ideas from wh
 more and more, whether an idea leaves enough profit, the most it can lose, which US papers,
 brands or patents could stop it, past US recalls of similar products, whether people will
 still search for it when the stock arrives, and, from Amazon's own niche files, whether new
-sellers get anywhere with it and how big a first batch should be), and China/domestic mode.
+sellers get anywhere with it and how big a first batch should be; then a small test sale that
+says when to stop, go on or buy more), and China/domestic mode.
 
 **Roadmap** (in build order):
 
