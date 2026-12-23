@@ -1,14 +1,15 @@
 """
-acq_actions.py — AI 获客: 广告词清理 as a page, 本周行动, and what the seller did with each
-suggestion (design doc: "AI 获客: design of the first six features", step 2).
+acq_actions.py — AI 获客: 广告词清理 and 流失诊断 as pages, 本周行动, 效果追踪, and what the
+seller did with each suggestion (design doc: "AI 获客: design of the first six features",
+steps 2 and 3).
 
 Suggestions are worked out from the stored reports and the cost sheet on every request, so a
 changed cost or a new file updates them all at once. Only the seller's answer is stored, one
 `acq_actions` row each:
 
   * 已做    the change was made in Amazon today. The figures of that moment are kept as the
-            starting point, and the term is judged afresh on later clicks only.
-  * 不做    not suggested again, unless the verdict on that term changes.
+            starting point for 效果追踪, and only later days are judged from then on.
+  * 不做    not suggested again, unless the verdict changes (a diagnosis: see acq_diagnosis).
   * 稍后    hidden for a week.
 
 Nothing here changes an ad: the seller makes every change in Amazon.
@@ -23,7 +24,8 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from . import acq_amazon_engine as engine
-from . import acq_costs, acq_imports, metrics_store, operator_items
+from . import acq_costs, acq_diagnosis, acq_imports, metrics_store, operator_items
+from . import acq_traffic_engine as traffic
 from .acq_costs import ProductError
 from .acq_imports import AMAZON, SOURCE_ADS, SOURCE_PRODUCTS
 from .db import session_scope
@@ -32,6 +34,8 @@ from .models import (ACQ_ACTION_DECLINED, ACQ_ACTION_DONE, ACQ_ACTION_LATER, Acq
 
 DECISIONS = {ACQ_ACTION_DONE: "已做", ACQ_ACTION_DECLINED: "不做", ACQ_ACTION_LATER: "稍后"}
 MAX_WATCH = 100            # terms under 观察 on the page; the download has them all
+MAX_OTHERS = 10            # products outside the cost sheet the page names
+HOLD = {traffic.NO_STOCK: "缺货，先补货", traffic.BUY_BUTTON: "先拿回购买按钮"}
 MAX_KEYS = 1000
 MAX_BRAND_WORDS = 20
 
@@ -45,7 +49,7 @@ def actions_pack():
 
 def validate_packs():
     """Called at boot, with acq_costs.validate_all_packs."""
-    acq_imports.validate_pack()
+    acq_imports.validate_packs()
     actions_pack()
 
 
@@ -78,22 +82,28 @@ def _reports(company_id, rules):
     return ads, adverts
 
 
-def _answers(company_id):
-    """The seller's stored answers, newest first."""
+def _answers(company_id, kinds):
+    """The seller's stored answers to suggestions of these kinds, newest first."""
     with session_scope() as session:
         return [{"id": a.id, "key": a.action_key, "state": a.state, "kind": a.kind,
-                 "snooze_until": a.snooze_until, **json.loads(a.suggestion_json)}
+                 "snooze_until": a.snooze_until, "currency": a.currency,
+                 "baseline": json.loads(a.baseline_json or "{}"),
+                 **json.loads(a.suggestion_json)}
                 for a in session.query(AcqAction)
                 .filter(AcqAction.company_id == company_id, AcqAction.platform == AMAZON,
-                        AcqAction.kind.in_(engine.VERDICTS))
+                        AcqAction.kind.in_(kinds))
                 .order_by(AcqAction.decided_at.desc(), AcqAction.id.desc())]
+
+
+def _diagnose(company_id):
+    return acq_diagnosis.judge(company_id, _answers(company_id, traffic.FIXES))
 
 
 def _judge(company_id):
     """The engine's result with each term's action key and the seller's answer to it."""
     pack = acq_imports.ads_pack()
     ads, adverts = _reports(company_id, pack["rules"])
-    answers = _answers(company_id)
+    answers = _answers(company_id, engine.VERDICTS)
     done = {}
     for a in answers:
         if a["state"] == ACQ_ACTION_DONE:
@@ -116,7 +126,27 @@ def _judge(company_id):
             waiting and answer["snooze_until"] <= today) else answer
     result.update(answers=answers, today=today, rules=pack["rules"],
                   has_products=bool(adverts) or any(r["product_id"] for r in ads))
+    changes = [{"id": a["id"], "key": tuple(a["place"]),
+                "day": date.fromisoformat(a["decided_on"]),
+                "everywhere": a["baseline"].get("everywhere", False)}
+               for a in answers if a["state"] == ACQ_ACTION_DONE]
+    after = engine.follow(ads, result["markets"], changes, pack["rules"])
+    result["results"] = {a["id"]: engine.outcome(a["kind"], _start(a["baseline"]), after[a["id"]],
+                                                 pack["rules"])
+                         for a in answers if a["id"] in after}
     return result
+
+
+def _start(base):
+    """A saved starting point. The first ones did not count their days."""
+    span = (date.fromisoformat(base["to"]) - date.fromisoformat(base["from"])).days + 1
+    return {"days": span, **base}
+
+
+def _held(term, hold):
+    """Why more advertising should wait for this term's product, or None."""
+    return hold.get(term["product"]["product_id"]) if term["verdict"] in (
+        engine.RAISE, engine.ISOLATE) else None
 
 
 def _open(result):
@@ -131,9 +161,10 @@ def _float(value):
     return None if value is None else round(float(value), 2)
 
 
-def _term(term, markets):
+def _term(term, markets, hold):
     product, market = term["product"], markets[term["key"][:2]]
     return {
+        "type": "term", "hold": HOLD.get(_held(term, hold)),
         "key": term["action_key"], "term": term["term"], "verdict": term["verdict"],
         "label": engine.VERDICTS[term["verdict"]], "why": term["why"], "how": term["how"],
         "country": term["country"], "currency": term["currency"],
@@ -157,6 +188,7 @@ def _term(term, markets):
 def search_terms(company_id):
     """Everything 广告词清理 shows."""
     result, handled_days = _judge(company_id), actions_pack()["handled_days"]
+    hold = _diagnose(company_id)["hold"]
     terms = [t for t in result["terms"] if t["verdict"] != engine.WATCH]
     watch = sorted((t for t in result["terms"] if t["verdict"] == engine.WATCH),
                    key=lambda t: -t["spend"])
@@ -164,7 +196,7 @@ def search_terms(company_id):
     return {
         "verdicts": [{"key": k, "label": v} for k, v in engine.VERDICTS.items()],
         "counts": Counter(t["verdict"] for t in result["terms"]),
-        "terms": [_term(t, result["markets"]) for t in terms + watch[:MAX_WATCH]],
+        "terms": [_term(t, result["markets"], hold) for t in terms + watch[:MAX_WATCH]],
         "quiet": result["quiet"], "quiet_days": result["rules"]["quiet_days"],
         "credit_days": result["rules"]["credit_days"],
         "has_products": result["has_products"],
@@ -184,16 +216,109 @@ def search_terms(company_id):
     }
 
 
-def weekly(company_id):
-    """本周行动: the few open suggestions with the most money at stake. Old data gives none."""
-    result, pack = _judge(company_id), actions_pack()
-    waiting = [t for t in _open(result) if not result["markets"][t["key"][:2]]["stale"]]
-    waiting.sort(key=lambda t: (-float(t["stake"]) * pack["rough_usd"][t["currency"]], t["key"]))
-    return {"items": [_term(t, result["markets"]) for t in waiting[:pack["top"]]],
+def _product(item, flow):
+    """One product's diagnosis for the pages."""
+    now, was, usual = item["now"], item["was"], acq_diagnosis.scaled(item)
+    return {
+        "type": "product", "key": item["action_key"], "verdict": item["diagnosis"],
+        "label": traffic.STATES[item["diagnosis"]], "fix": item["diagnosis"] in traffic.FIXES,
+        "title": item["name"], "product_id": item["product_id"], "why": item["why"],
+        "how": item["how"], "stake": _float(item["stake"]), "currency": item["currency"],
+        "from": flow["now"][0].isoformat(), "to": flow["now"][1].isoformat(),
+        "kept": _float(item["kept"]), "costs_age_days": item["costs_age_days"],
+        "costs_stale": item["costs_stale"],
+        "now": {"sessions": now["sessions"], "units": now["units"], "conversion": _rate(now),
+                "buy_button": _float(now["buy_button_pct"])},
+        "was": usual and {**usual, "conversion": _rate(was)},
+        "searches": [{"term": r["term"], **{k: _percent(r[k]) for k in
+                                            ("impressions", "clicks", "orders")}}
+                     for r in item["searches"]],
+        "answer": item["answer"] and {"id": item["answer"]["id"],
+                                      "label": DECISIONS[item["answer"]["state"]]},
+    }
+
+
+def _percent(share):
+    return None if share is None else round(float(share * 100), 1)
+
+
+def _rate(figures):
+    return round(figures["units"] / figures["sessions"] * 100, 1) if figures["sessions"] else None
+
+
+def diagnosis(company_id):
+    """Everything 流失诊断 shows."""
+    flow = _diagnose(company_id)
+    judged = [p for p in flow["products"] if p["diagnosis"]]
+
+    def period(p):
+        return {"from": p[0].isoformat(), "to": p[1].isoformat(), "days": traffic.days_of(p)}
+
+    return {
+        "now": flow["now"] and period(flow["now"]),
+        "was": period((flow["was"][-1][0], flow["was"][0][1])) if flow["was"] else None,
+        "wanted": [period(p) for p in flow["wanted"]],
+        "age_days": flow["age_days"], "stale": flow["stale"],
+        "products": [_product(p, flow) for p in judged],
+        "unlisted": [{"title": p["name"], "product_id": p["product_id"]}
+                     for p in flow["products"] if not p["diagnosis"]],
+        "others": [{"product_id": code, "units": units, "sessions": sessions}
+                   for code, units, sessions in flow["others"][:MAX_OTHERS]],
+        "others_count": len(flow["others"]),
+        "has_searches": any(r["kind"] == acq_imports.SOURCE_QUERIES for r in flow["reports"]),
+        "reports": [{"kind": r["kind"], "label": acq_imports.PERIOD_LABELS[r["kind"]],
+                     "product_id": r["product_id"], "rows": r["rows"],
+                     **period((r["from"], r["to"]))} for r in flow["reports"]],
+    }
+
+
+def overview(company_id):
+    """总览: 本周行动 and 效果追踪."""
+    ads, flow, pack = _judge(company_id), _diagnose(company_id), actions_pack()
+    return {"actions": _weekly(ads, flow, pack), "results": _results(ads, flow, pack)}
+
+
+def _weekly(ads, flow, pack):
+    """本周行动: the few open suggestions with the most money at stake. Old data gives none,
+    and nothing asks for more ads on a product that cannot sell."""
+    fresh = [t for t in _open(ads) if not ads["markets"][t["key"][:2]]["stale"]
+             and not _held(t, flow["hold"])]
+    waiting = [(t, _term(t, ads["markets"], flow["hold"])) for t in fresh]
+    if not flow["stale"]:
+        waiting += [(p, _product(p, flow)) for p in flow["products"]
+                    if p["diagnosis"] and p["stake"] and not p["answer"]]
+    waiting.sort(key=lambda w: (-float(w[0]["stake"]) * pack["rough_usd"][w[0]["currency"]],
+                                w[0]["action_key"]))
+    ages = [m["stale"] for m in ads["markets"].values()] + ([flow["stale"]] if flow["now"] else [])
+    return {"items": [shown for _s, shown in waiting[:pack["top"]]],
             "more": max(len(waiting) - pack["top"], 0),
-            "has_data": bool(result["markets"]),
-            "stale": bool(result["markets"]) and all(m["stale"] for m in
-                                                     result["markets"].values())}
+            "has_data": bool(ages), "stale": bool(ages) and all(ages)}
+
+
+def _results(ads, flow, pack):
+    """效果追踪: what followed each change the seller marked 已做, newest first."""
+    since, out = (ads["today"] - timedelta(days=pack["handled_days"])).isoformat(), []
+    names = {p["product_id"]: p["name"] for p in flow["products"]}
+    results = {**ads["results"], **flow["results"]}
+    for a in ads["answers"] + flow["answers"]:
+        found = results.get(a["id"])
+        if not found or a["decided_on"] < since:
+            continue
+        term = a["kind"] in engine.VERDICTS
+        aim = found.get("aim", "profit")
+        out.append({
+            "id": a["id"], "decided_on": a["decided_on"], "currency": a["currency"],
+            "follow_days": ads["rules"]["follow_days"],
+            "label": engine.VERDICTS[a["kind"]] if term else traffic.FIXES[a["kind"]],
+            "title": a["place"][4] if term else names.get(a["place"][0], a["place"][0]),
+            "where": f"{a['place'][2]} › {a['place'][3]}" if term else a["place"][0],
+            "state": found["state"], "state_label": engine.RESULTS[found["state"]], "aim": aim,
+            "before": _percent(found["before"]) if aim == "conversion" else _float(found["before"]),
+            "after": _percent(found["after"]) if aim == "conversion" else _float(found["after"]),
+            # A term that was stopped and still gets clicks was probably not blocked.
+            "still_clicks": found["clicks"] if a["kind"] == engine.STOP
+            and found["state"] in (engine.UNCLEAR, engine.WORSE) else 0})
+    return sorted(out, key=lambda r: (r["decided_on"], r["id"]), reverse=True)
 
 
 def export_xlsx(company_id):
@@ -240,42 +365,68 @@ def decide(company_id, keys, decision):
         raise ProductError("请选择：已做、不做或稍后。")
     if not isinstance(keys, list) or not keys or len(keys) > MAX_KEYS:
         raise ProductError("请选择要处理的搜索词。")
-    result, now = _judge(company_id), datetime.utcnow()
-    wanted = {k for k in keys if isinstance(k, str)}
-    found = [t for t in result["terms"]
+    wanted, now = {k for k in keys if isinstance(k, str)}, datetime.utcnow()
+    ads, flow = _judge(company_id), _diagnose(company_id)
+    found = [_term_record(t, ads["markets"]) for t in ads["terms"]
              if t["action_key"] in wanted and t["verdict"] != engine.WATCH]
+    found += [_product_record(p, flow) for p in flow["products"]
+              if p["diagnosis"] in traffic.FIXES and p["action_key"] in wanted]
     if not found:
         raise ProductError("这条建议已经变了，请刷新页面再看。", 409)
-    later = result["today"] + timedelta(days=actions_pack()["snooze_days"])
+    later = ads["today"] + timedelta(days=actions_pack()["snooze_days"])
     try:
         with session_scope() as session:
             saved = {a.action_key: a for a in session.query(AcqAction).filter_by(
                 company_id=company_id, platform=AMAZON)}
-            for term in found:
-                action = saved.get(term["action_key"])
+            for r in found:
+                action = saved.get(r["key"])
                 if action is None:
                     action = AcqAction(company_id=company_id, platform=AMAZON, created_at=now,
-                                       action_key=term["action_key"], kind=term["verdict"])
+                                       action_key=r["key"], kind=r["kind"])
                     session.add(action)
-                market, average = result["markets"][term["key"][:2]], term["average"]
-                action.product_id = term["product"]["product_id"]
-                action.subject, action.currency = term["term"], term["currency"]
-                action.stake, action.state = term["stake"].quantize(acq_costs.CENT), decision
+                action.product_id, action.currency = r["product_id"], r["currency"]
+                action.subject, action.state = r["subject"][:512], decision
+                action.stake = r["stake"] and r["stake"].quantize(acq_costs.CENT)
                 action.snooze_until = later if decision == ACQ_ACTION_LATER else None
                 action.suggestion_json = json.dumps(
-                    {"place": list(term["key"]), "bid": _float(term["bid"]),
-                     "decided_on": result["today"].isoformat()}, ensure_ascii=False)
-                action.baseline_json = json.dumps(
-                    {"from": market["from"].isoformat(), "to": market["to"].isoformat(),
-                     **{f: _float(term[f]) for f in ("spend", "cpc", "profit")},
-                     "clicks": term["clicks"], "orders": term["orders"],
-                     "kept": _float(term["product"]["order"][1]),
-                     "limit": _float(term["product"]["order"][2]),
-                     "product": {**average, "spend": _float(average["spend"])}})
+                    {**r["suggestion"], "decided_on": ads["today"].isoformat()},
+                    ensure_ascii=False)
+                action.baseline_json = json.dumps(r["baseline"])
                 action.decided_at = action.updated_at = now
     except IntegrityError as e:              # the same click arrived twice
         raise ProductError("这条建议刚刚已经处理过了，请刷新页面。", 409) from e
     return len(found)
+
+
+def _term_record(term, markets):
+    """What is stored with an answer about a search term. A term that gets its own keyword
+    is followed in the whole account, so its starting point is the whole account too."""
+    market, average, product = markets[term["key"][:2]], term["average"], term["product"]
+    base = {f: term[f] for f in ("clicks", "orders", "spend", "days")}
+    if term["verdict"] == engine.ISOLATE:
+        clicks, orders, spend = term["everywhere"]
+        base = {"clicks": clicks, "orders": orders, "spend": spend, "everywhere": True,
+                "days": sum(market["from"] <= d <= market["to"] for d in market["days"])}
+    return {
+        "key": term["action_key"], "kind": term["verdict"], "stake": term["stake"],
+        "product_id": product["product_id"], "subject": term["term"],
+        "currency": term["currency"],
+        "suggestion": {"place": list(term["key"]), "bid": _float(term["bid"])},
+        "baseline": {**base, "spend": _float(base["spend"]),
+                     "from": market["from"].isoformat(), "to": market["to"].isoformat(),
+                     "cpc": _float(term["cpc"]), "profit": _float(term["profit"]),
+                     "kept": _float(product["order"][1]), "limit": _float(product["order"][2]),
+                     "product": {**average, "spend": _float(average["spend"])}}}
+
+
+def _product_record(item, flow):
+    """What is stored with an answer about a diagnosis."""
+    return {
+        "key": item["action_key"], "kind": item["diagnosis"], "stake": item["stake"],
+        "product_id": item["product_id"], "subject": item["name"], "currency": item["currency"],
+        "suggestion": {"place": [item["product_id"]]},
+        "baseline": {**item["now"], "buy_button_pct": _float(item["now"]["buy_button_pct"]),
+                     "from": flow["now"][0].isoformat(), "to": flow["now"][1].isoformat()}}
 
 
 def undo(company_id, action_id):

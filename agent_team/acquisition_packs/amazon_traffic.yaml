@@ -1,0 +1,44 @@
+# Amazon's traffic report and search query report, and the rules of 流失诊断. Content, not code.
+#
+# PROVISIONAL: the column names come from published guides. Check them against a seller's own
+# export. A name is matched after dropping spaces, case, dashes, colons, quotes and brackets:
+# "Sessions - Total" is "sessionstotal", so its "- B2B" twin stays a column of its own.
+columns:
+  # Business Reports > Detail Page Sales and Traffic By Child Item
+  traffic:
+    product_id: ["(Child) ASIN", Child ASIN, （子）ASIN, 子商品ASIN, ASIN]
+    parent_id: ["(Parent) ASIN", Parent ASIN, （父）ASIN, 父商品ASIN]
+    sessions: [Sessions - Total, Sessions, 会话数 - 总计, 会话数, 会话次数 - 总计, 会话次数,
+               买家访问次数 - 总计, 买家访问次数, 访客次数, 店铺访问量]
+    page_views: [Page Views - Total, Page Views, 页面浏览量 - 总计, 页面浏览量,
+                 页面浏览次数 - 总计, 页面浏览次数]
+    buy_button_pct: [Featured Offer (Buy Box) Percentage, Featured Offer Percentage,
+                     Buy Box Percentage, 推荐报价（购买按钮）百分比, 推荐报价百分比,
+                     购买按钮百分比, 购买按钮赢得率, 购物车百分比]
+    units: [Units Ordered, 已订购商品数量, 订购商品数量, 商品销售数]
+    sales: [Ordered Product Sales, 已订购商品销售额, 订购商品销售额]
+  # Brand Analytics > Search Query Performance > ASIN view
+  queries:
+    term: [Search Query, 搜索查询]
+    all_impressions: ["Impressions: Total Count", "展示量：总数", "曝光量：总数"]
+    impressions: ["Impressions: ASIN Count", "展示量：ASIN 数量", "曝光量：ASIN 数量"]
+    all_clicks: ["Clicks: Total Count", "点击量：总数"]
+    clicks: ["Clicks: ASIN Count", "点击量：ASIN 数量"]
+    all_orders: ["Purchases: Total Count", "购买量：总数"]
+    orders: ["Purchases: ASIN Count", "购买量：ASIN 数量"]
+    brand: ["Impressions: Brand Count", "展示量：品牌数量", "曝光量：品牌数量"]
+    date: [Reporting Date, 报告日期]
+total_words: [total, totals, grand total, 总计, 合计]
+
+rules:
+  chance: 0.05            # a fall counts only when chance alone would do this less often
+  min_change_pct: 15      # and only when it is at least this big: sales always move a little
+  buy_button_pct: 90      # held less than this: 丢了购买按钮
+  share_gap_pct: 20       # "well below": at least this much fewer than the share before it
+  period_days: 28         # the four weeks a report should cover
+  shortest_days: 7        # reports shorter or longer than this are not comparable
+  longest_days: 31
+  longest_query_days: 92  # the search query report also comes by quarter
+  gap_days: 7             # days that may be missing between two compared reports
+  lag_days: 2             # Amazon's traffic figures run this far behind
+  stale_days: 21          # older data gives no 本周行动

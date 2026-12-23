@@ -189,6 +189,9 @@ export const getAcqAds = () => getJSON("/api/acquisition/ads");
 export const importAcqAds = (formData) => postForm("/api/acquisition/ads", formData);
 export const clearAcqAds = () => delJSON("/api/acquisition/ads");
 export const saveAcqBrand = (words) => postJSON("/api/acquisition/ads/brand", { words });
+export const getAcqTraffic = () => getJSON("/api/acquisition/traffic");
+export const importAcqTraffic = (formData) => postForm("/api/acquisition/traffic", formData);
+export const deleteAcqTraffic = (report) => delJSON(`/api/acquisition/traffic?${new URLSearchParams(report)}`);
 export const decideAcqActions = (keys, decision) => postJSON("/api/acquisition/actions", { keys, decision });
 export const undoAcqAction = (id) => delJSON(`/api/acquisition/actions/${encodeURIComponent(id)}`);
 

@@ -1516,6 +1516,13 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-how { margin-top: 2px; font-size: 13px; font-weight: 600; }
 .acq-brand { max-width: 460px; }
 .acq-brand .ghost-btn { width: auto; padding: 7px 14px; }
+.acq-dates { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+.acq-dates .ghost-btn { width: auto; padding: 7px 14px; }
+.acq-dates select { max-width: 200px; }
+.acq-table .acq-notes { font-size: 13px; }
+.acq-results { list-style: none; margin: 8px 0 0; padding: 0; font-size: 14px; }
+.acq-results li { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.acq-results .pill { justify-self: start; }
 .acq-todos { list-style: none; margin: 0; padding: 0; }
 .acq-todo { padding: 14px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .acq-todo p { margin: 4px 0 0; }

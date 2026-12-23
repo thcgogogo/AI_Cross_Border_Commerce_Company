@@ -22,17 +22,24 @@ the term's own results with the product's average, so a few lucky orders do not 
 up, and a bid moves at most 25% at once. A term to stop that does sell also gets the bid at
 which it would be worth keeping. The reports give the average cost per click, not the bid,
 so that is what suggestions start from.
+
+效果追踪 (`follow`, `outcome`) compares the profit after ads per day before a change with the
+days after it. Both sides are small counts of orders, so the difference must be larger than
+chance usually makes it. It says what followed, never that the change caused it.
 """
 import re
 from collections import defaultdict
 from datetime import timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
-from math import ceil, exp, lgamma, log, log1p
+from math import ceil, exp, lgamma, log, log1p, sqrt
+from statistics import NormalDist
 
 STOP, LOWER, RAISE, ISOLATE, WATCH = "stop", "lower", "raise", "isolate", "watch"
 VERDICTS = {STOP: "停投", LOWER: "降价", RAISE: "加价", ISOLATE: "单独投放", WATCH: "观察"}
 MATCHES = {"exact": "精准", "phrase": "词组", "broad": "广泛", "auto": "自动",
            "product": "商品投放"}
+BETTER, WORSE, UNCLEAR, WAITING = "better", "worse", "unclear", "waiting"
+RESULTS = {BETTER: "变好", WORSE: "变差", UNCLEAR: "看不出", WAITING: "等数据"}
 # Why an ad group's terms get no verdict.
 NO_PRODUCT, NO_COSTS, OTHER_CURRENCY, LOSS, NO_ROOM = (
     "no_product", "no_costs", "currency", "loss", "no_room")
@@ -47,10 +54,18 @@ def at_most(orders, clicks, chance):
         return 1.0
     if chance >= 1 or orders < 0:
         return 0.0
-    ways = lgamma(clicks + 1)
-    return min(1.0, sum(exp(ways - lgamma(k + 1) - lgamma(clicks - k + 1)
-                            + k * log(chance) + (clicks - k) * log1p(-chance))
-                        for k in range(orders + 1)))
+    # Add up the tail that does not hold the average: its terms only shrink, so a report of
+    # 100,000 visits takes no longer than one of 100.
+    upper = orders >= clicks * chance
+    k, tail = orders + upper, 0.0
+    term = exp(lgamma(clicks + 1) - lgamma(k + 1) - lgamma(clicks - k + 1)
+               + k * log(chance) + (clicks - k) * log1p(-chance))
+    while 0 <= k <= clicks and term > 1e-17:
+        tail += term
+        term *= ((clicks - k) / (k + 1) * chance / (1 - chance) if upper
+                 else k / (clicks - k + 1) * (1 - chance) / chance)
+        k += 1 if upper else -1
+    return max(0.0, 1 - tail) if upper else min(1.0, tail)
 
 
 def judge_term(clicks, orders, spend, kept, limit, average, rules, *, whole=False,
@@ -136,7 +151,7 @@ def judge(ads, adverts, costs, pack, *, brand_words=(), done=None):
     markets = _markets(ads, rules)
     products = _advertised(ads, adverts, rules["quiet_days"])
     groups, totals, seen, exact = {}, defaultdict(lambda: [0, 0, Decimal(0)]), {}, {}
-    terms = {}
+    terms, everywhere = {}, defaultdict(lambda: [0, 0, Decimal(0)])
     for row in ads:
         key, market = term_key(row), markets[row["country"], row["currency"]]
         group = key[:4]
@@ -147,11 +162,12 @@ def judge(ads, adverts, costs, pack, *, brand_words=(), done=None):
         if _aimed_at(row):
             exact.setdefault((row["country"], row["currency"], row["term"]), {})[group] = True
         if market["from"] is None or not market["from"] <= row["day"] <= market["to"] \
-                or row["day"] > row["as_of"] - timedelta(days=rules["credit_days"]):
+                or not _final(row, rules):
             continue
         figures = (row["clicks"] or 0, row["orders"] or 0, row["spend"] or 0)
         if groups[group]["product"]:
             _add(totals[group[:2] + (groups[group]["product"]["id"],)], figures)
+        _add(everywhere[key[0], key[1], key[4]], figures)
         if row["term"] != "*" and row["day"] > done.get(key, row["day"] - timedelta(days=1)):
             entry = terms.setdefault(key, {"figures": [0, 0, Decimal(0)], "matches": {}})
             _add(entry["figures"], figures)
@@ -190,6 +206,9 @@ def judge(ads, adverts, costs, pack, *, brand_words=(), done=None):
                     "code": bool(code.fullmatch(key[4])), "brand": brand,
                     "match": "、".join(MATCHES.get(m, m) for m in matches if m),
                     "how": _how(found, matches, bool(code.fullmatch(key[4]))),
+                    "days": sum(market["from"] <= d <= market["to"] and (
+                        key not in done or d > done[key]) for d in market["days"]),
+                    "everywhere": everywhere[key[0], key[1], key[4]],
                     "product": product, "products": len(rule["products"]),
                     "average": {"clicks": total[0], "orders": total[1], "spend": total[2]}})
     out.sort(key=lambda t: (list(VERDICTS).index(t["verdict"]), -(t["stake"] or 0),
@@ -205,21 +224,29 @@ def _aimed_at(row):
         row["match_type"] == "product" and row["term"] in target and "expanded" not in target)
 
 
+def _final(row, rules):
+    """Whether Amazon has stopped crediting orders to this row's day."""
+    return row["day"] <= row["as_of"] - timedelta(days=rules["credit_days"])
+
+
 def _add(total, figures):
     for i, value in enumerate(figures):
         total[i] += value
 
 
 def _markets(ads, rules):
-    """{(country, currency): {first, last, from, to}}: the days that count. A day counts
-    once its file reaches a week past it; `from` and `to` are None when none does yet."""
+    """{(country, currency): {first, last, from, to, days}}: the days that count. A day
+    counts once its file reaches a week past it; `from` and `to` are None when none does yet.
+    `days` are the ones a report really has."""
     out = {}
     for row in ads:
         m = out.setdefault((row["country"], row["currency"]),
-                           {"first": row["day"], "last": row["day"], "from": None, "to": None})
+                           {"first": row["day"], "last": row["day"], "from": None, "to": None,
+                            "days": set()})
         m["first"], m["last"] = min(m["first"], row["day"]), max(m["last"], row["day"])
-        if row["day"] <= row["as_of"] - timedelta(days=rules["credit_days"]):
+        if _final(row, rules):
             m["to"] = max(m["to"] or row["day"], row["day"])
+            m["days"].add(row["day"])
     for m in out.values():
         if m["to"]:
             m["from"] = max(m["first"], m["to"] - timedelta(days=rules["judge_days"] - 1))
@@ -315,3 +342,51 @@ def _how(found, matches, code):
     if verdict == ISOLATE:
         return "单独做商品投放，出价" if code else "新建一个精准关键词，出价"
     return ""
+
+
+# ---------------------------------------------------------------------------
+# 效果追踪
+# ---------------------------------------------------------------------------
+def follow(ads, markets, changes, rules):
+    """What each change was followed by, on days that count: {id: {days, clicks, orders,
+    spend}}. `changes` are {id, key, day, everywhere}; `everywhere` counts the search in the
+    whole account, because a new keyword brings its orders to another place. A change is
+    followed until the next one on the same term, and left out when that came too soon."""
+    out, watching = {}, defaultdict(list)
+    for c in changes:
+        again = [n["day"] for n in changes if n["key"] == c["key"] and n["day"] > c["day"]]
+        last = min([c["day"] + timedelta(days=rules["judge_days"]), *again])
+        if again and (last - c["day"]).days < rules["follow_days"]:
+            continue
+        days = markets[c["key"][:2]]["days"] if c["key"][:2] in markets else ()
+        out[c["id"]] = {"days": sum(c["day"] < d <= last for d in days),
+                        "figures": [0, 0, Decimal(0)]}
+        place = (c["key"][0], c["key"][1], c["key"][4]) if c["everywhere"] else c["key"]
+        watching[place].append((c["day"], last, out[c["id"]]["figures"]))
+    for row in ads if changes else ():
+        key = term_key(row)
+        for place in (key, (key[0], key[1], key[4])):
+            for day, last, figures in watching.get(place, ()):
+                if day < row["day"] <= last and _final(row, rules):
+                    _add(figures, (row["clicks"] or 0, row["orders"] or 0, row["spend"] or 0))
+    return {k: {"days": v["days"], **dict(zip(("clicks", "orders", "spend"), v["figures"]))}
+            for k, v in out.items()}
+
+
+def outcome(verdict, base, after, rules):
+    """{state, before, after, clicks}: profit after ads per week on both sides, at what an
+    order earned when the change was made. `base` is what was saved then."""
+    if after["days"] < rules["follow_days"]:
+        return {"state": WAITING, "before": None, "after": None, "clicks": after["clicks"]}
+    kept, spend = Decimal(str(base["kept"])), Decimal(str(base["spend"]))
+    before = (base["orders"] * kept - spend) / base["days"]
+    now = (after["orders"] * kept - after["spend"]) / after["days"]
+    # One more order on each side, so that "none so far" is not read as "never".
+    noise = float(kept) * sqrt((after["orders"] + 1) / after["days"] ** 2
+                               + (base["orders"] + 1) / base["days"] ** 2)
+    gap = float(now - before) / noise / NormalDist().inv_cdf(1 - rules["chance"])
+    state = BETTER if gap > 1 else WORSE if gap < -1 else UNCLEAR
+    if verdict == STOP and before < 0 and Decimal(after["clicks"]) / after["days"] <= \
+            Decimal(base["clicks"]) / base["days"] * rules["stopped_pct"] / 100:
+        state = BETTER               # it lost money and has stopped: nothing left to chance
+    return {"state": state, "before": before * 7, "after": now * 7, "clicks": after["clicks"]}
