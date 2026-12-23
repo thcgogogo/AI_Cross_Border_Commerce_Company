@@ -1,7 +1,7 @@
 """
 acq_actions.py — AI 获客: 广告词清理 and 流失诊断 as pages, 本周行动, 效果追踪, and what the
 seller did with each suggestion (design doc: "AI 获客: design of the first six features",
-steps 2 and 3).
+steps 2 to 4).
 
 Suggestions are worked out from the stored reports and the cost sheet on every request, so a
 changed cost or a new file updates them all at once. Only the seller's answer is stored, one
@@ -29,13 +29,15 @@ from . import acq_traffic_engine as traffic
 from .acq_costs import ProductError
 from .acq_imports import AMAZON, SOURCE_ADS, SOURCE_PRODUCTS
 from .db import session_scope
-from .models import (ACQ_ACTION_DECLINED, ACQ_ACTION_DONE, ACQ_ACTION_LATER, AcqAction,
-                     AcqSearchTerm)
+from .models import (ACQ_ACTION_DECLINED, ACQ_ACTION_DONE, ACQ_ACTION_LATER, ACQ_DRAFT_OPEN,
+                     ACQ_DRAFT_USED, AcqAction, AcqDraft, AcqSearchTerm)
 
 DECISIONS = {ACQ_ACTION_DONE: "已做", ACQ_ACTION_DECLINED: "不做", ACQ_ACTION_LATER: "稍后"}
 MAX_WATCH = 100            # terms under 观察 on the page; the download has them all
 MAX_OTHERS = 10            # products outside the cost sheet the page names
 HOLD = {traffic.NO_STOCK: "缺货，先补货", traffic.BUY_BUTTON: "先拿回购买按钮"}
+# What the traffic reports can follow: the fixes, and a new listing going live.
+FOLLOWED = {**traffic.FIXES, traffic.LISTING: "新文案"}
 MAX_KEYS = 1000
 MAX_BRAND_WORDS = 20
 
@@ -86,7 +88,7 @@ def _answers(company_id, kinds):
     """The seller's stored answers to suggestions of these kinds, newest first."""
     with session_scope() as session:
         return [{"id": a.id, "key": a.action_key, "state": a.state, "kind": a.kind,
-                 "snooze_until": a.snooze_until, "currency": a.currency,
+                 "snooze_until": a.snooze_until, "currency": a.currency, "subject": a.subject,
                  "baseline": json.loads(a.baseline_json or "{}"),
                  **json.loads(a.suggestion_json)}
                 for a in session.query(AcqAction)
@@ -96,7 +98,7 @@ def _answers(company_id, kinds):
 
 
 def _diagnose(company_id):
-    return acq_diagnosis.judge(company_id, _answers(company_id, traffic.FIXES))
+    return acq_diagnosis.judge(company_id, _answers(company_id, FOLLOWED))
 
 
 def _judge(company_id):
@@ -227,6 +229,7 @@ def _product(item, flow):
         "from": flow["now"][0].isoformat(), "to": flow["now"][1].isoformat(),
         "kept": _float(item["kept"]), "costs_age_days": item["costs_age_days"],
         "costs_stale": item["costs_stale"],
+        "rewrite": item["diagnosis"] in traffic.LISTING_FIXES,
         "now": {"sessions": now["sessions"], "units": now["units"], "conversion": _rate(now),
                 "buy_button": _float(now["buy_button_pct"])},
         "was": usual and {**usual, "conversion": _rate(was)},
@@ -309,8 +312,8 @@ def _results(ads, flow, pack):
         out.append({
             "id": a["id"], "decided_on": a["decided_on"], "currency": a["currency"],
             "follow_days": ads["rules"]["follow_days"],
-            "label": engine.VERDICTS[a["kind"]] if term else traffic.FIXES[a["kind"]],
-            "title": a["place"][4] if term else names.get(a["place"][0], a["place"][0]),
+            "label": engine.VERDICTS[a["kind"]] if term else FOLLOWED[a["kind"]],
+            "title": a["place"][4] if term else names.get(a["place"][0], a["subject"]),
             "where": f"{a['place'][2]} › {a['place'][3]}" if term else a["place"][0],
             "state": found["state"], "state_label": engine.RESULTS[found["state"]], "aim": aim,
             "before": _percent(found["before"]) if aim == "conversion" else _float(found["before"]),
@@ -429,13 +432,35 @@ def _product_record(item, flow):
                      "from": flow["now"][0].isoformat(), "to": flow["now"][1].isoformat()}}
 
 
+def listing_action(company_id, product, draft_id):
+    """The row that says a new listing went live today, for 效果追踪. It starts from the newest
+    traffic report; without one, from a report uploaded later (acq_diagnosis)."""
+    flow, now = _diagnose(company_id), datetime.utcnow()
+    item = next((p for p in flow["products"] if p["product_id"] == product["product_id"]
+                 and p["diagnosis"] and not p["now"]["absent"]), None)
+    return AcqAction(
+        company_id=company_id, platform=AMAZON, kind=traffic.LISTING, state=ACQ_ACTION_DONE,
+        action_key=hashlib.sha256(json.dumps([traffic.LISTING, draft_id]).encode()).hexdigest(),
+        product_id=product["product_id"], subject=product["name"][:512],
+        currency=product["currency"], decided_at=now, created_at=now, updated_at=now,
+        suggestion_json=json.dumps({"place": [product["product_id"]], "draft": draft_id,
+                                    "decided_on": flow["today"].isoformat()}),
+        baseline_json=json.dumps(_product_record(item, flow)["baseline"] if item else {}))
+
+
 def undo(company_id, action_id):
-    """Forget an answer, so the term is judged as if it had never been given."""
+    """Forget an answer, so the term is judged as if it had never been given. A listing that
+    was not live after all is a draft again."""
     with session_scope() as session:
         action = session.query(AcqAction).filter_by(
             company_id=company_id, id=action_id, platform=AMAZON).one_or_none()
         if action is None:
             return False
+        if action.kind == traffic.LISTING:
+            session.query(AcqDraft).filter_by(
+                company_id=company_id, state=ACQ_DRAFT_USED,
+                id=json.loads(action.suggestion_json)["draft"]).update(
+                {"state": ACQ_DRAFT_OPEN, "used_at": None})
         session.delete(action)
     return True
 

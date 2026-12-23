@@ -57,7 +57,8 @@ function todoHTML(t) {
         <b>${esc(product ? t.title : t.term)}</b><span class="acq-stake">${esc(product
           ? `少赚约 ${money(t.stake, t.currency)}` : stakeText(t))}</span></div>
       <p>${esc(t.why)}</p>
-      <p><b>${esc(product ? t.how : howText(t))}</b></p>
+      <p><b>${esc(product ? t.how : howText(t))}</b>${product && t.rewrite
+        ? ` <a href="/acquisition/amazon?listing=${esc(encodeURIComponent(t.product_id))}" data-nav>写新文案</a>` : ""}</p>
       <p class="muted acq-id">${place}<br>${esc(day(t.from))} 到 ${esc(day(t.to))} 的数据</p>
       <div class="acq-answers">${answers(t)}</div></li>`;
 }
@@ -83,6 +84,7 @@ export function weeklyHTML(actions, hasAmazon) {
 const RESULT_PILL = { better: "pill-done", worse: "pill-error", unclear: "pill-idle", waiting: "pill-idle" };
 
 function resultText(r) {
+  if (r.before == null && r.state !== "waiting") return "上线之前没有流量报告，没法对比。补传那段时间的报告后，这里会自动对比。";
   if (r.state === "waiting") {
     return r.aim === "profit" ? `改动之后满 ${r.follow_days} 天的数据还没到齐，请继续每周上传广告报告。`
       : `要等一份从 ${day(r.decided_on)} 之后开始的流量报告。`;

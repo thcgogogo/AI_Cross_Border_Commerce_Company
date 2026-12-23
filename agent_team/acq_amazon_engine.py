@@ -217,6 +217,23 @@ def judge(ads, adverts, costs, pack, *, brand_words=(), done=None):
             "blocked": sorted(blocked.values(), key=lambda b: -b["spend"])}
 
 
+def sold_on(ads, adverts, product_id, currency, rules):
+    """{search term: orders} of one product's ads over the last `judge_days`. An ad group
+    that sells other products too cannot say which one was bought, so it is left out."""
+    ads, out = [r for r in ads if r["currency"] == currency], {}
+    products = _advertised(ads, adverts, rules["quiet_days"])
+    since = max((r["day"] for r in ads), default=None)
+    for row in ads:
+        if row["term"] == "*" or not row["orders"] \
+                or row["day"] <= since - timedelta(days=rules["judge_days"]):
+            continue
+        sells = ({row["product_id"]} if row["product_id"]
+                 else {asin for asin, _sku in products.get(term_key(row)[:4], ())})
+        if sells == {product_id}:
+            out[row["term"]] = out.get(row["term"], 0) + row["orders"]
+    return out
+
+
 def _aimed_at(row):
     """Whether the ad targets exactly this term: an exact keyword, or this very product."""
     target = (row["targeting"] or "").lower()
