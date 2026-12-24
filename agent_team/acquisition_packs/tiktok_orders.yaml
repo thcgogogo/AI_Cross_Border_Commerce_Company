@@ -42,7 +42,9 @@ columns:
 # also corrects the rows already uploaded.
 statuses:
   settled: [Settled, 已结算]
-  failed: [Ineligible, 不符合条件, 不合格, 无效, 已失效]     # cancelled, or refunded in full
+  # Cancelled, or refunded in full. The US help says "Not eligible", the others "Ineligible":
+  #   https://seller-us.tiktok.com/university/essay?knowledge_id=2467877215749930
+  failed: [Ineligible, Not eligible, 不符合条件, 不合格, 无效, 已失效]
   pending: [Pending, Not Settled, Frozen, 待结算, 未结算, 结算中, 冻结, 已冻结]
   unpaid: [Customer Unpaid, Unpaid, 买家未付款, 未付款, 待付款]
 cancelled: [Cancelled, Canceled, 已取消, 取消]     # an order status: it was never delivered

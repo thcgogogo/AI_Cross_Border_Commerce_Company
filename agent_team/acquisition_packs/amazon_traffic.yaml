@@ -2,7 +2,8 @@
 #
 # PROVISIONAL: the column names come from published guides. Check them against a seller's own
 # export. A name is matched after dropping spaces, case, dashes, colons, quotes and brackets:
-# "Sessions - Total" is "sessionstotal", so its "- B2B" twin stays a column of its own.
+# "Sessions - Total" is "sessionstotal", so its "- B2B" twin stays a column of its own. Some
+# exports write a long dash ("Sessions – Total"); public copies of both were read on 2026-12-24.
 columns:
   # Business Reports > Detail Page Sales and Traffic By Child Item
   traffic:
