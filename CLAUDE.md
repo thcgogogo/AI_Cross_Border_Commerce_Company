@@ -206,7 +206,9 @@ all of it per request and stores only the seller's answers (`acq_actions`): 已�
 figures of that moment in `baseline_json` and judges the term on later clicks only. 本周行动
 is the top five by money at stake, across ad verdicts, diagnoses and creators. Brand words are in `profile_json["acquisition"]`. Thresholds
 and column names are in `amazon_ads.yaml`; the names are **provisional** until checked against
-a real export. Nothing here changes an ad.
+a seller's own export (public copies were read in 2026-12). Amazon's new report page has one
+"Date range" per line instead of a day, so a search term report without the Date column is
+refused with how to add it. Nothing here changes an ad.
 
 **流失诊断** (Amazon) compares a product's latest four weeks with the four before and names one
 thing to fix. `acq_imports.py` reads the traffic report by child item into `acq_traffic` and

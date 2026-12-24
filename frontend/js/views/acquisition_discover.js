@@ -243,7 +243,7 @@ function testHTML(c, open) {
       ${t.held_back && !t.started ? "" : `<details class="acq-more"${t.started ? "" : " open"}><summary>怎么试</summary><ol class="acq-notes">
         <li>在 Amazon 上架这个商品，把 ASIN 填在下面。</li>
         <li>给它单独建一个广告组，不要放别的商品。</li>
-        <li>每周下载「搜索词报告」（时间单位选「每天」）和「推广的商品报告」，日期从开始那天选起，回到这里一起上传。</li></ol></details>
+        <li>每周下载「搜索词报告」（要有每天的数据：新版报告加上「Date」列，旧版把时间单位选成「每天」）和「推广的商品报告」，日期从开始那天选起，回到这里一起上传。</li></ol></details>
       <form data-form="test"><div class="acq-grid">
           <div class="field"><label class="field-label" for="asin_${esc(c.id)}">ASIN</label>
             <input class="field-input" id="asin_${esc(c.id)}" name="product_id" autocomplete="off" value="${esc(t.product_id || "")}"></div>

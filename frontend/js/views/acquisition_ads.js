@@ -155,9 +155,10 @@ function uploadHTML(currencies, hasData) {
     <div class="acq-msg" role="status"></div>
     <details class="acq-more"${hasData ? "" : " open"}><summary>要上传哪些报告</summary>
       <ol class="acq-notes">
-        <li><b>搜索词报告</b>：商品推广，日期选最近 60 天，时间单位选「每天」。</li>
-        <li><b>推广的商品报告</b>：日期和时间单位都一样。它说明每个广告组在卖哪个商品。</li>
+        <li><b>搜索词报告</b>：商品推广，日期选最近 60 天，要有每天的数据。</li>
+        <li><b>推广的商品报告</b>：选一样的日期。它说明每个广告组在卖哪个商品。</li>
       </ol>
+      <p class="muted acq-id"><b>怎样才有每天的数据</b>：新版报告（Measurement &amp; Reporting → Reporting）请加上「Date」这一列，去掉「Date range」。旧版报告请把时间单位选成「每天」；Amazon 正在停用旧版页面。</p>
       <p class="muted acq-id">在 Amazon 广告后台的报告页面下载，两份可以一起上传。以后每周上传一次，重复的日期会自动替换。</p>
     </details>`;
 }

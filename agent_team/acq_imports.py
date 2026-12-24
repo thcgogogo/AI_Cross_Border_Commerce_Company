@@ -57,7 +57,7 @@ LABELS = {"date": "日期", "campaign": "广告活动", "ad_group": "广告组",
           "product_id": "ASIN", "clicks": "点击量", "spend": "花费", "orders": "订单数",
           "impressions": "展示量", "sales": "销售额", "date_from": "开始日期",
           "date_to": "结束日期", "country": "国家", "currency": "币种", "targeting": "投放",
-          "match_type": "匹配类型", "sku": "SKU"}
+          "match_type": "匹配类型", "sku": "SKU", "date_range": "日期范围"}
 # What a verdict cannot do without. The rest is used when the file has it.
 NEEDED = {SOURCE_ADS: ("campaign", "ad_group", "term", "clicks", "spend", "orders"),
           SOURCE_PRODUCTS: ("campaign", "ad_group", "product_id")}
@@ -181,7 +181,7 @@ def _column(value, currencies=()):
         return inner if any(c.isalnum() for c in inner) else ""
 
     text = re.sub(r"[（(\[【](.*?)[）)\]】]", bracket, as_text(value))
-    return re.sub(r"[\s_\-.#:：\"“”‘’']", "", text).lower(), (found or [None])[0]
+    return re.sub(r"[\s_\-‐‑‒–—−.#:：\"“”‘’']", "", text).lower(), (found or [None])[0]
 
 
 def _column_index(columns, file):
@@ -258,11 +258,29 @@ def _kind(fields):
         raise ProductError("认不出这份文件。请上传 Amazon 广告的「搜索词报告」或「推广的商品报告」。")
     kind = SOURCE_ADS if "term" in fields else SOURCE_PRODUCTS
     missing = [LABELS[f] for f in NEEDED[kind] if f not in fields]
-    if not {"date"} & fields and not {"date_from", "date_to"} <= fields:
+    if not {"date", "date_range"} & fields and not {"date_from", "date_to"} <= fields:
         missing.append(LABELS["date"])
     if missing:
         raise ProductError(f"{KIND_LABELS[kind]}缺少这些列：{'、'.join(missing)}")
     return kind
+
+
+def _unwrap(cell):
+    """Amazon's new report writes a long number as ="123", so that Excel keeps every digit."""
+    text = as_text(cell)
+    return text[2:-1].strip() if text.startswith('="') and text.endswith('"') else text
+
+
+def _split_ranges(data, kind):
+    """Give every line of a new report the two ends of its "Date range"
+    ("Aug 25, 2026 - Sep 12, 2026"). A search term needs one day, a product any days."""
+    for _at, row in data:
+        ends = re.split(r"\s+[-–—]\s+", row["date_range"])
+        row["date_from"], row["date_to"] = ends[0], ends[-1]
+        months = any(re.fullmatch(r"[A-Za-z]{3,9}\.? \d{4}", end) for end in ends)
+        if months or (kind == SOURCE_ADS and ends[0] != ends[-1]):
+            raise ProductError(f"这份{KIND_LABELS[kind]}没有每天的数据。请在 Amazon 广告的新版报告里"
+                               "加上「Date」这一列，去掉「Date range」，再下载一次。")
 
 
 def read_report(raw, filename, currency=""):
@@ -286,12 +304,15 @@ def read_report(raw, filename, currency=""):
     for at, cells in enumerate(lines[1:], start=2):
         first = next((as_text(c) for c in cells if as_text(c)), "")
         if first and first.lower() not in totals:
-            data.append((at, {f: as_text(cells[i]) if i < len(cells) else ""
+            data.append((at, {f: _unwrap(cells[i]) if i < len(cells) else ""
                               for i, f in columns.items()}))
     if not data:
         raise ProductError("这份报告里没有数据。请换一个日期范围再下载。")
 
-    dated = ("date",) if "date" in data[0][1] else ("date_from", "date_to")
+    fields = set(columns.values())
+    if "date" not in fields and not {"date_from", "date_to"} <= fields:
+        _split_ranges(data, kind)
+    dated = ("date",) if "date" in fields else ("date_from", "date_to")
     problems = [f"第 {at} 行：日期是空的" for at, row in data if not all(row[f] for f in dated)]
     if problems:
         raise ProductError(problems)

@@ -5,16 +5,28 @@
 # seller's own export. A name is matched after dropping spaces, case, and brackets that hold
 # only a symbol or a currency: "7 Day Total Sales (￥)" is "7 Day Total Sales", while
 # "Sales (halo)" stays a column of its own.
+#
+# Amazon is closing the old report pages. Its help page says by 31 January 2027, its launch
+# post of June said 31 December 2026, and since 17 December 2026 the old pages are said to be
+# read-only. As reported here (read on 2026-12-24, not checked with Amazon):
+#   https://ppc.land/amazons-reporting-guide-catches-up-with-its-january-31-2027-shutdown/
+# The new search term report has no daily date by itself. It says "Date range", which on each
+# line runs from the term's first day to its last ("Aug 25, 2026 - Sep 12, 2026"), so the seller
+# adds the Date column. The English names were compared with public copies of the new file on
+# 2026-12-24. 投放方案 and 投放匹配类型 come from an open-source reader of the Chinese page:
+#   https://github.com/leoandagents/ppc-hindsight/blob/main/ppc_hindsight/normalize.py
+# Not confirmed: 日期范围, and the new page's own words for adding a column.
 columns:
   date: [Date, 日期]
+  date_range: [Date range, 日期范围]
   date_from: [Start Date, 开始日期]
   date_to: [End Date, 结束日期]
   country: [Country, 国家, 国家/地区, Marketplace, 站点]
   currency: [Currency, 币种, 货币, Budget currency, Budget currency code, 预算币种]
   campaign: [Campaign Name, Campaign, 广告活动名称, 广告活动]
   ad_group: [Ad Group Name, Ad Group, 广告组名称, 广告组]
-  targeting: [Targeting, 投放, 投放词]
-  match_type: [Match Type, Targeting match type, 匹配类型]
+  targeting: [Targeting, 投放, 投放词, 投放方案]
+  match_type: [Match Type, Targeting match type, 匹配类型, 投放匹配类型]
   term: [Customer Search Term, Search Term, 客户搜索词, 顾客搜索词, 搜索词]
   product_id: [Advertised ASIN, Advertised product ID, 广告ASIN, 推广的ASIN, 推广的商品ASIN]
   sku: [Advertised SKU, Advertised product SKU, 广告SKU, 推广的SKU, 推广的商品SKU]
