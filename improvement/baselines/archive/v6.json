@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "v6",
+  "commit": "04d470710ad06f1c766593ace726e528799ddb0e",
+  "test_inventory_sha256": "075357eb4afc7e1970c220f390cde1a522662205844d0b6ff22e57869edef6ca",
+  "regression_test_count": 1417,
+  "approved": true,
+  "approved_by": "Bruce Tang",
+  "approved_at": "2026-12-24",
+  "approval_note": "Customer acquisition steps 2-6 (PRs #15-#19) and new product discovery step 1 with migration 0025 (PR #20), merged into main and promoted after BASELINE_OK, the 1417-test suite and the evaluator and Company Lab self-tests passed. The pinned inventory adds 531 tests in 6 new modules; the only existing test edit moves the migration-head pin from 0024 to 0025. The protected architecture is unchanged. v1-v5 are archived."
+}

@@ -44,8 +44,8 @@ blocked revision `4d734f3` because that revision lacks protected code and tests.
 
 Use the project's development environment with `requirements-dev.txt` installed.
 The source repository must contain the commit named by the active
-[approved baseline](baselines/approved.json) (currently `v6`,
-`04d470710ad06f1c766593ace726e528799ddb0e`). Fetch full history if using a shallow
+[approved baseline](baselines/approved.json) (currently `v7`,
+`b9a27a05494dfa227605771c6bded99664d7904b`). Fetch full history if using a shallow
 clone. The existing scheduler test needs permission to bind to loopback for its
 local debug SMTP server. No provider credentials are required.
 
@@ -101,8 +101,8 @@ All reports carry `release_authorized: false`.
    comments and docstrings. It blocks edits to existing tests, fixtures and
    runner configuration. A candidate copy of the judge must match the trusted one.
    Shared integration behavior is additionally exercised by frozen tests.
-3. **Application tests.** The baseline manifest fixes the test inventory (1417
-   identities for `v6`); every one must run and pass.
+3. **Application tests.** The baseline manifest fixes the test inventory (1784
+   identities for `v7`); every one must run and pass.
    Changing a test identity, skipping a test, reporting inconsistent results or
    changing a measured source file during execution prevents a positive judgment.
    New test modules run separately. They can veto a candidate, never earn points.

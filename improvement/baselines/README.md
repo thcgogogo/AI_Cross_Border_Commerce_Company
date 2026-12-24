@@ -5,24 +5,29 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 6 (active)
+## Version 7 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v6` |
-| Commit | `04d470710ad06f1c766593ace726e528799ddb0e` |
-| Regression tests | 1417 |
+| Version | `v7` |
+| Commit | `b9a27a05494dfa227605771c6bded99664d7904b` |
+| Regression tests | 1784 |
 | Approval | Bruce Tang, 2026-12-24 |
 
-Version 6 promotes everything merged since v5: 获客 steps 2 to 6 (PRs #15 to #19)
-and 发现新品 step 1 with migration `0025_discover` (#20). The pinned inventory adds
-531 tests in 6 new modules. The only edit to an existing test moves the
-migration-head pin in `tests/test_migration_0020.py` from 0024 to 0025; no test
-was removed or skipped. The protected architecture is unchanged.
+Version 7 promotes everything merged since v6: 发现新品 steps 2 to 6 (PRs #22 to
+#26), which complete it. The pinned inventory adds 367 tests in 5 new modules. No
+existing test was edited, removed or skipped, and there is no new migration. The
+protected architecture is unchanged.
 
 Measure outside 00:00 to 01:00 Shanghai time (16:00 to 17:00 UTC). One pinned
-test in `tests/test_file_pickup.py`, also in v5, fails in that hour, and a failed
-reference gives `INCONCLUSIVE`.
+test in `tests/test_file_pickup.py`, in every version since v5, fails in that
+hour, and a failed reference gives `INCONCLUSIVE`.
+
+## Version 6 (archived)
+
+`archive/v6.json` records 获客 steps 2 to 6 (PRs #15 to #19) and 发现新品 step 1
+with migration `0025_discover` (#20). Its source commit is
+`04d470710ad06f1c766593ace726e528799ddb0e` (1417 tests).
 
 ## Version 5 (archived)
 
