@@ -1,5 +1,5 @@
 """
-acq_pictures_engine.py — AI 获客: 商品图片, the pictures of a product made from the seller's own
+acq_pictures_engine.py — 商品素材: 商品图片, the pictures of a product made from the seller's own
 photos. Pure: no database, no files, no model.
 
     measure   how sharp, bright and large a photo is; the page ranks and warns, the seller decides

@@ -1,5 +1,5 @@
 // ===========================================================================
-// acquisition_outline.js — 获客, 商品图片: the editor for a product's outline.
+// studio_outline.js — 商品素材, 商品图片: the editor for a product's outline.
 //
 // The server proposes an outline (white where the product is). Here the seller corrects it on
 // the photo: click background away, rub out, paint back, or draw around the product. Nothing

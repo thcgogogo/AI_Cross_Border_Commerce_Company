@@ -88,6 +88,7 @@ from agent_team import (  # noqa: E402
     security,
     settlement_templates,
     sms,
+    studio,
     trends,
     workflow_chassis,
     workspace,
@@ -610,6 +611,8 @@ def company_brain_page():
 @app.route("/model-keys")
 @app.route("/acquisition")
 @app.route("/acquisition/<tab>")
+@app.route("/studio")
+@app.route("/studio/<tab>")
 def spa_page(run_id=None, tab=None):
     """Serve the SPA shell for the redesigned customer pages.
 
@@ -3983,10 +3986,10 @@ def today_pickup_check():
 # ---------------------------------------------------------------------------
 # AI 获客 — 产品成本表 and what each product can afford to spend on winning an order
 # (acq_costs), 广告词清理 (acq_imports, acq_amazon_engine), 流失诊断 (acq_diagnosis,
-# acq_traffic_engine), Listing 改进 (acq_listing), 达人利润榜 (acq_creators,
-# acq_tiktok_engine), 邀请与样品跟进 (acq_outreach), 本周行动 and 效果追踪 (acq_actions) and
-# 发现新品 (disc_candidates, disc_trends, disc_ideas, disc_rules, disc_market,
-# disc_test).
+# acq_traffic_engine), 达人利润榜 (acq_creators, acq_tiktok_engine), 邀请与样品跟进
+# (acq_outreach), 本周行动 and 效果追踪 (acq_actions) and 发现新品 (disc_candidates, disc_trends,
+# disc_ideas, disc_rules, disc_market, disc_test). Listing 改进 and 商品图片 are a section of their
+# own, 商品素材 (studio): only their addresses still start with /api/acquisition.
 # Figures only, no model and no run, except the buttons that ask for a text or a sorting.
 # ---------------------------------------------------------------------------
 def _json_dict():
@@ -4039,6 +4042,44 @@ def model_key_check(provider):
 @app.route("/api/model-keys/<provider>", methods=["DELETE"])
 def model_key_delete(provider):
     return _model_keys(model_keys.delete, provider)
+
+
+# ---------------------------------------------------------------------------
+# 商品素材 — the products whose text and pictures are made on /studio. The work itself is under
+# /api/acquisition/listing (acq_listing) and /api/acquisition/pictures (acq_pictures).
+# ---------------------------------------------------------------------------
+def _studio(act=None, *args):
+    """Do one thing with the list of products, then answer with all of it. `product_id` is the
+    ID of the product that was added or changed."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        code = act(company_id, *args) if act else None
+        return jsonify({**studio.payload(company_id), "product_id": code})
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/studio")
+def studio_data():
+    return _studio()
+
+
+@app.route("/api/studio/products", methods=["POST"])
+def studio_add():
+    """{platform, name, product_id}: a product needs no costs, and no ID before it is in the
+    store."""
+    return _studio(studio.add, _json_dict())
+
+
+@app.route("/api/studio/products/<platform>/<product_id>", methods=["POST", "DELETE"])
+def studio_product(platform, product_id):
+    """POST changes the name or the ID of a product added here ({name, product_id}); its text and
+    photos go along. DELETE forgets it, with its text and photos."""
+    if request.method == "DELETE":
+        return _studio(studio.remove, platform, product_id)
+    return _studio(studio.edit, platform, product_id, _json_dict())
 
 
 @app.route("/api/acquisition")
@@ -4288,9 +4329,10 @@ def acquisition_listing_state():
 
 @app.route("/api/acquisition/listing/<product_id>", methods=["POST", "DELETE"])
 def acquisition_listing(product_id):
-    """POST stores the form (title, highlights, bullets, facts, others, reviews,
-    clear_reviews, and a review file as `file`) and checks it without a model; the file is
-    read in memory and only its reviews are kept. DELETE forgets it all."""
+    """POST stores the form (title, highlights, bullets, or fresh for a product without a
+    listing; facts, keyword, supplier, others, reviews, clear_reviews, and a review file as
+    `file`) and checks it without a model; the file is read in memory and only its reviews are
+    kept. DELETE forgets it all."""
     company_id, err = _today_company()
     if err:
         return err
@@ -4316,13 +4358,14 @@ def _write_draft(module, keys, job):
         module.write(**job)
 
 
-def _start_draft(module, company_id, which):
+def _start_draft(module, company_id, which, **what):
     """Claim the row, then let a model write in the background, with the account's own keys
-    where it has them. The keys are read once, so the whole draft is paid for by one."""
+    where it has them. The keys are read once, so the whole draft is paid for by one. `what`
+    says which work, where a module has more than one."""
     try:
         keys = model_keys.of(company_id)
         with own_keys(keys):
-            job = module.begin(company_id, which)
+            job = module.begin(company_id, which, **what)
     except acq_costs.ProductError as e:
         body, status = _product_error(e)
         if isinstance(e, acq_drafts.NoModel):
@@ -4343,6 +4386,18 @@ def acquisition_listing_draft(product_id):
     if err:
         return err
     return _start_draft(acq_listing, company_id, product_id)
+
+
+@app.route("/api/acquisition/listing/<product_id>/facts", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
+def acquisition_listing_facts(product_id):
+    """从资料里找事实: a model looks for product facts in the stored supplier's text, in the
+    background. They are suggestions: only the ones the seller ticks become product facts."""
+    config.load_env()
+    company_id, err = _today_company()
+    if err:
+        return err
+    return _start_draft(acq_listing, company_id, product_id, task=acq_listing.SUPPLIER)
 
 
 @app.route("/api/acquisition/listing/<product_id>/text", methods=["POST"])

@@ -66,7 +66,7 @@ function productRow(p) {
         <div class="muted acq-id">ASIN ${esc(p.product_id)} · ${esc(figures)}</div>
         <div class="acq-reason">${esc(p.why)}</div>
         ${p.how ? `<div class="acq-how">${esc(p.how)}${p.rewrite && !p.answer
-          ? ` <button type="button" class="link-btn" data-act="rewrite" data-product="${esc(p.product_id)}">写新文案</button>` : ""}</div>` : ""}${searchesHTML(p.searches)}</td>
+          ? ` <a href="/studio?product=${esc(encodeURIComponent(p.product_id))}" data-nav>写新文案</a>` : ""}</div>` : ""}${searchesHTML(p.searches)}</td>
       <td class="num">${esc(change(was.units, p.now.units, num))}</td>
       <td class="num acq-wide">${p.fix ? esc(money(p.stake, p.currency)) : "—"}</td>
       <td class="acq-row-acts">${act}</td></tr>`;

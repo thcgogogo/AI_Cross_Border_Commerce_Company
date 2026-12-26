@@ -8,13 +8,27 @@
 #                                words are exempt; symbols are allowed inside the brand name.
 #                                Glenn_Amazon added ~ < > ; and "singular and plural forms are
 #                                considered the same word".
-#   bullets                      "Product bullet point requirements" (2024-08-15) needs a
-#                                sign-in; this follows what published guides quote from it.
+#   bullets                      "Product bullet point requirements" (2024-08-15); this follows
+#                                what published guides quote from it. The page also opens without
+#                                a sign-in: sellercentral.amazon.com/help/hub/reference/external/
+#                                GX5L8BF8GLMML6CX (it says the length varies by product type).
+#   titles, read 2026-12-26      "Product title requirements and guidelines", for the US:
+#                                sellercentral.amazon.com/help/hub/reference/external/
+#                                GYTR6SYGFA5E3EQC?locale=en-US
+#       requirements             75 characters, promotion, symbols, ~ # < > * only in a model
+#                                number or a measurement, "FSA/HSA eligible", a word twice at most
+#       best practice (a hint)   brand first, then style, product type, key attribute, color, size,
+#                                model; first letters capital, no all caps; 2 instead of two; no
+#                                letters such as Æ or Š
+#   a fair test                  sell.amazon.com/tools/manage-your-experiments (2026-12-26): free,
+#                                for brands in Brand Registry, on products with enough visitors
 # Everything under "ours" is this project's own rule.
 rules:
   title_chars: 75
   highlights_chars: 125
-  title_symbols: "!$?_{}^¬¦~<>;"
+  title_symbols: "!$?_{}^¬¦;"
+  title_measure_symbols: "~#<>*"    # only before a number: "Style #4301", "<10 lb"
+  title_letters: "ÆŠŒŸŽæšœÿž"       # a hint
   title_repeats: 2              # the same word at most this often
   bullet_symbols: "™®€…†‡¢£¥©±~【】"      # emoji and other pictures are always refused
   bullets_min: 3
@@ -28,6 +42,14 @@ rules:
   max_terms: 15                 # missing searches given to the writer
   query_days: 92                # how far back the search query reports count
   stuck_minutes: 20             # a draft not finished by then has been interrupted
+  caps_letters: 4               # a shorter word in capitals may be an abbreviation, such as TPE
+  lead_reviews: 2               # so many reviews must praise a point before a title leads with it
+  supplier_chars: 10000         # the longest text of a supplier
+  fact_chars: 160               # the longest fact suggested from it
+
+# Phrases Amazon refuses in a title.
+title_phrases: [fsa/hsa eligible, hsa/fsa eligible, fsa eligible, hsa eligible, fsa hsa eligible,
+                fsa & hsa eligible, fsa and hsa eligible]
 
 # Words that do not count as repeated, and are never reported as missing.
 small_words: [a, an, the, and, or, but, nor, for, of, to, in, 'on', at, by, with, from, as, is,

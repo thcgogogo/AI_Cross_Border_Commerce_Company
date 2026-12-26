@@ -10,7 +10,7 @@ computer or server and brings their own model API keys. There are no plans, pric
 balances or quotas anywhere: every feature is on for every account, and model costs
 are paid directly by the seller's keys (each run records its cost at catalog prices).
 
-Three surfaces, all sign-in required:
+Four surfaces, all sign-in required:
 
 - **Fusion** (`/fusion`) — a multi-turn, multi-model chat: one question fans out to
   several models and one fused answer is reconciled from them. Conversations are
@@ -28,9 +28,12 @@ Three surfaces, all sign-in required:
 - **获客** (`/acquisition`) — winning more customers for products the seller already sells,
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
   产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
-  广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 商品图片 on both tabs, 本周行动 and 效果追踪
-  (see "AI 获客").
+  广告上限, Amazon 流失诊断 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
   Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; all six steps are built.
+
+- **商品素材** (`/studio`) — writing a product's listing text and making its pictures, one tab each:
+  **Listing 改进** (Amazon) and **商品图片** (Amazon, TikTok Shop, Shopify). A section of its own, not a
+  part of 获客, which only links to it (see "商品素材").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -140,7 +143,7 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
   `os.environ` (`load_env` overrides it and every account shares it), in the database or in
   `profile_json` (which goes to the browser). `providers.own_keys(model_keys.of(company_id))` makes
   the calls inside it use them; a new thread has to open it again (`app._write_draft`). Only the three
-  writers of 获客 do so: with an own key they write with a model it pays for (`acq_writer.model`), and
+  writers of 商品素材 and 获客 do so: with an own key they write with a model it pays for (`acq_writer.model`), and
   one that cannot be read stops them instead of spending the server's.
 
 ### Data (the company brain)
@@ -235,39 +238,6 @@ fall must be 15% and pass an exact 5% test. `acq_diagnosis.py` joins reports, co
 answers: 已做 counts until a report starts after that day, 不做 until both periods do. A product
 that is 缺货 or 丢了购买按钮 gets no 加价 / 单独投放 in 本周行动. Rules are in
 `amazon_traffic.yaml`; its column names are provisional too.
-
-**Listing 改进** (Amazon) is the first part of 获客 that calls a model, and only after a click.
-`acq_listing.py` keeps one `acq_drafts` row per round of work (`saved` → `writing` → `draft` →
-`used`; `acq_drafts.py` owns the states, the claim of a row for one run and the cost): the current text, product facts, other brands and pasted reviews in `facts_json`, the
-model's draft in `body`, the seller's in `edited_body`, all encrypted when the install has keys.
-Saving is free and checks the current text; `begin` claims the row for one run and `write`
-drafts in a background thread. `acq_writer.py` is the only caller of a model
-(`config.acq_writer_model()`, else any configured one): one call sorts the reviews, one writes,
-one more when the draft breaks a rule. Cost is kept on a `Run(kind="acq_draft")`.
-`acq_listing_engine.py` is pure and has the last word: a quote must be in a review, a number
-(with its unit) and a claim must be in the product facts, other brands stay out, and Amazon's
-rules hold; problems are shown, never silently fixed. Reviews are data: names, addresses and
-order numbers are removed first, only short verified quotes reach the writing call, and a
-complaint with a `product_faults` word goes to 产品要改, not into the text. Rules, claim and unit
-words are in `amazon_listing.yaml` (each source beside it). 已上线 stores an `acq_actions` row of
-kind `listing`, which counts as 已做 for the diagnoses in `acq_traffic_engine.LISTING_FIXES`.
-
-**商品图片** (both tabs) makes a set of pictures for Amazon, TikTok Shop and Shopify from the seller's
-own photos. No model, no network, no new dependency (Pillow and numpy were already installed): the
-product is cut out, made smaller and put on white, never enlarged and never drawn.
-`acq_pictures_engine.py` is pure: `measure` / `warnings` / `rank` (blur, darkness, size, near-equal
-photos: they order and warn, and never remove a photo), `suggest` (an outline, only on a white or one
-smooth background), `plan` (which pictures a store gets and why one is left out) and `render` (one
-finished picture). An outline is used only after the seller has checked it; a soft shadow stays in the
-suggestion and is clicked away. Text goes through the fact check of Listing 改进 and is set only beside
-the product. A colour that differs from the main picture is a question, never a verdict; similar shades
-are not noticed. `acq_pictures.py` keeps one `acq_drafts` row of kind `pictures` per product (changed
-by compare-and-swap, because photos arrive one by one) and the photos in
-`DATA_DIR/pictures/<company id>/`: upright, in sRGB, without metadata, encrypted when the install has
-keys. HEIC, animated, 16-bit and AI-marked files are refused. Store sets are planned and drawn again on
-each request; nothing is uploaded to a store. `acquisition_outline.js` is the outline editor (click
-away, erase, restore, draw around). Limits and store rules, each with its source, are in
-`product_pictures.yaml`; no seller's own product photo has been tried yet.
 
 **效果追踪** is recomputed like everything else (`outcome_json` stays empty): ads by profit per
 day on settled days after the change (`acq_amazon_engine.follow` / `outcome`; 单独投放 in the
@@ -379,6 +349,62 @@ by luck. Adding a word makes a `disc_candidates` row with source `trends`; 不�
 `rejected`, which the 候选清单 never shows. Rules and categories are in `discover_ideas.yaml`; both file layouts
 were taken from public exports, none of the seller's own has been read yet.
 
+### 商品素材
+`/studio` (`views/studio.js`; its cards are `studio_listing.js` and `studio_pictures.js`) is a section of
+its own. `studio.py` owns its list of products: every product of the 产品成本表, and those the seller adds
+here with a platform and a name. One added here is an `acq_drafts` row of kind `product`; it needs no
+costs and never appears in 获客. Before it is in the store it has no ID but a stand-in (`NEW-…`,
+`studio.no_id`). `studio.edit` gives it the real one and moves its text and photos along; 已上线 waits for
+that, because 效果追踪 finds a product by its ASIN. `/api/studio*` serves the list. The work itself keeps its
+older addresses (`/api/acquisition/listing*`, `/api/acquisition/pictures*`) and module names (`acq_*`),
+which existing tests use. What 获客 knows is only read: which searches bring orders, and which product
+lost buyers.
+
+**Listing 改进** (Amazon) calls a model, and only after a click.
+`acq_listing.py` keeps one `acq_drafts` row per round of work (`saved` → `writing` → `draft` →
+`used`; `acq_drafts.py` owns the states, the claim of a row for one run and the cost): the current text, product facts, other brands and pasted reviews in `facts_json`, the
+model's draft in `body`, the seller's in `edited_body`, all encrypted when the install has keys.
+Saving is free and checks the current text; `begin` claims the row for one run and `write`
+drafts in a background thread. `acq_writer.py` is the only caller of a model
+(`config.acq_writer_model()`, else any configured one): one call sorts the reviews, one writes,
+one more when the draft breaks a rule. Cost is kept on a `Run(kind="acq_draft")`.
+`acq_listing_engine.py` is pure and has the last word: a quote must be in a review, a number
+(with its unit) and a claim must be in the product facts, other brands stay out, and Amazon's
+rules hold; problems are shown, never silently fixed. Reviews are data: names, addresses and
+order numbers are removed first, only short verified quotes reach the writing call, and a
+complaint with a `product_faults` word goes to 产品要改, not into the text. Rules, claim and unit
+words are in `amazon_listing.yaml` (each source beside it). The one writing call also gives up to
+three titles: `engine.leads` picks what each starts with (the search with most orders that is true
+and names no brand, or the seller's own `keyword` while there are none; what at least 2 reviews
+praise; the main specification) and leaves one out, with the reason, when there is nothing to base
+it on. The one with the fewest problems is used first and the seller picks; there is no score.
+What Amazon refuses in a title is a MUST, what it only recommends (brand first, no capitals,
+numerals) a HINT. `fresh` in `facts_json` is a product that is not on Amazon yet: no current text,
+written in English. 从资料里找事实 (`begin(..., task=SUPPLIER)`) is a call of its own on the same row: it
+suggests facts from a supplier's text (contacts removed before it is stored). `engine.check_facts`
+runs on every request and drops a fact whose quote is not in the text or says less than the fact;
+ticking one only adds a line to 商品事实, and nothing else counts. `body["run_id"]` and
+`found["run_id"]` keep the two costs apart. 已上线 stores an `acq_actions` row of
+kind `listing`, which counts as 已做 for the diagnoses in `acq_traffic_engine.LISTING_FIXES` and is
+followed by 效果追踪.
+
+**商品图片** makes a set of pictures for Amazon, TikTok Shop and Shopify from the seller's
+own photos. No model, no network, no new dependency (Pillow and numpy were already installed): the
+product is cut out, made smaller and put on white, never enlarged and never drawn.
+`acq_pictures_engine.py` is pure: `measure` / `warnings` / `rank` (blur, darkness, size, near-equal
+photos: they order and warn, and never remove a photo), `suggest` (an outline, only on a white or one
+smooth background), `plan` (which pictures a store gets and why one is left out) and `render` (one
+finished picture). An outline is used only after the seller has checked it; a soft shadow stays in the
+suggestion and is clicked away. Text goes through the fact check of Listing 改进 and is set only beside
+the product. A colour that differs from the main picture is a question, never a verdict; similar shades
+are not noticed. `acq_pictures.py` keeps one `acq_drafts` row of kind `pictures` per product (changed
+by compare-and-swap, because photos arrive one by one) and the photos in
+`DATA_DIR/pictures/<company id>/`: upright, in sRGB, without metadata, encrypted when the install has
+keys. HEIC, animated, 16-bit and AI-marked files are refused. Store sets are planned and drawn again on
+each request; nothing is uploaded to a store. `studio_outline.js` is the outline editor (click
+away, erase, restore, draw around). Limits and store rules, each with its source, are in
+`product_pictures.yaml`; no seller's own product photo has been tried yet.
+
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
 after that only emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
@@ -409,10 +435,10 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
-邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪) and
-商品图片;
+邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理, 本周行动, 效果追踪);
+商品素材 (Listing 改进, 商品图片);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
-(own keys for 获客's writers). Planned (no code
+(own keys for the writers of 商品素材 and 获客). Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.

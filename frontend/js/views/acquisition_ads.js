@@ -82,7 +82,7 @@ function todoHTML(t) {
           ? `少赚约 ${money(t.stake, t.currency)}` : stakeText(t))}</span></div>
       <p>${esc(t.why)}</p>
       <p><b>${esc(product ? t.how : howText(t))}</b>${product && t.rewrite
-        ? ` <a href="/acquisition/amazon?listing=${esc(encodeURIComponent(t.product_id))}" data-nav>写新文案</a>` : ""}</p>
+        ? ` <a href="/studio?product=${esc(encodeURIComponent(t.product_id))}" data-nav>写新文案</a>` : ""}</p>
       <p class="muted acq-id">${place}<br>${esc(day(t.from))} 到 ${esc(day(t.to))} 的数据</p>
       <div class="acq-answers">${answers(t)}</div></li>`;
 }

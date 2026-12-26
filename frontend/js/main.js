@@ -4,8 +4,9 @@
 // IA: Fusion (multi-model chat, /fusion) and the 工作流 tab — the hub of the
 // report workflow (ONE page, "数据分析+报告生成", views/workflow.js), 跨境财务
 // (/cross-border) and 市场情报 (/markets) — plus 今日 (/today), the morning page of
-// lasting items to act on, and 获客 (/acquisition), winning more customers for the
-// products the seller already sells. Logged-out visitors see the landing page.
+// lasting items to act on, 获客 (/acquisition), winning more customers for the products
+// the seller already sells, and 商品素材 (/studio), writing a product's text and making its
+// pictures. Logged-out visitors see the landing page.
 // ===========================================================================
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import { esc } from "./components.js";
@@ -20,6 +21,7 @@ import * as crossBorder from "./views/cross_border.js";
 import * as marketIntel from "./views/market_intel.js";
 import * as today from "./views/today.js";
 import * as acquisition from "./views/acquisition.js";
+import * as studio from "./views/studio.js";
 import * as modelKeys from "./views/model_keys.js";
 
 const $ = (id) => document.getElementById(id);
@@ -44,6 +46,8 @@ const ROUTES = [
   // 获客 — its own section, one tab per platform the seller sells on.
   { pattern: /^\/acquisition$/, view: () => acquisition, auth: true, params: () => ({ tab: "overview" }) },
   { pattern: /^\/acquisition\/([a-z]+)$/, view: () => acquisition, auth: true, params: (m) => ({ tab: m[1] }) },
+  // 商品素材 — its own section: listing text and pictures, one tab each.
+  { pattern: /^\/studio(?:\/([a-z]+))?$/, view: () => studio, auth: true, params: (m) => ({ tab: m[1] }) },
   // 模型密钥 — the seller's own API keys; opened from the account area.
   { pattern: /^\/model-keys$/, view: () => modelKeys, auth: true, params: () => ({}) },
   // 工作流 hub: a page presenting the two work surfaces (reports + 对账) as cards.
@@ -202,6 +206,7 @@ function renderNav() {
     // 工作流 is a plain link to the hub page; the two sub-pages live on the hub.
     html += `<a class="nav-link ${open ? "active" : ""}" href="/workflow" data-nav>工作流</a>`;
     html += navLinkHTML({ path: "/acquisition", label: "获客" }, current);
+    html += navLinkHTML({ path: "/studio", label: "商品素材" }, current);
   } else {
     html += navLinkHTML({ path: "/agents", label: "工作流" }, current);
   }
@@ -220,6 +225,7 @@ function renderNavSheet() {
     html += navLinkHTML({ path: "/today", label: "今日" }, current);
     html += navLinkHTML({ path: "/workflow", label: "工作流" }, current);
     html += navLinkHTML({ path: "/acquisition", label: "获客" }, current);
+    html += navLinkHTML({ path: "/studio", label: "商品素材" }, current);
   } else {
     html += navLinkHTML({ path: "/agents", label: "工作流" }, current);
   }

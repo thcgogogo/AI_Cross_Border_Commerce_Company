@@ -147,25 +147,26 @@ is supported today via `templates_platforms/amazon`).
 **Shipped:** the Fusion council (chat, file/vision input, web search, agent mode,
 personas), the deterministic finance engines (对账 / AR+催收 / 三流合一 / 退税 / 发票审核 /
 无票免税 / 现金位置 / 市场情报), the report team + company brain, scheduled delivery, the
-first seven features of 获客 (`/acquisition`: product costs, the most each product can spend to
+first features of 获客 (`/acquisition`: product costs, the most each product can spend to
 win an order, TikTok Shop commission + ad limits, TikTok Shop creators ranked by profit, who to
 write to today and which samples led to nothing, Amazon search terms judged by profit, why a
-product sells less, a better listing written only from facts the seller gives, a set of pictures for
-Amazon, TikTok Shop and Shopify made from the seller's own photos without any AI, and what
-followed each fix), its 发现新品 tab for products not sold yet (product ideas from what Americans search for
+product sells less, and what followed each fix), its 发现新品 tab for products not sold yet (product ideas from what Americans search for
 more and more, whether an idea leaves enough profit, the most it can lose, which US papers,
 brands or patents could stop it, past US recalls of similar products, whether people will
 still search for it when the stock arrives, and, from Amazon's own niche files, whether new
 sellers get anywhere with it and how big a first batch should be; then a small test sale that
-says when to stop, go on or buy more), a page where a seller enters, tests and removes their
-own model keys (`/model-keys`), and China/domestic mode.
+says when to stop, go on or buy more), 商品素材 (`/studio`, a section of its own: an Amazon listing
+with three titles to choose from, written only from facts the seller confirms, and a set of
+pictures for Amazon, TikTok Shop and Shopify made from the seller's own photos without any AI;
+a product needs no costs there, and no ASIN before it is on Amazon), a page where a seller
+enters, tests and removes their own model keys (`/model-keys`), and China/domestic mode.
 
 **Roadmap** (in build order):
 
 1. **Platform connectors** — Amazon SP-API + TikTok Shop (US/UK) live data pulls
    (see [docs/connector-architecture.md](docs/connector-architecture.md)).
 2. **Setup wizard** — pick your council models, paste their keys, and connect your
-   platforms from the UI (today: 获客 can use keys pasted on `/model-keys`; everything else
+   platforms from the UI (today: 获客 and 商品素材 can use keys pasted on `/model-keys`; everything else
    reads `.env`).
 3. **Action ledger** — agents *propose* actions; only safe/read-only ones auto-execute;
    **payments and safety-relevant actions always require a human approval.**
