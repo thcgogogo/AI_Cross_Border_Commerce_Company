@@ -370,3 +370,10 @@ export const onboardingKpiConfirm = (kpiMappings) =>
   postJSON("/api/onboarding/kpi-confirm", { kpi_mappings: kpiMappings });
 export const onboardingGenerate = () => postJSON("/api/onboarding/generate");
 export const onboardingSchedule = (channels) => postJSON("/api/onboarding/schedule", { channels });
+
+// ---- 模型密钥 (the account's own API keys; they go in and never come back) --------
+const modelKey = (provider, part = "") => `/api/model-keys/${encodeURIComponent(provider)}${part}`;
+export const getModelKeys = () => getJSON("/api/model-keys");
+export const saveModelKey = (provider, fields) => postJSON(modelKey(provider), fields);
+export const checkModelKey = (provider) => postJSON(modelKey(provider, "/check"));
+export const deleteModelKey = (provider) => delJSON(modelKey(provider));

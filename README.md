@@ -157,14 +157,16 @@ more and more, whether an idea leaves enough profit, the most it can lose, which
 brands or patents could stop it, past US recalls of similar products, whether people will
 still search for it when the stock arrives, and, from Amazon's own niche files, whether new
 sellers get anywhere with it and how big a first batch should be; then a small test sale that
-says when to stop, go on or buy more), and China/domestic mode.
+says when to stop, go on or buy more), a page where a seller enters, tests and removes their
+own model keys (`/model-keys`), and China/domestic mode.
 
 **Roadmap** (in build order):
 
 1. **Platform connectors** — Amazon SP-API + TikTok Shop (US/UK) live data pulls
    (see [docs/connector-architecture.md](docs/connector-architecture.md)).
 2. **Setup wizard** — pick your council models, paste their keys, and connect your
-   platforms from the UI (today: keys go in `.env`).
+   platforms from the UI (today: 获客 can use keys pasted on `/model-keys`; everything else
+   reads `.env`).
 3. **Action ledger** — agents *propose* actions; only safe/read-only ones auto-execute;
    **payments and safety-relevant actions always require a human approval.**
 
@@ -271,8 +273,9 @@ Company_Agent_Demo/
 for the services you configure: the model providers (each run sends them what it
 processes), plus SMTP, 企业微信 and 博查 search when you turn those on. Uploads, report PDFs
 and Fusion chats are encrypted at rest when `FERNET_KEYS` is set; passwords are stored
-only as salted hashes, SMS codes only as hashes; SMTP credentials and webhook URLs are
-never logged; downloads require login + ownership checks; one account never sees another
+only as salted hashes, SMS codes only as hashes; model keys entered in the app are always
+encrypted, stay out of the database and are never shown again; SMTP credentials and webhook
+URLs are never logged; downloads require login + ownership checks; one account never sees another
 company's data.
 
 ## License

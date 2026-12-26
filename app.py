@@ -79,6 +79,7 @@ from agent_team import (  # noqa: E402
     industry_packs,
     market_intel_engine,
     metrics_store,
+    model_keys,
     onboarding,
     operator_digest,
     operator_items,
@@ -133,7 +134,7 @@ from agent_team.cash_position_orchestrator import (CashPositionOrchestrator,
                                                    assemble_cash_inputs)
 from agent_team.market_intel_orchestrator import MarketIntelOrchestrator
 from agent_team.orchestrator import Orchestrator
-from agent_team.providers import ModelRouter
+from agent_team.providers import ModelRouter, own_keys
 from agent_team.workflow_fusion import workflow_enabled, workflow_router
 from agent_team.settlement_orchestrator import SettlementOrchestrator
 from agent_team.scheduler import ReportScheduler
@@ -298,6 +299,7 @@ def _init_sentry():
         environment=config.app_env(),
         integrations=[FlaskIntegration()],
         send_default_pii=False,
+        include_local_variables=False,      # a call's local variables can hold a model key
     )
     return True
 
@@ -394,6 +396,7 @@ def _validate_industry_packs_or_exit():
         disc_rules.validate_pack()
         disc_market.validate_pack()
         disc_test.validate_pack()
+        model_keys.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -604,6 +607,7 @@ def company_brain_page():
 @app.route("/schedule")
 @app.route("/brain")
 @app.route("/today")
+@app.route("/model-keys")
 @app.route("/acquisition")
 @app.route("/acquisition/<tab>")
 def spa_page(run_id=None, tab=None):
@@ -3994,6 +3998,49 @@ def _product_error(e):
     return jsonify({"error": str(e), "errors": e.messages}), e.status
 
 
+# ---------------------------------------------------------------------------
+# 模型密钥 — the account's own API keys. A key goes in and never comes out: every answer
+# holds at most its last four characters.
+# ---------------------------------------------------------------------------
+def _model_keys(act=None, *args):
+    """Do one thing with the account's keys, then answer with the whole page."""
+    config.load_env()
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        if act:
+            act(company_id, *args)
+        return jsonify(model_keys.payload(company_id))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/model-keys")
+def model_keys_page():
+    """The providers, which of them the account has a key for, and what its last test said."""
+    return _model_keys()
+
+
+@app.route("/api/model-keys/<provider>", methods=["POST"])
+@limiter.limit(config.model_key_rate_limit, key_func=_run_rate_key)
+def model_key_save(provider):
+    """{region, api_key}: test the key at the provider, and store it when it is accepted."""
+    return _model_keys(model_keys.save, provider, _json_dict())
+
+
+@app.route("/api/model-keys/<provider>/check", methods=["POST"])
+@limiter.limit(config.model_key_rate_limit, key_func=_run_rate_key)
+def model_key_check(provider):
+    """Test the stored key again."""
+    return _model_keys(model_keys.check, provider)
+
+
+@app.route("/api/model-keys/<provider>", methods=["DELETE"])
+def model_key_delete(provider):
+    return _model_keys(model_keys.delete, provider)
+
+
 @app.route("/api/acquisition")
 def acquisition_data():
     """总览: platforms, products, every computed limit, 本周行动 and 效果追踪."""
@@ -4264,16 +4311,25 @@ def acquisition_listing(product_id):
         return _product_error(e)
 
 
-def _start_draft(module, *which):
-    """Claim the row, then let a model write in the background."""
+def _write_draft(module, keys, job):
+    with own_keys(keys):
+        module.write(**job)
+
+
+def _start_draft(module, company_id, which):
+    """Claim the row, then let a model write in the background, with the account's own keys
+    where it has them. The keys are read once, so the whole draft is paid for by one."""
     try:
-        job = module.begin(*which)
+        keys = model_keys.of(company_id)
+        with own_keys(keys):
+            job = module.begin(company_id, which)
     except acq_costs.ProductError as e:
         body, status = _product_error(e)
         if isinstance(e, acq_drafts.NoModel):
             body = jsonify({"error": str(e), "code": "no_models_configured"})
         return body, status
-    threading.Thread(target=module.write, kwargs=job, daemon=True).start()
+    threading.Thread(target=_write_draft, kwargs={"module": module, "keys": keys, "job": job},
+                     daemon=True).start()
     return jsonify({"ok": True, "state": "writing"}), 202
 
 

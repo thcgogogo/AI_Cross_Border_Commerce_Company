@@ -79,8 +79,8 @@ def need_model(work="写文案"):
     name = acq_writer.model()
     if name is None:
         key = config.PROVIDERS[config.provider_for(config.acq_writer_model())]["env_key"]
-        raise NoModel(f"{work}要用到模型，但还没有配置 API 密钥。请在服务器的 .env 中设置 {key}"
-                      "（其他模型的密钥也可以）后重试。")
+        raise NoModel(f"{work}要用到模型，但还没有配置 API 密钥。请在「模型密钥」页面填写你自己的密钥，"
+                      f"或者在服务器的 .env 中设置 {key}（其他模型的密钥也可以），然后再试。")
     return name
 
 

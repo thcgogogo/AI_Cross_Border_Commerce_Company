@@ -126,7 +126,7 @@ a { color: var(--accent); }
 .account-btn {
   cursor: pointer; font: inherit; font-weight: 600; font-size: 13px; white-space: nowrap;
   border-radius: 11px; padding: 9px 16px; border: 1px solid var(--line-2);
-  background: var(--card); color: var(--ink); transition: all .15s ease;
+  background: var(--card); color: var(--ink); transition: all .15s ease; text-decoration: none;
 }
 .account-name .an-email { font-family: var(--font-mono); }
 .account-btn:hover { border-color: var(--accent); color: var(--accent); }
@@ -170,6 +170,7 @@ a { color: var(--accent); }
   .topbar-inner { padding: 10px 14px; gap: 12px; }
   .account-name .an-email { display: none; }
   .account-btn { padding: 8px 11px; }
+  .account-keys { display: none; }      /* it is in the menu sheet there */
 }
 
 /* ===========================================================================
@@ -1905,3 +1906,7 @@ body.landing-mode { background: #fff; }
   .lp-footer-grid { grid-template-columns: 1fr; }
   .lp-cta-card { padding: 56px 20px; }
 }
+
+/* 模型密钥 (views/model_keys.js) */
+.mk-writer { margin: 0 0 18px; }
+.mk-saved { overflow-wrap: anywhere; }

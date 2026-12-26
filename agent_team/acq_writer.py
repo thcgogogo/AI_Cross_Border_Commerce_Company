@@ -117,10 +117,14 @@ class WriterError(Exception):
 
 def model():
     """The model that writes, or None when no key is configured: the chosen one, else any
-    other model the seller has a key for."""
+    other model the seller has a key for. An account with its own keys (模型密钥) writes with a
+    model that one of them pays for, not with the server's."""
     if config.local_model_mode():
         return config.local_model_id()
-    chosen = config.acq_writer_model()
+    chosen, own = config.acq_writer_model(), providers.own_providers()
+    if own and config.provider_for(chosen) not in own:
+        chosen = next((m["id"] for m in config.MODEL_CHOICES
+                       if m.get("kind", "text") == "text" and m["provider"] in own), chosen)
     if providers.model_available(chosen):
         return chosen
     return next(iter(fusion_runtime.workflow_models()), None)
@@ -131,7 +135,7 @@ def _ask(llm, name, system, content):
     try:
         text = llm.complete(system, content, model=name, effort=EFFORT, max_tokens=MAX_TOKENS)
     except Exception as e:  # noqa: BLE001 — every provider fails in its own way
-        raise WriterError(f"模型没有回答：{str(e)[:200]}") from e
+        raise WriterError(f"模型没有回答：{providers.hide_keys(str(e))[:200]}") from e
     at = (text or "").find("{")
     try:
         found = json.JSONDecoder().raw_decode(text[at:])[0] if at >= 0 else None
