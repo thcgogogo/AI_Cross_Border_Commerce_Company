@@ -59,6 +59,8 @@ from agent_team import (  # noqa: E402
     ar_templates,
     cash_position_engine,
     cash_templates,
+    chat,
+    chat_facts,
     commerce_workflows,
     config,
     crossborder_orchestrator,
@@ -398,6 +400,7 @@ def _validate_industry_packs_or_exit():
         disc_market.validate_pack()
         disc_test.validate_pack()
         model_keys.validate_pack()
+        chat_facts.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -613,6 +616,8 @@ def company_brain_page():
 @app.route("/acquisition/<tab>")
 @app.route("/studio")
 @app.route("/studio/<tab>")
+@app.route("/chat")
+@app.route("/chat/<int:run_id>")
 def spa_page(run_id=None, tab=None):
     """Serve the SPA shell for the redesigned customer pages.
 
@@ -4080,6 +4085,80 @@ def studio_product(platform, product_id):
     if request.method == "DELETE":
         return _studio(studio.remove, platform, product_id)
     return _studio(studio.edit, platform, product_id, _json_dict())
+
+
+# ---------------------------------------------------------------------------
+# 聊天 — ask about the shop, get a short report (chat.py). A ready-made question uses no model; a
+# typed one is answered in the background, on the account's own key and never on the server's.
+# ---------------------------------------------------------------------------
+def _chat_id(data):
+    """The chat a question belongs to, or None for a new one."""
+    value = data.get("chat")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise acq_costs.ProductError(chat.GONE, 404)
+    return value
+
+
+@app.route("/api/chat")
+def chat_home():
+    """The chats so far, today's summary, the ready-made questions, and whether the account has
+    a key for typed ones."""
+    config.load_env()
+    company_id, err = _today_company()
+    return err or jsonify(chat.home(company_id))
+
+
+@app.route("/api/chat/ready", methods=["POST"])
+def chat_ready():
+    """{topic, chat}: a ready-made question, answered at once."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    data = _json_dict()
+    try:
+        return jsonify(chat.read(company_id, chat.ready(company_id, data.get("topic"),
+                                                        _chat_id(data))))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/chat/ask", methods=["POST"])
+@limiter.limit(config.chat_rate_limit, key_func=_run_rate_key)
+def chat_ask():
+    """{question, chat}: a typed question. Answers at once with the chat; the page asks for it
+    again until it is no longer `writing`."""
+    config.load_env()
+    company_id, err = _today_company()
+    if err:
+        return err
+    data = _json_dict()
+    try:
+        keys = model_keys.of(company_id)
+        with own_keys(keys):
+            job = chat.begin(company_id, data.get("question"), _chat_id(data))
+    except acq_drafts.NoModel as e:
+        return jsonify({"error": str(e), "code": "no_models_configured"}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    threading.Thread(target=_write_draft, kwargs={"module": chat, "keys": keys, "job": job},
+                     daemon=True).start()
+    return jsonify(chat.read(company_id, job["chat_id"])), 202
+
+
+@app.route("/api/chat/<int:conversation_id>", methods=["GET", "DELETE"])
+def chat_one(conversation_id):
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        if request.method == "DELETE":
+            chat.delete(company_id, conversation_id)
+            return jsonify({"ok": True})
+        return jsonify(chat.read(company_id, conversation_id))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
 
 
 @app.route("/api/acquisition")

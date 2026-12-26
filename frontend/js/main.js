@@ -5,8 +5,8 @@
 // report workflow (ONE page, "数据分析+报告生成", views/workflow.js), 跨境财务
 // (/cross-border) and 市场情报 (/markets) — plus 今日 (/today), the morning page of
 // lasting items to act on, 获客 (/acquisition), winning more customers for the products
-// the seller already sells, and 商品素材 (/studio), writing a product's text and making its
-// pictures. Logged-out visitors see the landing page.
+// the seller already sells, 商品素材 (/studio), writing a product's text and making its
+// pictures, and 聊天 (/chat), one box to ask about all of it. Logged-out visitors see the landing page.
 // ===========================================================================
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import { esc } from "./components.js";
@@ -23,6 +23,7 @@ import * as today from "./views/today.js";
 import * as acquisition from "./views/acquisition.js";
 import * as studio from "./views/studio.js";
 import * as modelKeys from "./views/model_keys.js";
+import * as chat from "./views/chat.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -41,6 +42,8 @@ const AGENTS_PATHS = ["/workflow", "/agents", "/new", "/reports", "/schedule", "
 const ROUTES = [
   { pattern: /^\/$/, view: () => landing, chromeless: true },    // landing page (its own nav/footer)
   { pattern: /^\/fusion$/, view: () => fusion },                 // Fusion chat (shows a sign-in card when logged out)
+  // 聊天 — ask about the shop, get a short report.
+  { pattern: /^\/chat(?:\/(\d+))?$/, view: () => chat, auth: true, params: (m) => ({ chatId: m[1] }) },
   // 今日 — the morning page: the lasting items to act on, ranked by Python.
   { pattern: /^\/today$/, view: () => today, auth: true, params: () => ({}) },
   // 获客 — its own section, one tab per platform the seller sells on.
@@ -201,6 +204,7 @@ function renderNav() {
   // (→ the sign-in gate) out. The brand mark (→ /) returns to the marketing landing.
   let html = navLinkHTML({ path: "/fusion", label: "Fusion" }, current);
   if (state.account) {
+    html += navLinkHTML({ path: "/chat", label: "聊天" }, current);
     html += navLinkHTML({ path: "/today", label: "今日" }, current);
     const open = AGENTS_PATHS.some((p) => (p === "/agents" ? current === "/agents" : current.startsWith(p)));
     // 工作流 is a plain link to the hub page; the two sub-pages live on the hub.
@@ -222,6 +226,7 @@ function renderNavSheet() {
   const current = location.pathname;
   let html = navLinkHTML({ path: "/fusion", label: "Fusion" }, current);
   if (state.account) {
+    html += navLinkHTML({ path: "/chat", label: "聊天" }, current);
     html += navLinkHTML({ path: "/today", label: "今日" }, current);
     html += navLinkHTML({ path: "/workflow", label: "工作流" }, current);
     html += navLinkHTML({ path: "/acquisition", label: "获客" }, current);

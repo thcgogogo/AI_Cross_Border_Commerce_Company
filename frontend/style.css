@@ -1611,6 +1611,35 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 }
 
 /* ===========================================================================
+   聊天 (/chat) — chat.js; the things in a report look like those of 获客
+   =========================================================================== */
+.chat-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.chat-top .page-h { margin: 0; }
+.chat .ghost-btn { width: auto; padding: 8px 16px; text-decoration: none; }
+.chat-turn { margin-bottom: 26px; scroll-margin-top: 80px; }
+.chat-q { width: fit-content; max-width: 85%; margin: 0 0 10px auto; padding: 10px 16px; border-radius: 14px; background: var(--accent-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-head { margin: 0 0 8px; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.chat-ai { margin: 0 0 12px; font-size: 14.5px; line-height: 1.7; overflow-wrap: anywhere; }
+.chat-topic + .chat-topic { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line-2); }
+.chat-figures { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 8px 0 0; padding: 0; font-size: 13px; }
+.chat-figures span { color: var(--muted); }
+.chat-figures b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.chat-foot { margin-top: 12px; }
+.chat-basis summary { cursor: pointer; }
+.chat-wait { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted); }
+.chat-ready { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.chat-ready p { flex-basis: 100%; margin: 0; }
+.chat-box { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; }
+.chat-box textarea { resize: vertical; line-height: 1.5; }
+.chat-box .run-btn { width: auto; margin: 0; padding: 12px 24px; }
+.chat-box p { grid-column: 1 / -1; margin: 0; }
+.chat-today { margin-top: 26px; }
+.chat-past { margin-top: 26px; }
+.chat-past ul { list-style: none; margin: 0 0 14px; padding: 0; }
+.chat-past li { display: flex; align-items: baseline; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.chat-past li a { margin-right: auto; overflow-wrap: anywhere; }
+
+/* ===========================================================================
    工作流 hub (/workflow) — workflow_hub.js
    =========================================================================== */
 .wf-hub { display: grid; gap: 18px; margin-top: 6px; }

@@ -194,8 +194,9 @@ def _term(term, markets, hold):
     }
 
 
-def search_terms(company_id):
-    """Everything 广告词清理 shows."""
+def search_terms(company_id, whole=False):
+    """Everything 广告词清理 shows. `whole` leaves out no term under 观察, for a question about
+    one of them (chat_facts)."""
     result, handled_days = _judge(company_id), actions_pack()["handled_days"]
     hold = _diagnose(company_id)["hold"]
     terms = [t for t in result["terms"] if t["verdict"] != engine.WATCH]
@@ -205,7 +206,8 @@ def search_terms(company_id):
     return {
         "verdicts": [{"key": k, "label": v} for k, v in engine.VERDICTS.items()],
         "counts": Counter(t["verdict"] for t in result["terms"]),
-        "terms": [_term(t, result["markets"], hold) for t in terms + watch[:MAX_WATCH]],
+        "terms": [_term(t, result["markets"], hold)
+                  for t in terms + watch[:None if whole else MAX_WATCH]],
         "quiet": result["quiet"], "quiet_days": result["rules"]["quiet_days"],
         "credit_days": result["rules"]["credit_days"],
         "has_products": result["has_products"],
@@ -326,8 +328,8 @@ def _ranked(board):
         c["creator"], c["currency"]))
 
 
-def creators(company_id):
-    """Everything 达人利润榜 shows."""
+def creators(company_id, whole=False):
+    """Everything 达人利润榜 shows. `whole` leaves out no creator (chat_facts)."""
     board, pack = _creators(company_id), actions_pack()
     ranked, few = [], []
     for c in _ranked(board):
@@ -335,8 +337,8 @@ def creators(company_id):
         (few if small else ranked).append(c)
     recent = (board["today"] - timedelta(days=pack["handled_days"])).isoformat()
     return {
-        "creators": [_creator(c, board) for c in ranked[:MAX_CREATORS]],
-        "few": [_creator(c, board) for c in few[:MAX_FEW]],
+        "creators": [_creator(c, board) for c in ranked[:None if whole else MAX_CREATORS]],
+        "few": [_creator(c, board) for c in few[:None if whole else MAX_FEW]],
         "more": max(len(ranked) - MAX_CREATORS, 0), "few_count": len(few),
         "from": board["from"] and board["from"].isoformat(),
         "to": board["last"] and board["last"].isoformat(),

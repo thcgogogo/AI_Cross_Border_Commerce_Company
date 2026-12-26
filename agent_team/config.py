@@ -321,6 +321,11 @@ def model_key_rate_limit():
     return _env("MODEL_KEY_RATE_LIMIT") or "30 per hour"
 
 
+def chat_rate_limit():
+    """Per-account limit on typed questions in 聊天. The ready-made ones use no model."""
+    return _env("CHAT_RATE_LIMIT") or "60 per hour"
+
+
 def acq_message_rate_limit():
     """Per-account limit on drafting messages to creators (获客). One is a single short call,
     and a morning's list is longer than an hour's report runs."""
@@ -1323,6 +1328,13 @@ def acq_writer_model():
     """Model that drafts for 获客 (Listing 改进). ACQ_WRITER_MODEL env wins; else domestic
     when the preset is on; else SONNET. acq_writer falls back to another configured model."""
     return _preset_default("ACQ_WRITER_MODEL", SONNET)
+
+
+def chat_model():
+    """Model that answers typed questions in 聊天 (CHAT_MODEL env wins). It runs on the seller's
+    own key only, so it has to be a model of a provider on 模型密钥. A question takes several short
+    calls, so the balanced model is the default and not the flagship, at a third of its price."""
+    return _env("CHAT_MODEL") or "qwen-plus"
 
 
 def dunning_writer_model():

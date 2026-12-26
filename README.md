@@ -90,7 +90,7 @@ in `.env`. Forgot a password? Run `python scripts/reset_password.py you@example.
 5. 生成第一份报告 — watch the live agent feed; read/download the branded PDF
 6. 开启每周自动送达 — one click schedules every Monday 08:00 email/企业微信 delivery
 
-**Navigation:** **Fusion** (the multi-model chat) / **工作流** (数据分析+报告生成 · 跨境财务 ·
+**Navigation:** **Fusion** (the multi-model chat) / **聊天** (ask about your own shop) / **工作流** (数据分析+报告生成 · 跨境财务 ·
 跨境市场情报日报) / **帮助中心** / **更新日志** · bugs and questions: **问题反馈** (GitHub Issues).
 
 ## Configuration
@@ -159,14 +159,17 @@ says when to stop, go on or buy more), 商品素材 (`/studio`, a section of its
 with three titles to choose from, written only from facts the seller confirms, and a set of
 pictures for Amazon, TikTok Shop and Shopify made from the seller's own photos without any AI;
 a product needs no costs there, and no ASIN before it is on Amazon), a page where a seller
-enters, tests and removes their own model keys (`/model-keys`), and China/domestic mode.
+enters, tests and removes their own model keys (`/model-keys`), 聊天 (`/chat`: one box to ask about
+today's work, ads, lost buyers, creators and costs; ready-made questions use no model, typed ones run
+on the seller's own key, and every figure in an answer is printed by the app, never by the model),
+and China/domestic mode.
 
 **Roadmap** (in build order):
 
 1. **Platform connectors** — Amazon SP-API + TikTok Shop (US/UK) live data pulls
    (see [docs/connector-architecture.md](docs/connector-architecture.md)).
 2. **Setup wizard** — pick your council models, paste their keys, and connect your
-   platforms from the UI (today: 获客 and 商品素材 can use keys pasted on `/model-keys`; everything else
+   platforms from the UI (today: 聊天, 获客 and 商品素材 can use keys pasted on `/model-keys`; everything else
    reads `.env`).
 3. **Action ledger** — agents *propose* actions; only safe/read-only ones auto-execute;
    **payments and safety-relevant actions always require a human approval.**
