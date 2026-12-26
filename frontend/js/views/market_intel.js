@@ -209,9 +209,7 @@ async function mountDashboard(el, ctx) {
     }
   });
 
-  // delegated [data-go] navigation (mirrors workbench). el is the PERSISTENT #view node
-  // (main.js only swaps its innerHTML, never the node), so this listener MUST be removed
-  // on unmount — otherwise it accumulates one handler per visit to /markets.
+  // delegated [data-go] navigation (mirrors workbench).
   const onGo = (e) => {
     const go = e.target.closest("[data-go]");
     if (go) ctx.navigate(go.dataset.go);
