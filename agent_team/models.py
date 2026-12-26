@@ -1051,6 +1051,7 @@ ACQ_DRAFT_USED = "used"            # the seller put it on the platform
 ACQ_LISTING = "listing"            # a kind of draft, and of action when it goes live
 ACQ_FACTS = "facts"                # a kind of draft: what messages about a product may say
 ACQ_PICTURES = "pictures"          # the same: a product's photos and what the seller said about them
+ACQ_PRODUCT = "product"            # the same: a product added on 商品素材, not in the 产品成本表
 ACQ_ACTION_OPEN = "open"
 ACQ_ACTION_DONE = "done"            # the seller made the change on the platform
 ACQ_ACTION_DECLINED = "declined"
@@ -1218,8 +1219,8 @@ class AcqDraft(Base):
     creator_id = Column(Integer, ForeignKey("acq_creators.id"), nullable=True, index=True)
     platform = Column(String(16), nullable=False)
     product_id = Column(String(64), nullable=True)
-    # listing | invite | reminder | checkin | facts | pictures | ideas (发现新品: a list of
-    # rising searches)
+    # listing | invite | reminder | checkin | facts | pictures | product (商品素材: one the
+    # seller added there) | ideas (发现新品: a list of rising searches)
     kind = Column(String(16), nullable=False)
     state = Column(String(16), nullable=False, default=ACQ_DRAFT_OPEN)
     facts_json = Column(Text, nullable=True)

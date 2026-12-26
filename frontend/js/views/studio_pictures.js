@@ -1,5 +1,5 @@
 // ===========================================================================
-// acquisition_pictures.js — 获客: the 商品图片 card (Amazon and TikTok Shop tabs).
+// studio_pictures.js — 商品素材: the 商品图片 card, with the products of every platform.
 //
 // The seller uploads real photos, says what each one shows and checks the outline of the
 // product. The server then plans a set of pictures per store and draws them. No model is
@@ -11,7 +11,7 @@
 import * as api from "../api.js";
 import { esc } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
-import { outlineEditor } from "./acquisition_outline.js";
+import { outlineEditor } from "./studio_outline.js";
 
 const HOW = { file: "文件自带的透明背景", white: "App 从白底里找的", plain: "App 从纯色背景里找的", hand: "你改过的" };
 const TIPS = ["正对着商品拍一张，整个商品都在画面里，这张做主图。",
@@ -19,6 +19,7 @@ const TIPS = ["正对着商品拍一张，整个商品都在画面里，这张�
   "再拍背面、侧面、细节、包装里的全部东西和使用场景，每个角度一张。",
   "不要加文字、logo 或边框。已经抠好的透明 PNG 最省事。"];
 
+const keyOf = (p) => `${p.platform}:${p.product_id}`;      // the same ID may be on two platforms
 const option = (value, label, now) => `<option value="${esc(value)}"${String(now ?? "") === String(value) ? " selected" : ""}>${esc(label)}</option>`;
 
 // ---- 1. the photos ---------------------------------------------------------------
@@ -132,7 +133,8 @@ function storesHTML(w, key) {
 }
 
 // ---------------------------------------------------------------------------
-export function picturesCard({ platform }) {
+// `platforms` are [{key, label}]; `product` is the ID to open first when it is in the list.
+export function picturesCard({ platforms, product }) {
   const el = Object.assign(document.createElement("section"), { className: "card acq-pictures" });
   el.innerHTML = `<h2 class="acq-h">商品图片</h2>
     <p class="muted">上传你自己拍的照片，得到适合 Amazon、TikTok Shop 和 Shopify 的整套图片。商品永远是照片里的真实样子，不用 AI，也不收费。照片只存在这台服务器上。</p>
@@ -145,8 +147,10 @@ export function picturesCard({ platform }) {
   const part = (name) => el.querySelector(`[data-part="${name}"]`);
   const pick = el.querySelector("select");
   const msg = el.querySelector(".acq-msg");
+  let products = [];
   let work = null;
-  let store = platform;
+  let store = "";
+  let touched = false;               // sizes or text typed and not saved
   let busy = false;
 
   function say(text, ok = false) {
@@ -167,9 +171,13 @@ export function picturesCard({ platform }) {
     part("photos").innerHTML = photosHTML(work);
     part("stores").innerHTML = storesHTML(work, store);
     el.querySelector('[data-do="delete"]').hidden = !work.photos.length;
-    if (!work.photos.length) part("details").innerHTML = "";
-    else if (typed || !part("details").firstElementChild) part("details").innerHTML = detailsHTML(work);
-    else {
+    if (!work.photos.length) {
+      part("details").innerHTML = "";
+      touched = false;
+    } else if (typed || !part("details").firstElementChild) {
+      part("details").innerHTML = detailsHTML(work);
+      touched = false;
+    } else {
       part("details").querySelectorAll("[data-photos]").forEach((s) => {
         s.innerHTML = photoOptions(work, s.value, s.dataset.photos);
       });
@@ -177,25 +185,29 @@ export function picturesCard({ platform }) {
   }
 
   async function load() {
-    const id = pick.value;
-    if (!id) return;
+    const key = pick.value;
+    const p = products.find((x) => keyOf(x) === key);
+    if (!p) return;
     try {
-      const next = await api.getAcqPictures(platform, id);
-      if (id !== pick.value) return;
+      const next = await api.getAcqPictures(p.platform, p.product_id);
+      if (key !== pick.value) return;
       part("editor").replaceChildren();
+      store = p.platform;
       show(next, true);
     } catch (e) { fail(e); }
   }
 
   async function refresh() {
-    let products;
     try {
-      ({ products } = await api.getAcqPictureProducts(platform));
+      const lists = await Promise.all(platforms.map((x) => api.getAcqPictureProducts(x.key)));
+      products = lists.flatMap((l, i) => l.products.map((p) => (
+        { ...p, platform: platforms[i].key, label: platforms[i].label })));
     } catch (e) { fail(e); return; }
-    const keep = pick.value;
-    pick.innerHTML = products.map((p) => option(p.product_id,
-      `${p.name}${p.photos ? `（${p.photos} 张照片）` : ""}`, keep)).join("");
-    if (!work || work.product.product_id !== pick.value) await load();
+    const first = products.find((p) => p.product_id === product);
+    const keep = pick.value || (first && keyOf(first));
+    pick.innerHTML = products.map((p) => option(keyOf(p),
+      `${p.name}（${p.label}${p.photos ? `，${p.photos} 张照片` : ""}）`, keep)).join("");
+    if (!work || keyOf(work.product) !== pick.value) await load();
   }
 
   // One change at a time; what comes back is the whole page of this product.
@@ -220,7 +232,7 @@ export function picturesCard({ platform }) {
   }
 
   async function upload(files) {
-    const product = work.product;
+    const target = work.product;
     const failed = [];
     if (busy) return;
     busy = true;
@@ -230,21 +242,21 @@ export function picturesCard({ platform }) {
       const line = part("photos").querySelector("[data-progress]");
       if (line) line.textContent = `正在处理第 ${i + 1} / ${files.length} 张，请不要关掉页面…`;
       try {
-        next = await api.addAcqPhoto(product, file);
+        next = await api.addAcqPhoto(target, file);
       } catch (e) {
         if (isAuthError(e)) { requestLogin(); break; }
         failed.push(`${file.name}：${e.message}`);
       }
     }
     busy = false;
-    if (pick.value === product.product_id) show(next || work);
+    if (pick.value === keyOf(target)) show(next || work);
     if (failed.length) say(failed.join(" "));
     refresh();
   }
 
   function edit(photo) {
-    const product = work.product;
-    const address = (what, stamp) => api.acqPhotoURL(product, photo.id, what, stamp);
+    const target = work.product;
+    const address = (what, stamp) => api.acqPhotoURL(target, photo.id, what, stamp);
     const shut = () => {
       part("editor").replaceChildren();
       const back = el.querySelector(`[data-photo="${CSS.escape(photo.id)}"]`);
@@ -256,13 +268,13 @@ export function picturesCard({ platform }) {
       mask: address("outline", photo.outline ? photo.outline.file : "none"),
       close: shut,
       save: async (blob) => {
-        const next = await api.saveAcqOutline(product, photo.id, blob);
-        if (pick.value === product.product_id) show(next);
+        const next = await api.saveAcqOutline(target, photo.id, blob);
+        if (pick.value === keyOf(target)) show(next);
         shut();
       },
       again: async () => {
-        const next = await api.suggestAcqOutline(product, photo.id);
-        if (pick.value === product.product_id) show(next);
+        const next = await api.suggestAcqOutline(target, photo.id);
+        if (pick.value === keyOf(target)) show(next);
         const now = next.photos.find((p) => p.id === photo.id);
         if (!now.outline) throw new Error("App 在这张照片里找不到轮廓，请自己圈出商品。");
         return address("outline", now.outline.file);
@@ -274,7 +286,17 @@ export function picturesCard({ platform }) {
 
   el.addEventListener("change", (e) => {
     const t = e.target;
-    if (t === pick) { say(""); work = null; load(); return; }
+    if (t === pick) {
+      if (touched && !window.confirm("还有没保存的尺寸和文字，换商品会丢掉。继续吗？")) {
+        pick.value = keyOf(work.product);
+        return;
+      }
+      say("");
+      work = null;
+      touched = false;
+      load();
+      return;
+    }
     if (t.matches("[data-files]")) { if (t.files.length) upload([...t.files]); return; }
     const id = t.dataset.crop || (t.closest("[data-photo]") || { dataset: {} }).dataset.photo;
     if (t.dataset.crop) change(() => api.setAcqPhoto(work.product, id, { crop: Number(t.value) }));
@@ -283,6 +305,8 @@ export function picturesCard({ platform }) {
       change(() => api.setAcqPhoto(work.product, id, { marks: t.value ? t.value === "true" : null }));
     }
   });
+
+  part("details").addEventListener("input", () => { touched = true; });
 
   el.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -323,5 +347,29 @@ export function picturesCard({ platform }) {
     }
   });
 
-  return { el, refresh };
+  const card = {
+    el,
+    refresh,
+    product: () => pick.value.slice(pick.value.indexOf(":") + 1),
+    unsaved: () => touched,
+    // The list again, with one product opened.
+    async open(id) {
+      product = id;
+      work = null;
+      pick.replaceChildren();
+      say("");
+      await refresh();
+    },
+    // The open product has another ID now; sizes and text typed but not saved stay.
+    async moved(id) {
+      if (!touched) { await card.open(id); return; }
+      product = id;
+      work.product = { ...work.product, product_id: id };
+      part("editor").replaceChildren();             // it would save to the old ID
+      pick.replaceChildren();
+      await refresh();
+      show(work);
+    },
+  };
+  return card;
 }

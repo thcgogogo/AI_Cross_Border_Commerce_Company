@@ -1548,6 +1548,10 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-pictures .tabs { flex-wrap: wrap; }
 .acq-pictures .acq-inline { flex-wrap: wrap; max-width: 100%; }
 .acq-pictures .acq-inline input[type="file"] { max-width: 100%; }
+#stProducts { margin-bottom: 18px; }
+.st-products { list-style: none; margin: 8px 0 0; padding: 0; }
+.st-products li { padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+.st-products .link-btn { margin-left: 10px; }
 .acq-photos { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
 .acq-photo { min-width: 0; padding: 10px; border: 1px solid var(--line-2); border-radius: 12px; font-size: 13px; }
 .acq-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; }
@@ -1580,6 +1584,18 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-quota .ghost-btn, .acq-arrived .ghost-btn { width: auto; padding: 7px 14px; }
 .acq-problems { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
 .acq-quote { margin-top: 2px; padding-left: 10px; border-left: 2px solid var(--line-2); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.acq-found { margin: 14px 0 0; padding: 0; border: 0; min-width: 0; }
+.acq-fact { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; cursor: pointer; overflow-wrap: anywhere; }
+.acq-fact input { flex: none; margin-top: 3px; }
+.acq-fact > span { min-width: 0; }
+.acq-fact > span > span { display: block; }
+.acq-titles { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.acq-title { padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 10px; overflow-wrap: anywhere; }
+.acq-title.is-on { border-color: var(--ink); }
+.acq-title-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.acq-title-text { margin: 8px 0 2px; font-weight: 600; }
+.acq-title .ghost-btn { width: auto; margin-top: 8px; padding: 6px 14px; }
+.acq-title .pill-done { display: inline-block; margin-top: 8px; }
 .acq-draft { margin-top: 16px; padding: 4px 18px 14px; border: 1px solid var(--line-2); border-radius: 12px; }
 .acq-line { margin-top: 14px; }
 .acq-line-head { display: flex; align-items: baseline; gap: 12px; }

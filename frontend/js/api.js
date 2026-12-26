@@ -174,6 +174,13 @@ export const getTodayPickup = () => getJSON("/api/today/pickup");
 export const saveTodayPickup = (enabled) => postJSON("/api/today/pickup", { enabled });
 export const checkTodayPickup = () => postJSON("/api/today/pickup/check");
 
+// ---- 商品素材 (its list of products; Listing 改进 and 商品图片 are further down) --------
+export const getStudio = () => getJSON("/api/studio");
+export const addStudioProduct = (product) => postJSON("/api/studio/products", product);
+const studioProduct = (p) => `/api/studio/products/${encodeURIComponent(p.platform)}/${encodeURIComponent(p.product_id)}`;
+export const editStudioProduct = (p, product) => postJSON(studioProduct(p), product);
+export const deleteStudioProduct = (p) => delJSON(studioProduct(p));
+
 // ---- 获客 (product costs, and the most each product can spend to win an order) --------
 // {platforms, currencies, stale_days, products: [{…costs, limit, tiktok}], actions}.
 export const getAcquisition = () => getJSON("/api/acquisition");
@@ -211,6 +218,7 @@ export const getAcqListingState = (id) => getJSON(`/api/acquisition/listing/stat
 export const saveAcqListing = (id, formData) => postForm(acqListing(id), formData);
 export const deleteAcqListing = (id) => delJSON(acqListing(id));
 export const draftAcqListing = (id) => postJSON(acqListing(id, "/draft"));
+export const findAcqListingFacts = (id) => postJSON(acqListing(id, "/facts"));
 export const saveAcqListingText = (id, text) => postJSON(acqListing(id, "/text"), text);
 export const putAcqListingLive = (id) => postJSON(acqListing(id, "/live"));
 

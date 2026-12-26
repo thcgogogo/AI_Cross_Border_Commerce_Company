@@ -227,8 +227,8 @@ function testHTML(c, open) {
   const figures = t.started && t.clicks ? `<li>到 ${esc(t.to)}：${esc(t.clicks)} 次点击，${esc(t.orders)} 单，广告费 ${esc(money(t.spend, c.currency))}。<span class="muted">数据来源：Amazon 搜索词报告，从 ${esc(t.start)} 算起。</span></li>` : "";
   const shared = t.shared ? `<li class="acq-why">另外有 ${esc(t.shared)} 次点击没有算：那些广告组还卖别的商品，分不清是谁的。</li>` : "";
   const sheet = !t.started ? "" : t.in_sheet
-    ? `<p class="muted">这个商品已经在「产品成本表」里，广告词清理、流失诊断和 Listing 改进都可以用。</p>`
-    : `<p>把商品和成本放进「产品成本表」以后，广告词清理、流失诊断和 Listing 改进就可以用了。</p>
+    ? `<p class="muted">这个商品已经在「产品成本表」里，广告词清理和流失诊断都可以用，也可以在 <a href="/studio" data-nav>商品素材</a> 写文案、做图片。</p>`
+    : `<p>把商品和成本放进「产品成本表」以后，广告词清理和流失诊断就可以用了，也可以在「商品素材」写文案、做图片。</p>
       <div class="acq-tools">${waiter(`costs_${c.id}`, "放进产品成本表", "正在保存…", 'type="button" data-do="hand-over"')}</div>
       <div class="acq-msg" role="alert" data-about="costs"></div>`;
   return `<details class="acq-more" data-part="test"${open ? " open" : ""}><summary>试卖（${esc(t.started && !t.over ? "进行中" : t.title)}）</summary>

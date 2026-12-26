@@ -115,10 +115,11 @@ def meter():
 
 def finish(draft_id, run_id, cost, draft=None, error=None, learned=None):
     """Store what a run came back with. `learned` is added to the typed-in facts: it was paid
-    for, so it is kept even without a draft."""
+    for, so it is kept even without a draft. A run without an error succeeded, also when it was
+    not meant to write a draft."""
     try:
         # The run first: the page reads the cost as soon as the row says it is done.
-        metrics_store.finish_run(run_id, RUN_SUCCEEDED if draft else RUN_FAILED,
+        metrics_store.finish_run(run_id, RUN_FAILED if error else RUN_SUCCEEDED,
                                  total_cost_yuan=round(cost, 4))
     finally:
         with session_scope() as session:

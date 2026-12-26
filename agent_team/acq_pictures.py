@@ -1,5 +1,5 @@
 """
-acq_pictures.py — AI 获客: 商品图片, from the photos a seller uploads to a set of pictures for each
+acq_pictures.py — 商品素材: 商品图片, from the photos a seller uploads to a set of pictures for each
 store. No model and no network: a photo never leaves this computer.
 
 One product has one `acq_drafts` row of kind `pictures`. It holds what the seller said (angles,
@@ -26,7 +26,7 @@ from decimal import Decimal, InvalidOperation
 import numpy as np
 from PIL import Image, ImageCms, ImageOps
 
-from . import acq_costs, acq_drafts, acq_listing, acq_outreach, config, crypto
+from . import acq_costs, acq_drafts, acq_listing, acq_outreach, config, crypto, studio
 from . import acq_pictures_engine as engine
 from .acq_costs import PackError, ProductError
 from .acq_imports import AMAZON
@@ -223,19 +223,15 @@ def _rows(session, company_id, platform, product_id=None):
 
 
 def _names(company_id, platform):
-    """{product ID: name} of the cost sheet."""
     if platform not in acq_costs.platform_packs():
         raise ProductError("没有这个平台。", 404)
-    out = {}
-    for row in acq_costs.cost_rows(company_id, platform):
-        out.setdefault(row["product_id"], row["name"] or row["product_id"])
-    return out
+    return studio.names(company_id, platform)
 
 
 def _product(company_id, platform, product_id):
     name = _names(company_id, platform).get(product_id)
     if name is None:
-        raise ProductError("成本表里没有这个商品。", 404)
+        raise ProductError("没有这个商品。", 404)
     return {"platform": platform, "product_id": product_id, "name": name}
 
 
@@ -531,7 +527,7 @@ def _stamp(picture, photo, details):
 
 
 def _asin(platform, product_id):
-    return product_id if platform == AMAZON else ""
+    return product_id if platform == AMAZON and not studio.no_id(product_id) else ""
 
 
 def overview(company_id, platform):

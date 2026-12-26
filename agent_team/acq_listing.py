@@ -1,14 +1,18 @@
 """
-acq_listing.py — AI 获客, Amazon: Listing 改进, from what the seller types in to the text they
-copy into Amazon (design doc: "AI 获客: design of the first six features", step 4).
+acq_listing.py — 商品素材, Amazon: Listing 改进, from what the seller types in to the text they copy
+into Amazon. studio.py has the list of products; the reports and the results it uses belong to
+获客.
 
 One product is worked on in one `acq_drafts` row, the newest of its kind; acq_drafts.py has
 its states and runs the model. `used` is 已上线: the next save starts a new row.
 
 Saving is free: it checks the current text against Amazon's rules and lists the searches that
-bring orders but are missing from it. Only 写新文案 calls a model (acq_writer), and its cost is
-kept with the run. Problems are worked out again on every request, so a fact added later
-clears them at once.
+bring orders but are missing from it. Two buttons call a model (acq_writer), and each cost is
+kept with its run: 写新文案, which gives up to three titles to choose from, and 从资料里找事实,
+which suggests product facts out of a supplier's text. A suggestion counts only once the seller
+has ticked it, which puts it into the product facts. A product that is not on Amazon yet
+(`fresh`) has no current text. Problems are worked out again on every request, so a fact added
+later clears them at once.
 """
 import hashlib
 import json
@@ -17,7 +21,7 @@ import re
 from datetime import datetime, timedelta
 
 from . import (acq_actions, acq_costs, acq_diagnosis, acq_drafts, acq_imports, acq_writer,
-               operator_items)
+               operator_items, studio)
 from . import acq_amazon_engine as ads_engine
 from . import acq_listing_engine as engine
 from . import acq_traffic_engine as traffic
@@ -33,7 +37,10 @@ MAX_REVIEWS, MAX_FACTS, MAX_OTHERS, MAX_LINES = 200, 40, 30, 10
 SHOWN_TERMS = 20
 RULES = ("title_chars", "highlights_chars", "title_symbols", "title_repeats", "bullet_symbols",
          "bullets_min", "bullets_max", "bullet_more_than", "bullet_fewer_than", "bullets_total",
-         "quote_words", "quote_chars", "max_terms", "query_days", "stuck_minutes")
+         "quote_words", "quote_chars", "max_terms", "query_days", "stuck_minutes",
+         "title_measure_symbols", "title_letters", "caps_letters", "lead_reviews",
+         "supplier_chars", "fact_chars")
+LISTING, SUPPLIER = "listing", "supplier"      # the two things a model does here
 log = logging.getLogger(__name__)
 
 
@@ -42,7 +49,7 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 def pack():
     data = acq_costs.need(acq_costs.load_yaml("amazon_listing"), "amazon_listing", (
-        "rules", "small_words", "phrases", "claims", "claim_endings", "not_claims",
+        "rules", "small_words", "phrases", "title_phrases", "claims", "claim_endings", "not_claims",
         "product_faults", "units", "number_words", "fact_numerals", "reviews"))
     acq_costs.need(data["rules"], "amazon_listing", RULES)
     acq_costs.need(data["reviews"], "amazon_listing", ("columns", "star_lines", "end_lines",
@@ -53,7 +60,7 @@ def pack():
 def validate_pack():
     """Called at boot. YAML reads a bare `on` or `no` as true or false."""
     data = pack()
-    lists = [data["small_words"], data["not_claims"], data["product_faults"], *data["claims"],
+    lists = [data["small_words"], data["title_phrases"], data["not_claims"], data["product_faults"], *data["claims"],
              list(data["claim_endings"]), *data["claim_endings"].values(),
              *data["phrases"].values(), *data["units"].values(),
              *data["reviews"]["columns"].values(), data["reviews"]["end_lines"]]
@@ -80,10 +87,12 @@ def _rows(session, company_id, product_id=None):
 
 
 def _product(company_id, product_id):
-    product = acq_diagnosis.cost_products(company_id).get(product_id)
-    if product is None:
-        raise ProductError("成本表里没有这个 Amazon 商品。", 404)
-    return product
+    """What is known of a product: from the 产品成本表, else what was typed in on 商品素材."""
+    name = studio.names(company_id, AMAZON).get(product_id)
+    if name is None:
+        raise ProductError("没有这个 Amazon 商品。", 404)
+    return {"product_id": product_id, "currency": studio.CURRENCY,
+            **acq_diagnosis.cost_products(company_id).get(product_id, {}), "name": name}
 
 
 # ---------------------------------------------------------------------------
@@ -124,15 +133,23 @@ def read_review_file(raw, filename, rules):
 
 def save(company_id, product_id, form, file=None):
     """Store what the seller typed in: title, highlights, bullets and facts (one per line),
-    others (other brands), reviews (added to the stored ones) and clear_reviews. `file` is
-    (bytes, name) of a review file."""
+    fresh (not on Amazon yet: there is no current text), keyword (what buyers would search
+    for), supplier (a supplier's text), others (other brands), reviews (added to the stored
+    ones) and clear_reviews. `file` is (bytes, name) of a review file."""
     product, rules, problems = _product(company_id, product_id), pack(), []
-    listing = _listing(form, problems)
+    fresh = bool(form.get("fresh"))
+    listing = _listing({} if fresh else form, problems)
+    keyword = acq_drafts.line(form.get("keyword"), "买家会搜的词", 80, problems)
+    supplier, most = form.get("supplier") or "", rules["rules"]["supplier_chars"]
+    if len(supplier) > most:
+        problems.append(f"供应商资料太长，最多 {most:,} 个字符。只粘贴讲商品本身的部分就够了。")
+    else:                               # its patterns are slow on a text without an end
+        supplier = engine.tidy_supplier(supplier)
     facts = acq_drafts.lines(form.get("facts"), "商品事实", MAX_FACTS, 300, problems)
     others = acq_drafts.lines(re.sub("[,，、]", "\n", form.get("others") or "").lower(),
                               "其他品牌", MAX_OTHERS, 60, problems)
-    if not listing["title"]:
-        problems.append("请填写现在的标题。")
+    if not listing["title"] and not fresh:
+        problems.append("请填写现在的标题。商品还没有上架的话，请勾选「还没有上架」。")
     if problems:
         raise ProductError(list(dict.fromkeys(problems)))
     new = engine.read_reviews(form.get("reviews"), rules)
@@ -155,7 +172,8 @@ def save(company_id, product_id, form, file=None):
         row.facts_json = _write({
             "listing": listing, "facts": facts, "others": others,
             "reviews": reviews[:MAX_REVIEWS], "left_out": max(len(reviews) - MAX_REVIEWS, 0),
-            "said": old.get("said")})
+            "said": old.get("said"), "fresh": fresh, "keyword": keyword, "supplier": supplier,
+            "found": old.get("found")})
         row.updated_at, row.audit_warning = now, None
         if row.state == ACQ_DRAFT_WRITING:              # it had been interrupted
             row.state = ACQ_DRAFT_OPEN if row.body else ACQ_DRAFT_SAVED
@@ -182,10 +200,15 @@ def _terms(company_id, product, rules):
     return [{"term": t, "ads": ads.get(t), "queries": queries.get(t)} for t in {**ads, **queries}]
 
 
+def _code():
+    """What a search that is only a product number looks like."""
+    return re.compile(acq_imports.ads_pack()["code_pattern"])
+
+
 def _coverage(terms, listing, rules, others):
     return engine.coverage(terms, "\n".join([listing["title"], listing["highlights"],
                                              *listing["bullets"]]), rules, others=others,
-                           code=re.compile(acq_imports.ads_pack()["code_pattern"]))
+                           code=_code())
 
 
 def _others(content):
@@ -203,27 +226,55 @@ def _digest(*parts):
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
-def begin(company_id, product_id):
-    """Claim the product's row for one run. Returns what `write` needs; the caller starts it
-    in the background."""
+def begin(company_id, product_id, task=LISTING):
+    """Claim the product's row for one run: to write a listing, or to find facts in the
+    supplier's text. Returns what `write` needs; the caller starts it in the background."""
     _product(company_id, product_id)
-    name = acq_drafts.need_model()
+    name = acq_drafts.need_model("从资料里找事实" if task == SUPPLIER else "写文案")
     with session_scope() as session:
         row = _rows(session, company_id, product_id).first()
         content = _read(row.facts_json) if row else None
         if not content or row.state == ACQ_DRAFT_USED:
             raise ProductError("请先填写现在的文案和商品事实。")
-        if not content["facts"]:
+        if task == SUPPLIER and not content.get("supplier"):
+            raise ProductError("请先粘贴供应商资料。")
+        if task == LISTING and not content["facts"]:
             raise ProductError("请至少写一条商品事实。新文案里的数字和说法只能来自这里。")
         draft_id = row.id
-    run_id = acq_drafts.claim(company_id, draft_id, f"Listing 改进 {product_id}",
+    title = "供应商资料" if task == SUPPLIER else "Listing 改进"
+    run_id = acq_drafts.claim(company_id, draft_id, f"{title} {product_id}",
                               pack()["rules"]["stuck_minutes"])
     return {"company_id": company_id, "product_id": product_id, "draft_id": draft_id,
-            "run_id": run_id, "model": name}
+            "run_id": run_id, "model": name, "task": task}
 
 
-def write(company_id, product_id, draft_id, run_id, model):
-    """Draft a listing and store it. Never raises: the page shows what went wrong."""
+def write(company_id, product_id, draft_id, run_id, model, task=LISTING):
+    """Do what `begin` claimed the row for. Never raises: the page shows what went wrong."""
+    if task == SUPPLIER:
+        _find_facts(draft_id, run_id, model)
+    else:
+        _write_listing(company_id, product_id, draft_id, run_id, model)
+
+
+def _find_facts(draft_id, run_id, model):
+    """Ask what the supplier's text says about the product. The page checks the answer against
+    the text on every request; nothing becomes a product fact here."""
+    (cost, tally), found, error = acq_drafts.meter(), None, None
+    try:
+        with session_scope() as session:
+            text = _read(session.get(AcqDraft, draft_id).facts_json)["supplier"]
+        found = {"facts": acq_writer.read_supplier(acq_writer.router(tally), model, text),
+                 "read_from": _digest(text), "run_id": run_id}
+    except acq_writer.WriterError as e:
+        error = str(e)
+    except Exception:  # noqa: BLE001 — a background job has nobody to raise to
+        log.exception("reading a supplier's text failed for run %s", run_id)
+        error = "读资料时出错了，请再试一次。"
+    acq_drafts.finish(draft_id, run_id, cost[0], None, error, {"found": found} if found else None)
+
+
+def _write_listing(company_id, product_id, draft_id, run_id, model):
+    """Draft a listing and store it."""
     (cost, tally), said, draft, error = acq_drafts.meter(), None, None, None
     try:
         rules, product = pack(), _product(company_id, product_id)
@@ -246,8 +297,12 @@ def write(company_id, product_id, draft_id, run_id, model):
             said.update(read_from=read_from, reviews=_digest(content["reviews"]))
         others = _others({**content, "said": said})
         missing = _coverage(terms, listing, rules, others)["missing"][:most]
+        leads = engine.leads(terms, said["praise"], content.get("keyword") or "",
+                             content["facts"], rules, others=others, own=own, code=_code())
         draft = acq_writer.write_listing(llm, model, listing, content["facts"], missing, said,
-                                         rules, others=others, own=own)
+                                         rules, others=others, own=own, leads=leads,
+                                         product=product["name"])
+        draft["run_id"] = run_id
     except acq_writer.WriterError as e:
         error = str(e)
     except Exception:  # noqa: BLE001 — a background job has nobody to raise to
@@ -283,6 +338,9 @@ def edit(company_id, product_id, form):
 def go_live(company_id, product_id):
     """已上线: the seller has put the text in Amazon. 效果追踪 follows it from today."""
     product = _product(company_id, product_id)
+    if studio.no_id(product_id):
+        raise ProductError("商品上架以后就有 ASIN 了。请先在页面上方的「商品」里填上 ASIN，"
+                           "再点「已上线」。这样「效果追踪」才能找到它。")
     with session_scope() as session:
         draft_id = _open_draft(session, company_id, product_id).id
     action = acq_actions.listing_action(company_id, product, draft_id)
@@ -320,13 +378,14 @@ def overview(company_id):
         for row in _rows(session, company_id):
             rows.setdefault(row.product_id, (acq_drafts.state(row, rules["stuck_minutes"])[0],
                                              row.used_at))
-    out = []
-    for p in flow["products"] or [{**p, "diagnosis": None} for p in
-                                  acq_diagnosis.cost_products(company_id).values()]:
-        help_ = p["diagnosis"] in traffic.LISTING_FIXES
-        now, used = rows.get(p["product_id"], ("", None))
-        out.append({"product_id": p["product_id"], "name": p["name"], "suggested": help_,
-                    "label": traffic.FIXES[p["diagnosis"]] if help_ else "", "state": now,
+    named, out = studio.names(company_id, AMAZON), []
+    found = {p["product_id"]: p["diagnosis"] for p in flow["products"]
+             if p["product_id"] in named}                       # those that lost most come first
+    for code in [*found, *(c for c in named if c not in found)]:
+        help_ = found.get(code) in traffic.LISTING_FIXES
+        now, used = rows.get(code, ("", None))
+        out.append({"product_id": code, "name": named[code], "suggested": help_,
+                    "label": traffic.FIXES[found[code]] if help_ else "", "state": now,
                     "live_on": used and operator_items._business_date(used).isoformat()})
     return {"products": sorted(out, key=lambda p: not p["suggested"])}
 
@@ -334,7 +393,8 @@ def overview(company_id):
 def _shown(text, found, original):
     """One draft's lines with their problems, and the facts each still-unchanged line used."""
     facts = {part["text"]: part["facts"] for part in (
-        original["title"], original["highlights"], *original["bullets"])}
+        *original.get("titles", ()), original["title"], original["highlights"],
+        *original["bullets"])}
 
     def line(value, problems):
         return {"text": value, "length": len(value), "problems": problems,
@@ -346,14 +406,47 @@ def _shown(text, found, original):
             "all": found["all"], "must": found["must"]}
 
 
+def _titles(titles, chosen, now, terms, facts, rules, others, own):
+    """The titles to choose from, and how many of the searches that bring orders each one holds.
+    There is no score: nobody can tell from a title how well it will sell."""
+    checked = engine.check_titles(titles, facts, rules, others=others, own=own)
+
+    def holds(title):
+        return engine.coverage(terms, title, rules, others=others, code=_code())
+
+    all_ = holds("")
+    return {"list": [{**{k: t[k] for k in ("lead", "why", "left_out", "text", "facts")},
+                      "length": len(t["text"]), "problems": problems, "off": off,
+                      "searches": holds(t["text"])["covered"], "chosen": t["text"] == chosen}
+                     for t, (problems, off) in zip(titles, checked)],
+            "searches": all_["covered"] + len(all_["missing"]),
+            "now": holds(now)["covered"] if now else None}
+
+
+def _suggested(content, facts, rules):
+    """The facts a model found in the supplier's text, checked against the text again."""
+    found = content.get("found")
+    if not found or found["read_from"] != _digest(content.get("supplier") or ""):
+        return None, None               # the text has changed since
+    kept, left_out = engine.check_facts(found["facts"], content["supplier"], facts, rules)
+    return {"facts": kept, "left_out": left_out}, found["run_id"]
+
+
+def _cost(session, run_id):
+    run = session.get(Run, run_id) if run_id else None
+    return round(run.total_cost_yuan or 0, 2) if run and run.status != "running" else None
+
+
 def payload(company_id, product_id):
     """Everything the page shows about one product."""
     product, rules = _product(company_id, product_id), pack()
-    out = {"product": {"product_id": product_id, "name": product["name"]}, "state": "",
+    out = {"product": {"product_id": product_id, "name": product["name"],
+                       "no_id": studio.no_id(product_id)}, "state": "",
            "limits": {k: rules["rules"][k] for k in ("title_chars", "highlights_chars",
                                                      "bullets_max", "bullet_fewer_than")},
            "error": "", "inputs": None, "current": None, "terms": None, "said": None,
-           "draft": None, "live_on": None, "cost": None, "max_reviews": MAX_REVIEWS}
+           "draft": None, "live_on": None, "cost": None, "max_reviews": MAX_REVIEWS,
+           "found": None}
     with session_scope() as session:
         row = _rows(session, company_id, product_id).first()
         content = _read(row.facts_json) if row else None
@@ -361,9 +454,13 @@ def payload(company_id, product_id):
             return out
         out["state"], out["error"] = acq_drafts.state(row, rules["rules"]["stuck_minutes"])
         body, edited = _read(row.body), _read(row.edited_body)
-        used, run = row.used_at, session.get(Run, row.run_id) if row.run_id else None
-        if run and run.status != "running":
-            out["cost"] = round(run.total_cost_yuan or 0, 2)
+        used = row.used_at
+        out["found"], found_by = _suggested(content, content["facts"], rules)
+        if out["found"]:
+            out["found"]["cost"] = _cost(session, found_by)
+        # What the draft cost, not what a later look at the supplier's text did.
+        last = row.run_id if row.run_id != found_by else None
+        out["cost"] = _cost(session, (body or {}).get("run_id") or last)
     own, said, facts = acq_actions.brand_words(company_id), content.get("said"), content["facts"]
     others = _others(content)
     text = edited or (acq_writer.only_text(body) if body else None)
@@ -372,10 +469,15 @@ def payload(company_id, product_id):
     terms = _terms(company_id, product, rules["rules"])
     here = _coverage(terms, listing, rules, others)
     out["inputs"] = {**listing, "facts": facts, "others": content["others"],
-                     "reviews": len(content["reviews"]), "left_out": content["left_out"]}
-    out["current"] = _shown(listing, engine.check(listing, facts, rules, others=others, own=own),
-                            {"title": {"text": "", "facts": []}, "bullets": [],
-                             "highlights": {"text": "", "facts": []}})
+                     "reviews": len(content["reviews"]), "left_out": content["left_out"],
+                     "fresh": bool(content.get("fresh")) and not live,
+                     "keyword": content.get("keyword") or "",
+                     "supplier": content.get("supplier") or ""}
+    if listing["title"]:                # a product that is not on Amazon yet has no text to check
+        out["current"] = _shown(
+            listing, engine.check(listing, facts, rules, others=others, own=own),
+            {"title": {"text": "", "facts": []}, "bullets": [],
+             "highlights": {"text": "", "facts": []}})
     out["terms"] = {"missing": here["missing"][:SHOWN_TERMS], "covered": here["covered"],
                     "more": max(len(here["missing"]) - SHOWN_TERMS, 0), "brands": here["brands"],
                     "any": bool(terms)}
@@ -388,5 +490,7 @@ def payload(company_id, product_id):
         gone = {t["term"] for t in now["missing"]}
         out["draft"] = {**_shown(text, engine.check(text, facts, rules, others=others, own=own),
                                  body), "edited": bool(edited),
-                        "added": [t["term"] for t in here["missing"] if t["term"] not in gone]}
+                        "added": [t["term"] for t in here["missing"] if t["term"] not in gone],
+                        "titles": _titles(body.get("titles") or [], text["title"],
+                                          listing["title"], terms, facts, rules, others, own)}
     return out

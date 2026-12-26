@@ -1,7 +1,6 @@
 """
-acq_listing_engine.py — AI 获客, Amazon: everything about Listing 改进 that is not writing
-(design doc: "AI 获客: design of the first six features", step 4). Pure: no database, no
-model.
+acq_listing_engine.py — 商品素材, Amazon: everything about Listing 改进 that is not writing. Pure: no
+database, no model.
 
 Before a model is asked, this finds the searches that bring orders but are missing from the
 listing, and turns pasted reviews into separate texts without the buyers' names. Afterwards it
@@ -12,6 +11,11 @@ checks what the model said:
     a claim   ("waterproof", "scratch resistant") must be in the product facts
     a brand   other than the seller's own must not appear
     the text  must follow Amazon's rules for titles, highlights and bullets
+
+It also decides what the three titles lead with (`leads`): the search that brings most orders,
+what buyers praise, the main specification. A lead without data is left out, with the reason.
+And it checks the facts a model finds in a supplier's text (`check_facts`): each must have a
+quote in that text and say no more than the quote does.
 
 A problem is reported, never silently corrected: the seller decides. The word lists and limits
 are in acquisition_packs/amazon_listing.yaml.
@@ -30,11 +34,20 @@ _REMOVED = "［已去掉］"
 _PRIVATE = re.compile(
     r"https?://\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|\b\d{3}-\d{7}-\d{7}\b"
     r"|(?<![\w.])\+?\d[\d\s().-]{8,}\d(?!\w)", re.I)
+# A supplier's text is full of sizes, so only what is clearly a contact is taken out of it.
+_CONTACT = re.compile(
+    r"https?://\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|(?<!\d)1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)"
+    r"|\+\d[\d ().-]{8,}\d"
+    r"|(?:微信|wechat|whatsapp|qq|电话|手机|联系人|telephone|phone|tel)[ \t]*(?:号|id)?[ \t]*[:：]"
+    r"[ \t]*[^\s,，;；。]+", re.I)
 _LINK = re.compile(r"https?://|www\.|\b[\w.+-]+@[\w-]+\.\w+|\b[\w-]+\.(?:com|net|org|shop|store)\b",
                    re.I)
 _ASIN = re.compile(r"\bB0[A-Z0-9]{8}\b")
 _NUMBER = re.compile(r"(?<![\d/])(?:\d+(?:[.,]\d+)*|\.\d+)(?:\s?/\s?\d+)?")
-_NOT = re.compile(r"(?:\b(?:not|no|never|isn't|aren't|without)(?: \w+)?\s|[不非没无未])$")
+_DENIED = re.compile(r"不(?!锈)|没|未|勿|禁止|避免|\b(?:not|never|without|isn't|aren't|doesn't|don't)\b")
+_NOT = re.compile(r"(?:\b(?:not|no|never|isn't|aren't|without)(?: \w+)?\s"
+                  r"|(?:[不非没无未勿]|没有|不可以?|不能|不要|不得|不宜|不支持|不具备?|禁止|避免)"
+                  r"(?:放入?|放进|进入?|用于?|使用)?)$")
 
 
 # ---------------------------------------------------------------------------
@@ -95,7 +108,7 @@ def coverage(terms, text, pack, *, others=(), code=None):
     small, whole = set(pack["small_words"]), plain(text)
     have = {stem(w) for w in words(text)}
     out = {"missing": [], "covered": 0, "brands": []}
-    for row in sorted(terms, key=lambda r: (-max(r["ads"] or 0, r["queries"] or 0), r["term"])):
+    for row in sorted(terms, key=lambda r: (-_orders(r), r["term"])):
         if code and code.fullmatch(row["term"]):
             continue
         if is_brand(row["term"].lower(), others):
@@ -108,6 +121,133 @@ def coverage(terms, text, pack, *, others=(), code=None):
         else:
             out["covered"] += 1
     return out
+
+
+def _orders(term):
+    """The two reports count the same orders in different ways, so the larger one counts."""
+    return max(term["ads"] or 0, term["queries"] or 0)
+
+
+def _usable(term, facts, pack):
+    """Why a search cannot be written into the title, or ""."""
+    problems = _number_problems(term, facts, pack) + _claim_problems(term, facts, pack)
+    if not problems and all(w in pack["small_words"] for w in words(term)):
+        problems = ["这个词里没有可以写进标题的内容"]
+    return problems[0] if problems else ""
+
+
+def leads(terms, praise, keyword, facts, pack, *, others=(), own=(), code=None):
+    """What each of the three titles starts with: [{lead, about, why, left_out}]. `terms` are
+    those of `coverage`, `praise` the checked points of the reviews, `keyword` a search the
+    seller typed in: it is used only while no search has brought an order."""
+    search = {"lead": "search", "about": "", "why": "", "left_out": ""}
+    first = next((t for t in sorted(terms, key=lambda t: (-_orders(t), t["term"]))
+                  if not (code and code.fullmatch(t["term"]))
+                  and not is_brand(t["term"].lower(), [*others, *own])
+                  and not _usable(t["term"], facts, pack)), None)
+    if first:
+        search.update(about=first["term"],
+                      why=f"带来订单最多的搜索词「{first['term']}」（{_orders(first)} 单）")
+    elif keyword:
+        brand = is_brand(plain(keyword), others)
+        wrong = "里面有别的品牌" if brand else _usable(keyword, facts, pack)
+        if wrong:
+            search["left_out"] = f"你填的搜索词「{keyword}」不能用：{wrong}。"
+        else:
+            search.update(about=keyword, why=f"你填的搜索词「{keyword}」")
+    else:
+        search["left_out"] = (
+            "带来订单的搜索词，要么含品牌，要么有商品事实里没有的说法。" if terms
+            else "还没有带来订单的搜索词，也没有填买家会搜的词。")
+    liked = {"lead": "praise", "about": "", "why": "", "left_out": ""}
+    least = pack["rules"]["lead_reviews"]
+    top = max(praise, key=lambda p: p["reviews"], default=None)
+    if top and top["reviews"] >= least:
+        liked.update(about=top["point"],
+                     why=f"买家称赞最多的点「{top['point']}」（至少 {top['reviews']} 条评论）")
+    else:
+        liked["left_out"] = f"还没有至少 {least} 条评论称赞同一个点。"
+    return [search, liked, {"lead": "spec", "about": "", "why": "最重要的规格", "left_out": ""}]
+
+
+def check_titles(titles, facts, pack, *, others=(), own=()):
+    """[(problems, off)] of the titles written for `leads`: what is wrong with each, and why it
+    is not what was asked for. A title that was not written has neither."""
+    out, seen = [], set()
+    for t in titles:
+        text, off = t["text"], []
+        if t["lead"] == "search" and text:
+            gone = coverage([{"term": t["about"], "ads": 0, "queries": 0}], text, pack)["missing"]
+            off += [f"没有写全搜索词「{t['about']}」，缺 {'、'.join(x['words'])}" for x in gone]
+        if text and plain(text) in seen:
+            off.append("和前面的标题一样")
+        seen.add(plain(text))
+        out.append((check_title(text, facts, pack, others=others, own=own) if text else [], off))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Facts from a supplier's text
+# ---------------------------------------------------------------------------
+def tidy_supplier(text):
+    """A supplier's text without links, addresses, phone numbers and chat names."""
+    lines = _CONTACT.sub(_REMOVED, str(text or "").replace("\r\n", "\n").replace("\r", "\n"))
+    lines = [" ".join(line.split()) for line in lines.split("\n")]
+    return "\n".join(line for line in lines if line)
+
+
+def _quoted(quote, text):
+    """Whether plain `text` says plain `quote`. 防水 is no quote of 不防水, and 500 毫升 none of
+    1500 毫升."""
+    for m in _found(quote, text):
+        before, after = text[:m.start()], text[m.end():]
+        cut = (quote[0].isdigit() and re.search(r"\d[.,/]?$", before)
+               or quote[-1].isdigit() and re.match(r"[.,/]?\d", after))
+        if not cut and not _NOT.search(before):
+            return True
+    return False
+
+
+def _around(quote, text, most):
+    """(the line of the text that says the quote, shortened; whether that line denies
+    something outside the quote). A short quote can leave out the "not" before it."""
+    said = plain(quote)
+    line = next((x for x in text.split("\n") if _has(said, plain(x))), quote)
+    denied = _DENIED.search(plain(line).replace(said, " "))
+    start = max(min(line.find(quote) - most // 3, len(line) - most), 0)
+    return (("…" if start else "") + line[start:start + most]
+            + ("…" if start + most < len(line) else "")), bool(denied)
+
+
+def check_facts(rows, text, facts, pack):
+    """What a supplier's text really says: ([{fact, quote, used, notes}], how many were left
+    out). A fact needs a quote from the text, and its numbers and claims must be in that quote.
+    `used` is whether the seller has it already, `notes` what to be careful with."""
+    out, seen, left_out, whole = [], set(), 0, plain(text)
+    have, most = {plain(f) for f in facts}, pack["rules"]["fact_chars"]
+    for row in rows:
+        fact, quote = row["fact"], row["quote"].strip(" .,!?;:\"'，。；：、")
+        if plain(fact) in seen:
+            continue
+        if not fact or len(fact) > most or len(quote) > 2 * most or not words(quote) \
+                or not _quoted(plain(quote), whole) \
+                or _number_problems(fact, [quote], pack) or _claim_problems(fact, [quote], pack):
+            left_out += 1
+            continue
+        seen.add(plain(fact))
+        low, notes = plain(fact), []
+        for reason, phrases in pack["phrases"].items():
+            said = next((p for p in phrases if _has(plain(p), low)), None)
+            if said:
+                notes.append(f"{reason}：「{said}」")
+        claims = [said for said, _ways in _claims(low, pack)]
+        if claims:
+            notes.append(f"「{'」「'.join(claims)}」要能证明，请先向供应商要检测报告或证书")
+        shown, denied = _around(quote, text, most)
+        if denied and not _DENIED.search(low):
+            notes.append("原文这一行有「不」或「没有」的意思，请看清楚再打勾")
+        out.append({"fact": fact, "quote": shown, "used": low in have, "notes": notes})
+    return out, left_out
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +519,37 @@ def _title(title, facts, pack, others, own):
     many = [w for w, n in counts.items() if n > rules["title_repeats"]]
     if many:
         out.append((MUST, f"同一个词最多出现 {rules['title_repeats']} 次（单复数算同一个）：{'、'.join(many)}"))
-    return out + _line(title, facts, pack, others)
+    loose = re.findall(rf"[{re.escape(rules['title_measure_symbols'])}](?!\s?\d)", bare)
+    if loose:
+        out.append((MUST, f"这些符号只能写在型号或尺寸的数字前面：{' '.join(dict.fromkeys(loose))}"))
+    refused = next((p for p in pack["title_phrases"] if _has(plain(p), plain(title))), None)
+    if refused:
+        out.append((MUST, f"Amazon 不允许在标题里写「{refused}」"))
+    return out + _line(title, facts, pack, others) + _title_style(title, bare, facts, pack, own)
+
+
+def _title_style(title, bare, facts, pack, own):
+    """What Amazon only recommends for titles. `bare` is the title without the own brand."""
+    rules, out, known = pack["rules"], [], "\n".join(facts)
+    low, brands = plain(title), [plain(b) for b in own if plain(b)]
+    if brands and not any(re.match(rf"{re.escape(b)}(?![a-z0-9])", low) for b in brands):
+        out.append("建议最前面写你的品牌" if is_brand(low, brands)
+                   else "标题里没有你的品牌词。商品有品牌的话，建议写在最前面")
+    loud = [w for w in re.split(r"[\s,/&()]+", bare)
+            if len(re.sub(r"[\W\d_]", "", w)) >= rules["caps_letters"] and w.isupper()
+            and not re.search(r"\d", w) and w not in known]
+    if loud:
+        out.append(f"不要整词大写：{'、'.join(dict.fromkeys(loud))}")
+    elif re.search(r"[a-z]{4}", bare) and bare == bare.lower():
+        out.append("建议每个词的首字母大写（and、for、with、the 这类小词除外）")
+    spelled = [w for w in words(bare) if w in pack["number_words"]]
+    if spelled:
+        out.append("数字建议写成阿拉伯数字：" + "、".join(
+            f"{w} 写成 {pack['number_words'][w]}" for w in dict.fromkeys(spelled)))
+    odd = [c for c in dict.fromkeys(bare) if c in rules["title_letters"]]
+    if odd:
+        out.append(f"不要用这些字母：{' '.join(odd)}")
+    return [(HINT, text) for text in out]
 
 
 def _bullet(text, facts, pack, others):
@@ -398,6 +568,12 @@ def _bullet(text, facts, pack, others):
     if len(re.findall(r"\b[A-Z]{5,}\b", text)) > 1:
         out.append((HINT, "不要整词大写"))
     return out + _line(text, facts, pack, others)
+
+
+def check_title(title, facts, pack, *, others=(), own=()):
+    """What is wrong with one title: a list of {level, text}."""
+    return [{"level": level, "text": text}
+            for level, text in _title(title, facts, pack, others, own)]
 
 
 def check(listing, facts, pack, *, others=(), own=()):

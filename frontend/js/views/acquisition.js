@@ -4,10 +4,9 @@
 // 总览 holds the 产品成本表 and each product's 获客上限, the most it can spend to win one
 // order and still keep the profit the seller chose. Each platform the seller has a product
 // on gets its own tab: Amazon finds out why a product sells less (acquisition_traffic.js),
-// drafts a better listing (acquisition_listing.js, a card with its own listeners), judges
-// search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
+// judges search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
 // TikTok Shop ranks creators by profit (acquisition_creators.js), says who to write to today
-// (acquisition_outreach.js, also a card of its own) and splits the limit between creator
+// (acquisition_outreach.js, a card with its own listeners) and splits the limit between creator
 // commission and ads. 发现新品 (acquisition_ideas.js and acquisition_discover.js, cards of
 // their own) is about products the seller does not sell yet, so its tab is always there. Python computes every number
 // (GET /api/acquisition, …/ads, …/traffic, …/creators, …/discover); this view lays them out
@@ -20,9 +19,7 @@ import { adsHTML, day, errorHTML, money, resultsHTML, weeklyHTML } from "./acqui
 import { creatorsHTML } from "./acquisition_creators.js";
 import { discoverCard } from "./acquisition_discover.js";
 import { ideasCard } from "./acquisition_ideas.js";
-import { listingCard } from "./acquisition_listing.js";
 import { outreachCard } from "./acquisition_outreach.js";
-import { picturesCard } from "./acquisition_pictures.js";
 import { trafficHTML } from "./acquisition_traffic.js";
 
 const DISCOVER = { key: "discover", label: "发现新品" };
@@ -247,10 +244,7 @@ export async function mount(el, ctx) {
   let creators = null;    // 达人利润榜, on the TikTok Shop tab only
   let shown = null;       // the verdict its filter shows
   let picked = null;      // the TikTok product in the calculator
-  // Listing 改进 keeps its own element, so redrawing the tab never loses typed text.
-  const listing = tab === "amazon"
-    ? listingCard({ product: new URLSearchParams(location.search).get("listing"), onLive: () => load() }) : null;
-  const pictures = tab === "amazon" || tab === "tiktok" ? picturesCard({ platform: tab }) : null;
+  // These keep their own element, so redrawing the tab never loses typed text.
   const outreach = tab === "tiktok" ? outreachCard({ onSamples: () => load() }) : null;
   const discover = tab === DISCOVER.key ? discoverCard({ onChange: () => ideas.refresh() }) : null;
   const ideas = discover && ideasCard({ onAdded: () => discover.refresh() });
@@ -273,9 +267,7 @@ export async function mount(el, ctx) {
     }
     if (!el.isConnected || !body.isConnected) return false;
     draw();
-    if (listing && listing.el.isConnected) listing.refresh();
     if (outreach && outreach.el.isConnected) outreach.refresh(creators.creators);
-    if (pictures && pictures.el.isConnected) pictures.refresh();
     if (discover) { ideas.refresh(); discover.refresh(); }
     return true;
   };
@@ -292,7 +284,7 @@ export async function mount(el, ctx) {
     if (!platform) {
       body.innerHTML = data.products.length
         ? weeklyHTML(data.actions, mine) + dueHTML(data.creators_due) + resultsHTML(data.results)
-          + sheetHTML(data) : emptyHTML();
+          + sheetHTML(data) : emptyHTML() + resultsHTML(data.results);
       return;
     }
     const products = data.products.filter((p) => p.platform === tab);
@@ -305,12 +297,11 @@ export async function mount(el, ctx) {
       }
       body.innerHTML = creatorsHTML(creators, products, data.currencies)
         + tiktokHTML(products, platform.id_label, products.find((p) => p.id === picked), creators.shares[picked]);
-      body.firstElementChild.after(outreach.el, pictures.el);
+      body.firstElementChild.after(outreach.el);
     } else {
       const first = ads.verdicts.find((v) => ads.counts[v.key]) || ads.verdicts[0];
       body.innerHTML = trafficHTML(traffic, products) + adsHTML(ads, data.currencies, shown || first.key)
         + amazonHTML(products, platform.id_label);
-      body.firstElementChild.after(listing.el, pictures.el);
     }
   }
 
@@ -378,7 +369,6 @@ export async function mount(el, ctx) {
       if (window.confirm(`删除 ${day(from)} 到 ${day(to)} 的这份报告？`)
         && await send(btn, () => api.deleteAcqTraffic({ kind, from, to, product_id: product }))) await load();
     }
-    else if (act === "rewrite") listing.open(btn.dataset.product);
     else if (act === "filter") { shown = btn.dataset.verdict; draw(); }
     else if (["done", "declined", "later"].includes(act)) {
       if (await send(btn, () => api.decideAcqActions([btn.dataset.key], act))) await load();
