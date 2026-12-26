@@ -20,12 +20,14 @@ An answer keeps the figures of its day and says which day that was. Whether the 
 answered a suggestion since then is read again each time.
 """
 import logging
+import os
+import tempfile
 from datetime import datetime
 
 from sqlalchemy import func
 
 from . import (acq_costs, acq_drafts, acq_writer, chat_agent, chat_facts, chat_files, config,
-               metrics_store, model_keys, providers)
+               metrics_store, model_keys, pdf_report, providers)
 from .acq_actions import DECISIONS
 from .acq_costs import ProductError
 from .db import session_scope
@@ -103,7 +105,7 @@ def opening(company_id, topic="today"):
                    "topics": [chat_facts.short(report, chat_facts.pack()["rules"]["shown"])]})
 
 
-def files(company_id, uploads, answers, chat_id=None):
+def files(company_id, uploads, answers, chat_id=None, account_id=None):
     """Files dropped into the chat, [(name, bytes, the day it was saved or None)]. Returns the
     chat's ID, or raises chat_files.Question: then nothing was stored, and the same files come
     again with the seller's answer to it."""
@@ -112,7 +114,7 @@ def files(company_id, uploads, answers, chat_id=None):
         raise ProductError(f"一次最多传 {rules['files']} 个文件。")
     with session_scope() as session:
         _open(session, company_id, chat_id, rules)
-    answer = _dated(chat_files.take(company_id, uploads, answers))
+    answer = _dated(chat_files.take(company_id, uploads, answers, account_id))
     names = "、".join(name for name, _raw, _saved in uploads)
     with session_scope() as session:
         row = _add(session, company_id, chat_id, {"question": f"上传文件：{names}", "files": True},
@@ -230,7 +232,8 @@ def home(company_id):
         chats = _chats(session, company_id, rules["rules"]["chats"])
     return {"key": _key(company_id), "chats": chats, "opening": opening(company_id),
             "question_chars": rules["rules"]["question_chars"],
-            "questions": [{"topic": key, "ask": t["ask"]} for key, t in rules["topics"].items()]}
+            "questions": [{"topic": key, "ask": t["ask"], "group": t["group"]}
+                          for key, t in rules["topics"].items()]}
 
 
 def _answered(session, company_id, answers):
@@ -263,3 +266,61 @@ def read(company_id, chat_id):
     return {"id": chat_id, "turns": turns, "answered": answered,
             "today": business_today().isoformat(),
             "writing": any(t["state"] == ACQ_DRAFT_WRITING for t in turns)}
+
+
+# ---------------------------------------------------------------------------
+# One answer as a PDF
+# ---------------------------------------------------------------------------
+def _markdown(answer, answered):
+    """An answer as it is on the page, for pdf_report."""
+    out = []
+    if answer.get("read"):
+        out += ["## 读入的文件", *(f"- **{r['label']}**（{'、'.join(r['names'])}）：{r['text']}"
+                               for r in answer["read"])]
+    if answer.get("others"):
+        out += ["## 没有读入的文件", *(f"- {o['name']}：{o['text']}" for o in answer["others"])]
+    if answer.get("changes"):
+        out += ["## 和上传前比", *(f"- {c}" for c in answer["changes"])]
+    said = "".join(words for _kind, words in answer.get("said") or [])
+    for t in answer["topics"]:
+        out += [f"## {t['title']}", f"**{t['headline']}**"]
+        if said:
+            out.append(f"AI 说明：{said}")
+            said = ""
+        for i in t["items"]:
+            mine = answered.get(i["key"]) or i["answered"]
+            out += [f"### {i['name']}：{i['verdict']}",
+                    *(i[k] for k in ("where", "why", "how", "hold") if i[k]),
+                    *(f"- {f['label']}：{f['value']}" for f in i["figures"]),
+                    *([f"你的回答：{mine}"] if mine else [])]
+        if t["more"]:
+            out.append(f"还有 {t['more']} 条没有列出。")
+        if t["notes"]:
+            out += ["### 要注意", *(f"- {n}" for n in t["notes"])]
+        out += [f"依据：{b}" for b in t["basis"]]
+    return "\n\n".join(out)
+
+
+def pdf(company_id, chat_id, turn_id):
+    """(bytes, file name) of one answer. Made when it is asked for; no copy is kept."""
+    with session_scope() as session:
+        row = _rows(session, company_id, chat_id).filter_by(id=turn_id).one_or_none()
+        answer = acq_drafts.read(row.body) if row else None
+        if not answer or not answer["topics"]:
+            raise ProductError("没有这份报告，请刷新页面。", 404)
+        question = acq_drafts.read(row.facts_json)["question"]
+        text = _markdown(answer, _answered(session, company_id, [answer]))
+    look, name = metrics_store.get_branding(company_id), metrics_store.get_profile(company_id)
+    logo = look["logo_path"]
+    fd, path = tempfile.mkstemp(prefix="chat-", suffix=".pdf")
+    os.close(fd)
+    try:
+        pdf_report.build_report_pdf(
+            out_path=path, markdown_text=text, report_title=" ".join(question.split())[:80],
+            company_name=(name.get("company_name") or "").strip() or "本公司",
+            period_label=f"数据日期：{answer['date']}", brand_color=look["brand_color"],
+            logo_path=logo and os.path.join(metrics_store.PROJECT_ROOT, logo))
+        with open(path, "rb") as fh:
+            return fh.read(), f"聊天报告-{answer['date']}.pdf"
+    finally:
+        os.unlink(path)

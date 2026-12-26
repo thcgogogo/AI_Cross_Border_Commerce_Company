@@ -341,16 +341,16 @@ def test_a_question_back_a_page_and_no(client, use):
     assert _text(_last(_ask(client, "它怎么样"))["answer"]) == "你想看哪一个商品？"
     use({"do": "ask", "text": "你花了 300 美元，对吗？"})                 # a figure from nowhere
     assert _text(_last(_ask(client, "它怎么样"))["answer"]) == chat_agent.VAGUE
-    use({"do": "open", "place": "titles"})
-    place = _last(_ask(client, "帮我写标题"))["answer"]["place"]
-    assert place["href"] == "/studio/listing"
+    use({"do": "open", "place": "report"})
+    place = _last(_ask(client, "帮我写周报"))["answer"]["place"]
+    assert place["href"] == "/workflow"
     use({"do": "cannot"})
     assert _last(_ask(client, "明天下雨吗"))["answer"]["kind"] == "cannot"
 
 
 @pytest.mark.parametrize("odd", [
     "not json", [], {"do": None}, {"do": "look"}, {"do": "look", "topic": ["ads"]},
-    {"do": "look", "topic": "bank"}, {"do": "open", "place": ["titles"]}, {"do": "open", "place": "x"},
+    {"do": "look", "topic": "bank"}, {"do": "open", "place": ["report"]}, {"do": "open", "place": "x"},
     {"do": "answer", "text": 5, "show": 7}, {"do": "delete", "topic": "ads"}])
 def test_an_odd_reply_is_asked_again(client, use, odd):
     fake = use(odd, LOOK, _say("先看{N1}。", "N1"))

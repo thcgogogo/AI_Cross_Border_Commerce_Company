@@ -21,43 +21,75 @@ rules:
   file_changes: 8         # saved costs a new cost sheet would change, shown before it does
   file_names: 5           # names in one line about what a file changed
 
-# What can be answered. `ask` is the ready-made question; it uses no model.
+# What can be answered. `ask` is the ready-made question; it uses no model. The page puts the
+# questions of one `group` in a row.
 # `about` tells the model what is in it.
 topics:
   today:
     title: 今天要做的事
+    group: 看数据
     ask: 今天先做什么？
     about: 今天要处理的事，包括对账、应收、退税等财务事项，和获客里最值钱的几个建议。问“先做什么”“有什么要处理”时看它。
     link: [/today, 打开「今日」]
   ads:
     title: Amazon 广告词
+    group: 看数据
     ask: 哪些广告在浪费钱？
     about: Amazon 每个搜索词的点击、花费、订单、广告后利润，和程序的判断（停投、降价、加价、单独投放、观察）。
     link: [/acquisition/amazon, 打开「广告词清理」]
   buyers:
     title: 流失的买家
+    group: 看数据
     ask: 哪些商品在流失买家？
     about: Amazon 每个商品最近四周和之前四周的访客、转化率、销量，销量为什么下降，库存和购买按钮。
     link: [/acquisition/amazon, 打开「流失诊断」]
   creators:
     title: TikTok Shop 达人
+    group: 看数据
     ask: 哪些达人值得合作？
     about: TikTok Shop 每个达人带来的订单、退款、佣金和利润，和程序的判断（加大合作、降佣金、查退款、暂停）。
     link: [/acquisition/tiktok, 打开「达人利润榜」]
   costs:
     title: 成本和每单上限
+    group: 看数据
     ask: 每单最多能花多少广告费？
     about: 每个商品的售价、成本、每单赚多少、每单最多能花多少广告费或佣金，和还没填的成本。
     link: [/acquisition, 打开「产品成本表」]
+  titles:
+    title: 标题和文案
+    group: 做事情
+    ask: 哪些商品的标题该改？
+    about: 每个 Amazon 商品的标题和五点描述写到哪一步，哪些建议改。卖家要写或改标题、五点描述时也看它。
+    link: [/studio/listing, 打开「Listing 改进」]
+  pictures:
+    title: 商品图片
+    group: 做事情
+    ask: 哪些商品还没有图片？
+    about: 每个商品有多少张照片，每个平台能做出多少张图片。卖家要做商品图片时也看它。
+    link: [/studio/pictures, 打开「商品图片」]
+  messages:
+    title: 达人消息和样品
+    group: 做事情
+    ask: 今天该联系哪些达人？
+    about: 今天要给哪些 TikTok Shop 达人发邀请、提醒或者问样品，谁还在等回复。卖家要给达人写消息时也看它。
+    link: [/acquisition/tiktok, 打开「邀请与样品跟进」]
+  finance:
+    title: 财务核对
+    group: 做事情
+    ask: 财务上有什么要核对？
+    about: 对账、应收账款、发票审核、出口退税、三流合一、无票免税最近一次的结果，和还没处理的问题。问到某个订单、发票或客户时，about 写它的编号或名字。
+    link: [/cross-border, 打开「跨境财务」]
+  ideas:
+    title: 想卖的新品
+    group: 做事情
+    ask: 哪些新品可以试卖？
+    about: 候选清单里每个还没卖的新品能不能赚钱、需求怎么样、能不能卖，和程序的判断。卖家想找新品、判断新品时看它。
+    link: [/acquisition/discover, 打开「发现新品」]
 
-# What the chat cannot do yet, and where the seller does it. The words are for the model.
+# What the chat does not show, and where the seller finds it. The words are for the model.
 places:
-  titles: [/studio/listing, 商品素材 · Listing 改进, 写或改商品标题、五点描述]
-  pictures: [/studio/pictures, 商品素材 · 商品图片, 做商品图片]
-  messages: [/acquisition/tiktok, 获客 · 邀请与样品跟进, 给达人写消息、跟进样品]
-  ideas: [/acquisition/discover, 获客 · 发现新品, 判断一个还没卖的新品能不能做]
   results: [/acquisition, 获客 · 效果追踪, 看改动之后效果怎么样]
-  finance: [/cross-border, 工作流 · 跨境财务, 对账、应收账款、发票、退税、现金的明细]
+  cash: [/cross-border/cash, 跨境财务 · 现金位置, 算现金够用多久、能补多少货]
   report: [/workflow, 工作流 · 数据分析, 用表格生成经营周报、看总销售额]
   markets: [/markets, 工作流 · 市场情报, 看政策和市场新闻]
   keys: [/model-keys, 模型密钥, 填写或更换 API 密钥]
@@ -76,8 +108,8 @@ words:
   links: ["https?:", "www\\.", "\\.(com|cn|net|org)\\b"]
   acted:                  # the chat changes nothing, so it may not say it did
     - "已经?(帮|替|为)(你|您)"
-    - "我(已经?)?(帮|替|为)(你|您)(停|改|发|提交|上传|调整|设置|处理)"
-    - "我(已经?)?(停掉|暂停|改好|发送|提交|上传|调整|设置)"
+    - "我(已经?)?(帮|替|为)(你|您)(停|改|发|写|做|提交|上传|调整|设置|处理)"
+    - "我(已经?)?(停掉|暂停|改好|写好|做好|发送|提交|上传|调整|设置)"
   promises: [保证, "(一定|肯定|必然)(会|能|可以)", 稳赚, 不会亏]
   fine:                   # not while there is something to do, or data is missing
     - "没有?(什么)?(大)?问题"
@@ -92,3 +124,6 @@ words:
 verdicts:
   - {停投: [停投, 停掉, 关掉, 否定], 降价: [降价, 降低出价, 调低出价], 加价: [加价, 提高出价, 调高出价], 单独投放: [单独投放]}
   - {加大合作: [加大合作, 多合作, 继续合作], 降佣金: [降佣金, 降低佣金], 查退款: [查退款], 暂停: [暂停, 停止合作]}
+  - {可以试卖: [可以试卖, 可以卖, 值得做, 值得卖], 可以继续查: [可以继续查], 还不知道: [还不知道], 先办证: [先办证],
+     先别卖: [先别卖, 别卖], 赚不到: [赚不到], 需求在降: [需求在降], 突然爆发: [突然爆发], 到货时已过季: [过季],
+     太挤: [太挤], 补货: [补货], 试卖中: [试卖中], 继续: [继续试卖], 停: [停止试卖, 停掉]}

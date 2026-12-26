@@ -79,7 +79,26 @@ const ROUTES = [
 let cleanup = null;   // the mounted view's teardown (timers etc.)
 let renderSeq = 0;    // guards against out-of-order async mounts
 
+// A page opened from the chat keeps a way back to it on top, until the seller goes back or
+// chooses another section in the menu.
+const CHAT = /^\/chat(?:\/\d+)?$/;
+let shownPath = "";
+let chatPath = "";
+
+function drawWayBack(path) {
+  if (!path || CHAT.test(path)) chatPath = "";
+  else if (CHAT.test(shownPath)) chatPath = shownPath;
+  shownPath = path;
+  let bar = $("backToChat");
+  if (bar) bar.remove();
+  if (!chatPath) return;
+  bar = Object.assign(document.createElement("div"), { id: "backToChat", className: "back-to-chat" });
+  bar.innerHTML = `<a href="${esc(chatPath)}" data-nav>← 回到聊天</a>`;
+  $("view").before(bar);
+}
+
 export function navigate(path, { replace = false } = {}) {
+  if (CHAT.test(location.pathname)) shownPath = location.pathname;   // a new chat got its number here
   if (location.pathname !== path) {
     history[replace ? "replaceState" : "pushState"]({}, "", path);
   }
@@ -127,6 +146,7 @@ async function render() {
   // chrome on chromeless routes (CSS: body.landing-mode .topbar/.footer { none }).
   document.body.classList.toggle("landing-mode", !!(matched && matched.chromeless));
   renderNav();
+  drawWayBack(matched && !matched.chromeless ? path : "");
   // Show 返回 on every page except the home landing (where there's nowhere back to).
   const backBtn = $("backBtn");
   if (backBtn) backBtn.hidden = (path === "/");
@@ -335,6 +355,7 @@ async function boot() {
     if (!a) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
+    if (a.classList.contains("nav-link")) shownPath = chatPath = "";
     navigate(a.getAttribute("href"));
   });
   window.addEventListener("popstate", render);

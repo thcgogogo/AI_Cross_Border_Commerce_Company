@@ -1,8 +1,9 @@
 """
 test_chat_files.py — 聊天 (/chat): files dropped into the chat.
 
-  - Every kind of file the app reads anywhere is told apart by its columns. Six kinds are read in
-    the chat, the others are named and their page is linked, and anything else is refused.
+  - Every kind of file the app reads anywhere is told apart by its columns. Reports are read
+    here, finance exports, photos and the files of 发现新品 are work of their own
+    (test_chat_work.py), reviews are named, and anything else is refused.
   - All files of one drop are stored, or none: also when the last one fails while it is stored.
   - What a file leaves out is asked, one question at a time, and nothing is stored before.
   - A cost sheet shows which saved figures it would change before it changes them.
@@ -133,14 +134,20 @@ def _every_kind():
     }
 
 
+WORK = {"市场检查": "niche", "需求走势": "trend", "热门搜索": "rising", "图片": "photo"}
+
+
 def test_every_file_of_the_app_is_told_apart(shop):
     for what, (name, raw) in _every_kind().items():
-        kind, elsewhere = chat_files._recognise(shop.cid, name, raw)
+        got = chat_files._recognise(shop.cid, name, raw)
         if what in chat_files.LABELS:
-            assert (kind, elsewhere) == (what, None)
+            assert got == {"kind": what}
+        elif what == "买家评论":
+            assert got == {"elsewhere": ("titles", what)}
+        elif what.strip() in WORK:
+            assert got == {"kind": WORK[what.strip()]}
         else:
-            assert kind is None and what.strip() in elsewhere[1], (what, elsewhere)
-            assert elsewhere[0] in chat_facts.pack()["places"]
+            assert got["kind"] == "finance" and what.strip() in got["words"], (what, got)
 
 
 @pytest.mark.parametrize("name, raw, why", [
@@ -154,13 +161,13 @@ def test_a_file_that_is_nothing_of_the_app_is_refused(new, name, raw, why):
 
 
 def test_a_file_for_another_page_is_named_and_not_read(new):
-    a = _answer(_drop(new, ("bank.csv", pickup.table(pickup.bank(5, 1))), ("mat.jpg", b"\xff\xd8"),
-                      _sheet()))
+    reviews = "reviews.csv", "评论,星级\n很好用 does not slip,5\n".encode()
+    a = _answer(_drop(new, reviews, _sheet()))
     assert [r["label"] for r in a["read"]] == ["产品成本表"]
     assert [(o["name"], o["link"]["href"]) for o in a["others"]] == [
-        ("bank.csv", "/cross-border"), ("mat.jpg", "/studio/pictures")]
-    assert "银行流水，用于对账" in a["others"][0]["text"] and "没有读" in a["others"][0]["text"]
-    a = _answer(_drop(new, ("mat.jpg", b"\xff\xd8")))
+        ("reviews.csv", "/studio/listing")]
+    assert "买家评论" in a["others"][0]["text"] and "没有读" in a["others"][0]["text"]
+    a = _answer(_drop(new, reviews))
     assert not a["read"] and not a["topics"] and not a["changes"] and len(a["others"]) == 1
 
 
@@ -313,8 +320,8 @@ def test_ads_without_a_currency_ask_too(new):
 
 
 def test_a_question_finds_its_file_behind_files_for_other_pages(new):
-    files = [("mat.jpg", b"\xff\xd8"), ("bank.csv", pickup.table(pickup.bank(5, 1))),
-             _visits(1000, 40)]
+    files = [("reviews.csv", "评论\n很好用\n".encode()),
+             ("bank.csv", pickup.table(pickup.bank(5, 1))), _visits(1000, 40)]
     q = _asked(_drop(new, *files))
     a = _answer(_drop(new, *files, answers={q["key"]: q["options"][0]["value"]}))
     assert [r["label"] for r in a["read"]] == ["流量报告"] and len(a["others"]) == 2

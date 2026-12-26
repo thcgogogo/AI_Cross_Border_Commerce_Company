@@ -4152,11 +4152,13 @@ def chat_ask():
 def chat_upload():
     """Files dropped into the chat (`files`, with `saved_on` for each; `chat`; `answers`, a JSON
     object). Answers with the chat, or with {ask}: something only the seller knows. Then nothing
-    was stored, and the page sends the same files again with the answer. No model is called;
-    the files are read in memory and only their rows are kept."""
+    was stored, and the page sends the same files again with the answer. No model is called. A
+    report is read in memory and only its rows are kept; finance exports and photos are kept
+    like those of their own pages."""
     company_id, err = _today_company()
     if err:
         return err
+    customer, _company = _brain_company()
     uploads = [f for f in request.files.getlist("files") if f and f.filename]
     if not uploads:
         return jsonify({"error": "请选择文件。"}), 400
@@ -4172,7 +4174,8 @@ def chat_upload():
                                         config.MAX_UPLOAD_BYTES_PER_FILE)
         saved = _saved_on(len(uploads)) or [None] * len(uploads)
         chat_id = chat.files(company_id, [(f.filename, f.read(), day) for f, day in
-                                          zip(uploads, saved)], answers, chat_id)
+                                          zip(uploads, saved)], answers, chat_id,
+                             customer["id"])
     except chat_files.Question as q:
         return jsonify({"ask": q.data})
     except workflow_chassis.UploadError as e:
@@ -4194,6 +4197,21 @@ def chat_one(conversation_id):
         return jsonify(chat.read(company_id, conversation_id))
     except acq_costs.ProductError as e:
         return _product_error(e)
+
+
+@app.route("/api/chat/<int:conversation_id>/pdf")
+def chat_pdf(conversation_id):
+    """One answer (`turn`) as a PDF."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        packed, name = chat.pdf(company_id, conversation_id,
+                                request.args.get("turn", type=int))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return send_file(io.BytesIO(packed), mimetype="application/pdf", as_attachment=True,
+                     download_name=name)
 
 
 @app.route("/api/acquisition")

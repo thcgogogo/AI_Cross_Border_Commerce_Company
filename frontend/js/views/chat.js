@@ -10,24 +10,65 @@
 // Files can be dropped anywhere on the page. The app reads them itself. When a file leaves
 // something out, the server stores nothing and asks one question; this page keeps the files and
 // sends them again with the answer.
+//
+// A button under a report opens a piece of work inside the chat: the same card its own page shows
+// (CARDS), below the last answer, until it is folded away. Opening it starts nothing.
 // ===========================================================================
 import * as api from "../api.js";
 import { cny, esc, pageHead, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
+import { state } from "../state.js";
 import { answers, day, errorHTML } from "./acquisition_ads.js";
+import { discoverCard } from "./acquisition_discover.js";
+import { ideasCard } from "./acquisition_ideas.js";
+import { outreachCard } from "./acquisition_outreach.js";
+import { listingCard } from "./studio_listing.js";
+import { picturesCard } from "./studio_pictures.js";
 
 const POLL_MS = 1500;
 const MAX_MB = 45;                    // of one drop; the server takes 50 MB with everything around
 const FEW = 8;                        // more choices than this become a list
 const TONES = {
-  "pill-error": ["停投", "查退款", "暂停", "访客减少", "转化下降", "丢了购买按钮", "缺货", "亏钱"],
-  "pill-running": ["降价", "降佣金", "利润不够", "缺成本"],
-  "pill-done": ["加价", "单独投放", "加大合作", "可以投广告"],
+  "pill-error": ["停投", "查退款", "暂停", "访客减少", "转化下降", "丢了购买按钮", "缺货", "亏钱",
+    "赚不到", "先别卖", "太挤", "需求在降", "突然爆发", "到货时已过季", "停"],
+  "pill-running": ["降价", "降佣金", "利润不够", "缺成本", "建议改", "有新文案", "还没有照片",
+    "提醒一次", "问问样品", "要处理", "先办证", "试卖中", "继续"],
+  "pill-done": ["加价", "单独投放", "加大合作", "可以投广告", "已上线", "有照片", "没有要处理的",
+    "发邀请", "可以继续查", "可以试卖", "补货"],
 };
 const tone = (verdict) => Object.keys(TONES).find((k) => TONES[k].includes(verdict)) || "pill-idle";
 const ARROW = { up: " ↑", down: " ↓" };
+const unsent = { who: null, text: "" };      // survives a look at another page, not a reload
+const me = () => (state.account ? state.account.email : null);
 
 const link = (l) => `<a class="acq-link" href="${esc(l.href)}" data-nav>${esc(l.label)}</a>`;
+
+// ---------------------------------------------------------------------------
+// The work behind a button: kind -> the card, as {el, refresh}. Those with a product of their own
+// also have product(), unsaved() and open(id).
+// ---------------------------------------------------------------------------
+const LOSE = "还有没保存的修改，换商品会丢掉。继续吗？";
+
+function newProducts() {
+  const discover = discoverCard({ onChange: () => ideas.refresh() });
+  const ideas = ideasCard({ onAdded: () => discover.refresh() });
+  const el = document.createElement("div");
+  el.append(discover.el, ideas.el);
+  return { el, refresh: () => Promise.all([discover.refresh(), ideas.refresh()]) };
+}
+
+function creatorMessages() {
+  const card = outreachCard({ onSamples() {} });
+  return { el: card.el, refresh: async () => card.refresh((await api.getAcqCreators()).creators) };
+}
+
+const CARDS = {
+  listing: (w) => listingCard({ product: w.product_id }),
+  pictures: async (w) => picturesCard({ product: w.product_id, platforms: (await api.getStudio()).platforms }),
+  outreach: creatorMessages,
+  ideas: newProducts,
+};
+const workHTML = (w) => (w ? `<button type="button" class="ghost-btn" data-work="${esc(JSON.stringify(w))}">${esc(w.label)}</button>` : "");
 
 // ---------------------------------------------------------------------------
 // One answer
@@ -56,7 +97,8 @@ function itemHTML(item, answered) {
       ${item.where ? `<p class="muted acq-id">${esc(item.where)}</p>` : ""}
       ${said ? `<p class="muted">你的回答：${esc(said)}</p>`
     : item.key ? `<div class="acq-answers">${answers(item)}</div>`
-      : item.link ? `<p>${link(item.link)}</p>` : ""}</li>`;
+      : item.link ? `<p>${link(item.link)}</p>` : ""}
+      ${item.work ? `<div class="chat-work-row">${workHTML(item.work)}</div>` : ""}</li>`;
 }
 
 function saidHTML(answer) {
@@ -71,13 +113,14 @@ function topicHTML(topic, answered, under) {
       ${topic.items.length ? `<ol class="acq-todos">${topic.items.map((i) => itemHTML(i, answered)).join("")}</ol>` : ""}
       ${topic.notes.length ? `<ul class="acq-notes">${topic.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
       <div class="muted acq-id chat-foot">${basisHTML(topic.basis)}${
-  topic.more ? `还有 ${esc(topic.more)} 条没有列出。` : ""}${link(topic.link)}</div></div>`;
+  topic.more ? `还有 ${esc(topic.more)} 条没有列出。` : ""}${link(topic.link)}</div>
+      ${topic.work ? `<div class="chat-work-row">${workHTML(topic.work)}</div>` : ""}</div>`;
 }
 
 // What was read, what was left for another page, and what that changed.
 function filesHTML(a) {
   return `<p class="chat-head">${a.read.length ? "文件读好了。" : "这次没有读入文件。"}</p>
-    <ul class="acq-notes">${a.read.map((r) => `<li><b>${esc(r.label)}</b>（${esc(r.names.join("、"))}）：${esc(r.text)}</li>`).join("")}
+    <ul class="acq-notes">${a.read.map((r) => `<li><b>${esc(r.label)}</b>（${esc(r.names.join("、"))}）：${esc(r.text)}${r.link ? ` ${link(r.link)}` : ""}</li>`).join("")}
       ${a.others.map((o) => `<li>${esc(o.name)}：${esc(o.text)}${o.link ? ` ${link(o.link)}` : ""}</li>`).join("")}</ul>
     ${a.changes.length ? `<p class="chat-change"><b>和上传前比</b></p>
       <ul class="acq-notes">${a.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}`;
@@ -90,7 +133,7 @@ function answerHTML(answer, answered, today) {
   }
   if (answer.kind === "cannot") {
     return `<p class="chat-head">这个问题现在还回答不了。</p>
-      <p>可以问今天先做什么，或者问 Amazon 的广告词、流失的买家、TikTok Shop 达人、成本和每单上限，也可以把报告文件拖进来。店铺以外的问题可以用 <a href="/fusion" data-nav>Fusion</a>。</p>`;
+      <p>可以问今天先做什么，或者问广告词、流失的买家、达人、成本、标题、图片、财务和新品，也可以把文件拖进来。店铺以外的问题可以用 <a href="/fusion" data-nav>Fusion</a>。</p>`;
   }
   if (answer.kind === "ask") return `${saidHTML(answer)}<p class="muted">请在下面补充。</p>`;
   const old = answer.date !== today
@@ -105,8 +148,10 @@ function turnHTML(turn, chat) {
     : turn.answer ? answerHTML(turn.answer, chat.answered, chat.today)
       : `<p class="form-error">${esc(turn.error || "没有答完，请再问一次。")}</p>`;
   const cost = turn.cost ? `<p class="muted acq-id">这次提问约 ${esc(turn.cost < 0.01 ? "不到 ¥0.01" : cny(turn.cost))}，按目录价估算，由你的密钥支付。</p>` : "";
+  const pdf = turn.answer && turn.answer.topics.length
+    ? `<p class="acq-id"><a class="acq-link" href="/api/chat/${esc(chat.id)}/pdf?turn=${esc(turn.id)}" download>存成 PDF</a></p>` : "";
   return `<article class="chat-turn" data-turn="${esc(turn.id)}"><p class="chat-q">${esc(turn.question)}</p>
-    <div class="card">${body}${cost}</div></article>`;
+    <div class="card">${body}${cost}${pdf}</div></article>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -123,8 +168,8 @@ function boxHTML(home) {
       <button type="submit" class="run-btn" ${ready ? "" : "disabled"}>发送</button>
       <p class="muted acq-id">${note}</p></form>
     <div class="chat-upload"><button type="button" class="ghost-btn" data-pick>上传文件</button>
-      <input type="file" accept=".xlsx,.csv,.xls" multiple hidden>
-      <span class="muted acq-id">Amazon、TikTok 的报告或成本表，也可以直接拖进来。由程序读，不用密钥，也不会发给 AI。</span></div>`;
+      <input type="file" accept=".xlsx,.csv,.xls,.jpg,.jpeg,.png,.webp" multiple hidden>
+      <span class="muted acq-id">平台报告、成本表、对账要用的文件或者商品照片，也可以直接拖进来。由程序读，不用密钥，也不会发给 AI。</span></div>`;
 }
 
 // The one thing a file does not say. The buttons are what the app thinks likely; the seller knows.
@@ -144,7 +189,9 @@ function questionHTML(q) {
 }
 
 const readyHTML = (home) => `<div class="chat-ready"><p class="muted acq-id">现成的问题，不用密钥，也不会发送任何数据：</p>
-    ${home.questions.map((q) => `<button type="button" class="ghost-btn" data-topic="${esc(q.topic)}">${esc(q.ask)}</button>`).join("")}</div>`;
+    ${[...new Set(home.questions.map((q) => q.group))].map((group) => `<div role="group" aria-label="${esc(group)}"><span class="muted acq-id">${esc(group)}</span>
+      ${home.questions.filter((q) => q.group === group).map((q) =>
+    `<button type="button" class="ghost-btn" data-topic="${esc(q.topic)}">${esc(q.ask)}</button>`).join("")}</div>`).join("")}</div>`;
 
 function pastHTML(home) {
   return `<section class="chat-past">${home.chats.length ? `<h2 class="acq-h">以前的聊天</h2>
@@ -161,13 +208,15 @@ export async function mount(el, ctx) {
   let timer = null;
   let busy = false;
   let drop = null;                    // files waiting for an answer: {files, answers, ask}
+  let opening = false;
+  const works = {};                   // the cards opened so far, with what was typed in them
   const first = ctx.params.chatId;
 
   el.innerHTML = `<div class="page page-narrow acq chat"><div data-part="head"></div>
     <div data-part="turns">${skeletonCard()}</div><div class="acq-msg" role="alert"></div>
-    <div data-part="file"></div><div data-part="ask"></div><div data-part="rest"></div></div>`;
+    <div data-part="file"></div><div data-part="work"></div><div data-part="ask"></div><div data-part="rest"></div></div>`;
   const page = el.firstElementChild;
-  const part = (name) => page.querySelector(`[data-part="${name}"]`);
+  const part = (name) => page.querySelector(`:scope > [data-part="${name}"]`);   // cards have parts too
   const text = () => page.querySelector("#chatText");
 
   function say(message, ok = false) {
@@ -179,7 +228,7 @@ export async function mount(el, ctx) {
   function lock() {
     const wait = busy || !!(chat && chat.writing);
     page.querySelectorAll("[data-topic], .chat-box button, [data-act], [data-pick], .chat-ask button")
-      .forEach((b) => { b.disabled = wait; });
+      .forEach((b) => { if (!b.closest("[data-card]")) b.disabled = wait; });
     if (!home.key.ready) page.querySelector(".chat-box button").disabled = true;
   }
 
@@ -187,7 +236,7 @@ export async function mount(el, ctx) {
   function draw() {
     part("head").innerHTML = chat
       ? `<div class="chat-top"><h1 class="page-h">聊天</h1><a class="ghost-btn" href="/chat" data-nav>新的聊天</a></div>`
-      : pageHead("问问你的店铺", "用一句话问广告、买家、达人或者成本。数和判断都由程序算好，不会替你改任何东西。");
+      : pageHead("问问你的店铺", "用一句话问，或者把文件拖进来。数和判断都由程序算好，不会替你改店铺里的任何东西。");
     part("turns").innerHTML = chat ? chat.turns.map((t) => turnHTML(t, chat)).join("") : "";
     part("rest").innerHTML = chat ? "" : `<section class="card chat-today">
       ${answerHTML(home.opening, {}, home.opening.date)}</section>${pastHTML(home)}`;
@@ -256,7 +305,16 @@ export async function mount(el, ctx) {
     const ask = next ? next.ask : drop.ask;
     drop = ask ? { ...drop, ask } : null;
     part("file").innerHTML = drop ? questionHTML(drop.ask) : "";
-    if (next && !next.ask) { show(next); return; }
+    if (next && !next.ask) {
+      show(next);
+      // The work may be about what just came in. Photos only show when their product is read again.
+      const { pictures } = works;
+      const got = chat.turns[chat.turns.length - 1].answer.topics.some((t) => t.topic === "pictures");
+      const open = Object.values(works).find((card) => card.el.isConnected);
+      if (got && pictures && !pictures.unsaved()) pictures.open(pictures.product());
+      else if (open) open.refresh();
+      return;
+    }
     if (drop) part("file").scrollIntoView({ block: "nearest" });
     if (!next) page.querySelector(".acq-msg").scrollIntoView({ block: "nearest" });
   }
@@ -277,6 +335,31 @@ export async function mount(el, ctx) {
     upload();
   }
 
+  // Opens a piece of work under the last answer. Its card stays in memory when it is folded away.
+  async function openWork(w) {
+    if (opening) return;
+    opening = true;
+    say("");
+    try {
+      const first = !works[w.kind];
+      if (first) works[w.kind] = await CARDS[w.kind](w);
+      if (!page.isConnected) return;
+      const card = works[w.kind];
+      part("work").innerHTML = `<div class="chat-work-top"><button type="button" class="ghost-btn" data-close>收起，回到聊天</button></div>
+        <div data-card></div>`;
+      part("work").lastElementChild.append(card.el);
+      const other = !first && w.product_id && card.product && card.product() !== w.product_id;
+      if (other && (!card.unsaved() || window.confirm(LOSE))) await card.open(w.product_id);
+      else await card.refresh();
+      if (page.isConnected) part("work").scrollIntoView({ block: "start" });
+    } catch (e) {
+      if (isAuthError(e)) requestLogin();
+      if (page.isConnected) say(e);
+    } finally {
+      opening = false;
+    }
+  }
+
   const load = async () => {
     try {
       [home, chat] = await Promise.all([api.getChatHome(), first ? api.getChat(first) : null]);
@@ -288,17 +371,28 @@ export async function mount(el, ctx) {
     if (!page.isConnected) return;
     const both = [boxHTML(home), readyHTML(home)];     // without a key the box waits
     part("ask").innerHTML = (home.key.ready ? both : both.reverse()).join("");
+    if (unsent.who === me()) text().value = unsent.text;
     draw();
     watch();
     if (chat) page.querySelector(".chat-turn:last-child").scrollIntoView({ block: "start" });
   };
 
+  // The cards of a piece of work have forms, buttons and files of their own. The path of the
+  // event still knows the card when the card has already redrawn itself.
+  const mine = (e) => !e.composedPath().some((n) => n.dataset && "card" in n.dataset);
+
   page.addEventListener("submit", async (e) => {
+    if (!mine(e)) return;
     e.preventDefault();
     const question = text().value.trim();
     if (!question || busy || (chat && chat.writing)) return;
     const next = await send(() => api.askChat(question, chat && chat.id));
+    if (next) unsent.text = "";
     if (next && page.isConnected) { text().value = ""; show(next); }
+  });
+
+  page.addEventListener("input", (e) => {
+    if (e.target.id === "chatText") Object.assign(unsent, { who: me(), text: e.target.value });
   });
 
   // Enter sends, Shift+Enter starts a line; Enter that only picks a Chinese word does neither.
@@ -310,10 +404,16 @@ export async function mount(el, ctx) {
 
   page.addEventListener("click", async (e) => {
     const button = e.target.closest("button");
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || !mine(e)) return;
     const asked = button.closest(".chat-ask");
     if ("pick" in button.dataset) {
-      page.querySelector('input[type="file"]').click();
+      page.querySelector('.chat-upload input').click();
+    } else if (button.dataset.work) {
+      openWork(JSON.parse(button.dataset.work));
+    } else if ("close" in button.dataset) {
+      part("work").replaceChildren();
+      const last = page.querySelector(".chat-turn:last-child");
+      if (last) last.scrollIntoView({ block: "start" });
     } else if ("cancel" in button.dataset) {
       drop = null;
       part("file").innerHTML = "";
@@ -344,7 +444,7 @@ export async function mount(el, ctx) {
   });
 
   page.addEventListener("change", (e) => {
-    if (e.target.type !== "file") return;
+    if (e.target.type !== "file" || !mine(e)) return;
     const files = [...e.target.files];
     e.target.value = "";              // the same file can be chosen again after a fix
     take(files);

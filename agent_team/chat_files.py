@@ -6,13 +6,15 @@ and says what it held and what that changed. No model takes part, no key is need
 leaves the install. The files are read in memory; only their rows are kept.
 
   recognise   the product cost sheet, Amazon's ad, traffic and search query reports and TikTok
-              Shop's affiliate orders are read here. A file for another page is named and that
-              page is linked; it is not read. Anything else is refused.
+              Shop's affiliate orders are read here; finance exports, photos and the files of
+              发现新品 by chat_work. Buyers' reviews are named and their page is linked. Anything
+              else is refused.
   ask         what a file does not say (its currency, its dates, its product) only the seller
               knows, and a cost sheet that would change saved figures shows them first. One
               question at a time. Nothing is stored before the last answer: the page keeps the
               files and sends them again with the answers.
-  store       all files of one drop, or none of them.
+  store       all reports and the cost sheet of one drop, or none of them. Then the steps of
+              chat_work, each on its own: what one of them refuses is said in the answer.
   compare     the reports of chat_facts before and after.
 """
 import hashlib
@@ -20,11 +22,12 @@ import os
 
 from sqlalchemy.exc import IntegrityError
 
-from . import (acq_actions, acq_costs, acq_imports, acq_listing, chat_facts, disc_ideas,
-               disc_market, disc_trends, file_pickup)
+from . import (acq_actions, acq_costs, acq_imports, acq_listing, chat_facts, chat_work,
+               disc_ideas, disc_market, disc_trends, file_pickup)
 from .acq_costs import ProductError
 from .acq_imports import (AMAZON, ORDERS, SOURCE_ADS, SOURCE_PRODUCTS, SOURCE_QUERIES, TIKTOK,
                           TRAFFIC)
+from .chat_work import FINANCE, NICHE, PHOTO, RISING, TREND, YES, Question
 from .db import session_scope
 
 FILE = "file"                           # the kind of answer
@@ -37,47 +40,39 @@ FEEDS = {COSTS: ("costs", "ads", "buyers", "creators"), SOURCE_ADS: ("ads",),
          ORDERS: ("creators",)}
 PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".heic")
 PEEK = 60                               # lines that tell what a file is
-YES = "yes"
-
-
-class Question(Exception):
-    """Something only the seller can say. `data` is what the page shows; `key` names it in the
-    answers the page sends back."""
-
-    def __init__(self, key, text, options=(), *, lines=(), dates=False):
-        self.data = {"key": key, "text": text, "lines": list(lines), "dates": dates,
-                     "options": [{"value": v, "label": label} for v, label in options]}
-        super().__init__(text)
 
 
 # ---------------------------------------------------------------------------
 # What a file is
 # ---------------------------------------------------------------------------
 def _recognise(company_id, name, raw):
-    """(kind, None) of a file that is read here, or (None, (place, what it is))."""
+    """What a file is, as {kind} and what its reader needs. {elsewhere: (topic, what it is)}
+    for one that another page reads. Raises ProductError for anything else."""
     ext = os.path.splitext(name)[1].lower()
     if ext in PICTURES:
-        return None, ("pictures", "图片")
+        return {"kind": PHOTO}
     if ext not in file_pickup.EXTENSIONS:
-        raise ProductError("聊天里只能读 Excel 或 CSV 表格。")
+        raise ProductError("聊天里只能读 Excel 或 CSV 表格，和商品照片。")
     lines = [] if ext == ".xls" else acq_costs.read_rows(raw, name, PEEK)
     kind = acq_imports.recognise(lines) or (COSTS if acq_costs.recognise(lines) else None)
     if kind:
-        return kind, None
+        return {"kind": kind}
     if disc_market.recognise(lines):
-        return None, ("ideas", "Amazon 市场检查的文件")
-    finance = file_pickup.recognise(company_id, name, raw)
-    if finance:
-        return None, ("finance", finance)
+        return {"kind": NICHE}
+    found = file_pickup.inspect(company_id, name, raw)
+    words = file_pickup.in_words(company_id, found)
+    if words:
+        return {"kind": FINANCE, "found": found, "words": words}
     if disc_trends.recognise(lines, name):
-        return None, ("ideas", "Google Trends 的需求走势")
+        return {"kind": TREND}
     if disc_ideas.recognise(lines):
-        return None, ("ideas", "Google Trends 的热门搜索")
+        return {"kind": RISING}
     if acq_listing.recognise(lines):
-        return None, ("titles", "买家评论")
+        return {"elsewhere": ("titles", "买家评论")}
     if ext == ".xls":
         raise ProductError("这是旧版 Excel 文件，请另存为 .xlsx 再传。")
-    raise ProductError("认不出这份文件。聊天里可以读：" + "、".join(LABELS.values()) + "。")
+    raise ProductError("认不出这份文件。聊天里可以读：" + "、".join(
+        [*LABELS.values(), *chat_work.LABELS.values()]) + "。")
 
 
 # ---------------------------------------------------------------------------
@@ -186,9 +181,9 @@ def _store(session, company_id, files, answers, rules):
 
 
 def _sorted_out(company_id, uploads):
-    """(files to read here, files for other pages). Raises ProductError when one is neither."""
+    """(files to read, files that are not). Raises ProductError when one is neither."""
     files, others, problems, seen = [], [], [], {}
-    places = chat_facts.pack()["places"]
+    topics = chat_facts.pack()["topics"]
     for at, (name, raw, saved_on) in enumerate(uploads):
         digest = hashlib.sha256(raw).hexdigest()
         if digest in seen:
@@ -197,17 +192,17 @@ def _sorted_out(company_id, uploads):
             continue
         seen[digest] = name
         try:
-            kind, elsewhere = _recognise(company_id, name, raw)
+            what = _recognise(company_id, name, raw)
         except ProductError as e:
             problems += [f"{name}：{m}" for m in e.messages]
             continue
-        if kind:
-            files.append({"at": at, "kind": kind, "name": name, "raw": raw, "saved_on": saved_on})
+        if "kind" in what:
+            files.append({"at": at, "name": name, "raw": raw, "saved_on": saved_on, **what})
         else:
-            place, what = elsewhere
-            href, label = places[place][:2]
-            others.append({"name": name, "text": f"这是{what}，聊天里还不能处理，所以没有读。",
-                           "link": {"href": href, "label": f"去「{label}」"}})
+            topic, words = what["elsewhere"]
+            href, label = topics[topic]["link"]
+            others.append({"name": name, "text": f"这是{words}，要在它的页面里上传，所以没有读。",
+                           "link": {"href": href, "label": label}})
     sheets = [f["name"] for f in files if f["kind"] == COSTS]
     if len(sheets) > 1:
         problems.append(f"一次只能传一份产品成本表，现在有 {len(sheets)} 份：{'、'.join(sheets)}。")
@@ -216,12 +211,27 @@ def _sorted_out(company_id, uploads):
     return files, others
 
 
-def take(company_id, uploads, answers):
+def _reports(company_id, topics):
+    return {t: chat_facts.look(company_id, t) for t in topics}
+
+
+def _worked(step):
+    """(the page's line about one step, what it refused, the thing it was about)."""
+    try:
+        got = step.run()
+    except ProductError as e:
+        return None, [("、".join(step.names), f"没有保存。{''.join(e.messages)}")], ""
+    line = {"label": step.label, "names": step.names, "text": got["text"], "link": got["link"]}
+    return line if got["text"] else None, got["refused"], got["about"]
+
+
+def take(company_id, uploads, answers, account_id=None):
     """Read `uploads`, [(name, bytes, the day it was saved or None)], and store them. `answers`
     are the seller's own to earlier questions. Returns the answer for the chat; raises Question
     or ProductError, and then nothing was stored."""
     rules = chat_facts.pack()
-    files, others = _sorted_out(company_id, uploads)
+    everything, others = _sorted_out(company_id, uploads)
+    files = [f for f in everything if f["kind"] in LABELS]
     problems, asking = [], None
     for f in files:
         try:
@@ -237,22 +247,36 @@ def take(company_id, uploads, answers):
             [f"还有 {len(problems) - most} 处问题没有列出。"] if len(problems) > most else []))
     if asking:
         raise _ask(company_id, *asking, files, answers)
+    steps, waiting = chat_work.prepare(company_id, account_id, [
+        f for f in everything if f["kind"] not in LABELS], answers)
+    others += waiting
 
     kinds = [f["kind"] for f in files]
     main = list(dict.fromkeys(FEEDS[k][0] for k in kinds))
-    moved = list(dict.fromkeys([*main, *(t for k in kinds for t in FEEDS[k])]))
-    before = {t: chat_facts.look(company_id, t) for t in moved}
-    try:
-        with session_scope() as session:
-            held = _store(session, company_id, files, answers, rules)
-    except IntegrityError as e:
-        raise ProductError("另一份报告正在保存，请稍后再上传。", 409) from e
-    after = {t: chat_facts.look(company_id, t) for t in moved}
-    changes = []
+    moved = list(dict.fromkeys([*main, *(t for k in kinds for t in FEEDS[k]),
+                                *(s.topic for s in steps if s.compared)]))
+    before = _reports(company_id, moved)
+    held = []
+    if files:
+        try:
+            with session_scope() as session:
+                held = _store(session, company_id, files, answers, rules)
+        except IntegrityError as e:
+            raise ProductError("另一份报告正在保存，请稍后再上传。", 409) from e
+    shown = {(t, ""): None for t in main}                       # (topic, the thing it is about)
+    for step in steps:
+        line, refused, about = _worked(step)
+        others += [{"name": name, "text": text, "link": None} for name, text in refused]
+        if line:
+            held.append(line)
+            shown[step.topic, about] = None
+    after, changes = _reports(company_id, moved), []
+    named = {t for t, _about in shown}
     for t in moved:
-        lines = chat_facts.changes(before[t], after[t], notes=t not in main)
-        if lines or (t in main and before[t]["found"]):
+        lines = chat_facts.changes(before[t], after[t], notes=t not in named)
+        if lines or (t in named and before[t]["found"]):
             changes.append(f"{after[t]['title']}：{''.join(lines) or '没有变化。'}")
     return {"kind": FILE, "said": None, "note": "", "read": held, "others": others,
-            "changes": changes,
-            "topics": [chat_facts.short(after[t], rules["rules"]["shown"]) for t in main]}
+            "changes": changes, "topics": [chat_facts.short(
+                chat_facts.look(company_id, t, about) if about or t not in after else after[t],
+                rules["rules"]["shown"]) for t, about in shown]}

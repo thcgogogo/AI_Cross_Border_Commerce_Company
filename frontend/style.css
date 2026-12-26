@@ -953,7 +953,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
    cannot reveal closed <details> content.)
    =========================================================================== */
 @media print {
-  .topbar, .footer, .nav-sheet, .sheet-backdrop,
+  .topbar, .footer, .nav-sheet, .sheet-backdrop, .back-to-chat,
   .report-toc, .report-actions, .forward-hint, .fb-bar, .confirm-banner,
   .brandbar-dl, .bsheet, .bsheet-backdrop { display: none !important; }
   body { background: #fff; }
@@ -1629,6 +1629,14 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .chat-wait { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted); }
 .chat-ready { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .chat-ready p { flex-basis: 100%; margin: 0; }
+.chat-ready [role="group"] { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.chat-work-row { margin-top: 12px; }
+.chat-work-row .ghost-btn, .chat-work-top .ghost-btn { width: auto; padding: 8px 16px; }
+.chat-work-top { margin-bottom: 12px; }
+.chat [data-part="file"], .chat [data-part="work"], .chat .acq-msg { scroll-margin-top: 90px; }
+.chat [data-part="work"]:not(:empty) { margin-bottom: 26px; }
+.chat [data-card] .acq-ideas { margin-top: 18px; }
+.back-to-chat { max-width: 1080px; margin: 0 auto; padding: 16px 24px 0; font-size: 14px; font-weight: 600; }
 .chat-box { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; }
 .chat-box textarea { resize: vertical; line-height: 1.5; }
 .chat-box .run-btn { width: auto; margin: 0; padding: 12px 24px; }
