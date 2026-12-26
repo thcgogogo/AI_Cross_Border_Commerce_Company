@@ -1051,6 +1051,7 @@ ACQ_DRAFT_USED = "used"            # the seller put it on the platform
 ACQ_LISTING = "listing"            # a kind of draft, and of action when it goes live
 ACQ_FACTS = "facts"                # a kind of draft: what messages about a product may say
 ACQ_PICTURES = "pictures"          # the same: a product's photos and what the seller said about them
+ACQ_VIDEOS = "videos"              # the same: a product's clips and the videos made for each store
 ACQ_PRODUCT = "product"            # the same: a product added on 商品素材, not in the 产品成本表
 ACQ_CHAT = "chat"                  # the same: one question of 聊天 with its answer (chat.py)
 ACQ_ACTION_OPEN = "open"

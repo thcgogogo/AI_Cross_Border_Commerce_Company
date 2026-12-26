@@ -214,9 +214,8 @@ def _suggested(company_id, image, alpha, rules):
 # ---------------------------------------------------------------------------
 # The stored row
 # ---------------------------------------------------------------------------
-def _rows(session, company_id, platform, product_id=None):
-    found = session.query(AcqDraft).filter_by(company_id=company_id, platform=platform,
-                                              kind=ACQ_PICTURES)
+def _rows(session, company_id, platform, product_id=None, kind=ACQ_PICTURES):
+    found = session.query(AcqDraft).filter_by(company_id=company_id, platform=platform, kind=kind)
     if product_id is not None:
         found = found.filter_by(product_id=product_id)
     return found.order_by(AcqDraft.id)      # two first uploads at once: the older row counts
@@ -258,9 +257,10 @@ def _photos(row):
         return []
 
 
-def _load(company_id, platform, product_id):
+def _load(company_id, platform, product_id, kind=ACQ_PICTURES, empty=_empty):
     with session_scope() as session:
-        return _content(_rows(session, company_id, platform, product_id).first())
+        row = _rows(session, company_id, platform, product_id, kind).first()
+        return _content(row) if row else empty()
 
 
 def _photo(content, photo_id):
@@ -270,16 +270,16 @@ def _photo(content, photo_id):
     return photo
 
 
-def _change(company_id, platform, product_id, change):
+def _change(company_id, platform, product_id, change, kind=ACQ_PICTURES, empty=_empty):
     """Apply `change(content)` to the stored row and return what it returns. When another request
     was faster, it is applied again to the new content."""
     for _try in range(TRIES):
         with session_scope() as session:
-            row = _rows(session, company_id, platform, product_id).first()
+            row = _rows(session, company_id, platform, product_id, kind).first()
             if row is None:
                 session.add(AcqDraft(company_id=company_id, platform=platform,
-                                     product_id=product_id, kind=ACQ_PICTURES,
-                                     state=ACQ_DRAFT_SAVED, facts_json=acq_drafts.write(_empty())))
+                                     product_id=product_id, kind=kind,
+                                     state=ACQ_DRAFT_SAVED, facts_json=acq_drafts.write(empty())))
                 continue
             draft_id, before = row.id, row.facts_json
             content = _content(row)
@@ -505,13 +505,19 @@ def _known(company_id, platform, product_id):
         return (content or {}).get("facts") or [], []
 
 
-def _judged(company_id, platform, product_id, content, data):
-    """(the lines of text with what is wrong with each, the facts known from elsewhere)."""
+def facts_of(company_id, platform, product_id, content):
+    """(every fact a line of text may rest on, other brands, the facts known from elsewhere)."""
     known, others = _known(company_id, platform, product_id)
-    details, words_pack = content["details"], acq_listing.pack()
+    details = content["details"]
     sizes = [engine.inches_and_cm(details[k], details["unit"])
              for k in ("height", "width", "depth") if details[k]]
-    facts = [*known, *content["facts"], *sizes]
+    return [*known, *content["facts"], *sizes], others, known
+
+
+def _judged(company_id, platform, product_id, content, data):
+    """(the lines of text with what is wrong with each, the facts known from elsewhere)."""
+    facts, others, known = facts_of(company_id, platform, product_id, content)
+    words_pack = acq_listing.pack()
     return [{**line, "problems": engine.text_problems(line["text"], facts, others, data,
                                                       words_pack)}
             for line in content["texts"]], known
@@ -608,7 +614,8 @@ def _set(company_id, platform, product_id, store):
                                 _asin(platform, product_id))["pictures"], data
 
 
-def _draw(company_id, content, picture, data, longest=None):
+def draw(company_id, content, picture, data, longest=None):
+    """One finished picture of a set, as RGB."""
     photo = _photo(content, picture["photo"])
     image, alpha = _parts(_open(company_id, photo["file"]))
     outline, solid = photo["outline"], None
@@ -619,8 +626,11 @@ def _draw(company_id, content, picture, data, longest=None):
         white = Image.new("RGB", image.size, (255, 255, 255))
         white.paste(image, (0, 0), alpha)
         image = white
-    return engine.save(engine.render(picture, image, solid, content["details"], photo["crop"],
-                                     data, longest), data["rules"])
+    return engine.render(picture, image, solid, content["details"], photo["crop"], data, longest)
+
+
+def _draw(company_id, content, picture, data, longest=None):
+    return engine.save(draw(company_id, content, picture, data, longest), data["rules"])
 
 
 def picture(company_id, platform, product_id, store, at, full=False):

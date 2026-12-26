@@ -8,9 +8,9 @@ part of the 产品成本表 and never counts there, and it needs no ID as long a
 yet: it then has a stand-in (`no_id`) until the seller types the real one.
 
 One product added here is one `acq_drafts` row of kind `product`, with its name in `facts_json`. The
-work itself is in acq_listing.py (Listing 改进, Amazon) and acq_pictures.py (商品图片), which keep
-their rows under the same platform and product ID. A product that is in both lists is shown once,
-as the 产品成本表 has it.
+work itself is in acq_listing.py (Listing 改进, Amazon), acq_pictures.py (商品图片) and acq_videos.py
+(商品视频), which keep their rows under the same platform and product ID. A product that is in both
+lists is shown once, as the 产品成本表 has it.
 """
 import uuid
 from datetime import datetime
@@ -20,11 +20,11 @@ from .acq_costs import ProductError
 from .acq_imports import AMAZON
 from .db import session_scope
 from .models import (ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING, ACQ_LISTING, ACQ_PICTURES,
-                     ACQ_PRODUCT, AcqDraft)
+                     ACQ_PRODUCT, ACQ_VIDEOS, AcqDraft)
 
 STAND_IN = "NEW-"           # no store has an ID like this: ASINs have no dash, TikTok IDs no letters
 CURRENCY = "USD"            # of a product added here: the text rules are those of Amazon's US site
-KINDS = (ACQ_PRODUCT, ACQ_LISTING, ACQ_PICTURES)
+KINDS = (ACQ_PRODUCT, ACQ_LISTING, ACQ_PICTURES, ACQ_VIDEOS)
 MISSING = "没有这个商品，请刷新页面。"
 
 
@@ -130,14 +130,15 @@ def edit(company_id, platform, product_id, data):
 
 
 def remove(company_id, platform, product_id):
-    """Forget a product added here, with its text, its reviews and its photos."""
-    from . import acq_listing, acq_pictures                         # they read the list above
+    """Forget a product added here, with its text, its reviews, its photos and its videos."""
+    from . import acq_listing, acq_pictures, acq_videos             # they read the list above
     with session_scope() as session:
         if product_id in acq_costs.listed_ids(session, company_id, platform):
             raise ProductError("这个商品在「获客」的产品成本表里，请到那里删除。", 409)
         if not _rows(session, company_id, platform, product_id).count():
             raise ProductError(MISSING, 404)
     acq_pictures.delete(company_id, platform, product_id)
+    acq_videos.delete(company_id, platform, product_id)
     if platform == AMAZON:
         acq_listing.delete(company_id, product_id)
     with session_scope() as session:

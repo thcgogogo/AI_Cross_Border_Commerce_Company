@@ -67,6 +67,12 @@ topics:
     ask: 哪些商品还没有图片？
     about: 每个商品有多少张照片，每个平台能做出多少张图片。卖家要做商品图片时也看它。
     link: [/studio/pictures, 打开「商品图片」]
+  videos:
+    title: 商品视频
+    group: 做事情
+    ask: 哪些商品可以做视频？
+    about: 每个商品的照片和手机视频够不够给 Amazon、TikTok Shop、Shopify 各做一段商品视频，哪些已经做好。卖家要做商品视频时也看它。
+    link: [/studio/videos, 打开「商品视频」]
   messages:
     title: 达人消息和样品
     group: 做事情
@@ -104,6 +110,7 @@ pages:
   - [/acquisition/discover, 发现新品, 找点子、判断新品能不能卖]
   - [/studio/listing, Listing 改进, 标题和五点描述]
   - [/studio/pictures, 商品图片, 各平台要的图片]
+  - [/studio/videos, 商品视频, 各平台的商品视频]
   - [/cross-border, 跨境财务, 对账、应收、发票、退税、现金]
   - [/agents, 经营报告, 用表格生成周报、定时发送]
   - [/markets, 市场情报, 政策和市场新闻]

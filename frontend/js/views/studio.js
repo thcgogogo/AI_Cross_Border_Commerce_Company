@@ -2,19 +2,22 @@
 // studio.js — 商品素材 (/studio): writing a product's listing text and making its pictures.
 //
 // A section of its own. The products of the 产品成本表 are in its list from the start; others are
-// added here, with a name and no costs, also before they are in the store. Two cards do the
-// work: Listing 改进 (studio_listing.js, Amazon) and 商品图片 (studio_pictures.js). Both stay in
-// memory while the seller changes tabs, so typed text is never lost.
+// added here, with a name and no costs, also before they are in the store. Three cards do the
+// work: Listing 改进 (studio_listing.js, Amazon), 商品图片 (studio_pictures.js) and 商品视频
+// (studio_videos.js). They stay in memory while the seller changes tabs, so typed text is never lost.
 // ===========================================================================
 import * as api from "../api.js";
 import { esc, pageHead, skeletonCard, tabsHTML } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { listingCard } from "./studio_listing.js";
 import { picturesCard } from "./studio_pictures.js";
+import { videosCard } from "./studio_videos.js";
 
 const LISTING = "listing";
 const PICTURES = "pictures";
-const TABS = [{ key: LISTING, label: "Listing 改进" }, { key: PICTURES, label: "商品图片" }];
+const VIDEOS = "videos";
+const TABS = [{ key: LISTING, label: "Listing 改进" }, { key: PICTURES, label: "商品图片" },
+  { key: VIDEOS, label: "商品视频" }];
 const AMAZON = "amazon";            // the only platform with rules for the text
 
 // `p` is the product to change; without one the form adds a product.
@@ -59,20 +62,20 @@ function productsHTML(data) {
 
 // ---------------------------------------------------------------------------
 export async function mount(el, ctx) {
-  let tab = ctx.params.tab === PICTURES ? PICTURES : LISTING;
+  let tab = TABS.some((t) => t.key === ctx.params.tab) ? ctx.params.tab : LISTING;
   let data = null;
   const wanted = new URLSearchParams(location.search).get("product");
   const cards = {};
 
   el.innerHTML = `<div class="page acq">
-    ${pageHead("商品素材", "给商品写标题和五点描述，用你自己拍的照片做整套图片。你检查以后，自己复制或上传到店铺。")}
+    ${pageHead("商品素材", "给商品写标题和五点描述，用你自己拍的照片做整套图片和视频。你检查以后，自己复制或上传到店铺。")}
     <section class="card" id="stProducts" hidden></section>
     <div id="stTabs"></div><div id="stBody">${skeletonCard()}</div></div>`;
   const list = el.querySelector("#stProducts");
   const tabs = el.querySelector("#stTabs");
   const body = el.querySelector("#stBody");
 
-  const has = (key, id) => data.products.some((p) => (key === PICTURES || p.platform === AMAZON)
+  const has = (key, id) => data.products.some((p) => (key !== LISTING || p.platform === AMAZON)
     && (id === undefined || p.product_id === id));
 
   // Shows the tab. `id` is a product to open in it, unless that would lose typed text.
@@ -86,7 +89,8 @@ export async function mount(el, ctx) {
     const first = !cards[tab];
     if (first) {
       cards[tab] = tab === LISTING ? listingCard({ product: id })
-        : picturesCard({ product: id, platforms: data.platforms });
+        : tab === PICTURES ? picturesCard({ product: id, platforms: data.platforms })
+          : videosCard({ product: id, platforms: data.platforms });
     }
     const card = cards[tab];
     if (!card.el.isConnected) body.replaceChildren(card.el);
@@ -171,7 +175,7 @@ export async function mount(el, ctx) {
       row.querySelector(p.no_id ? "[name=product_id]" : "[name=name]").focus();
     } else if (button.dataset.do === "cancel") {
       button.closest("li").outerHTML = rowHTML(p, data);
-    } else if (window.confirm(`删除「${p.name}」？它的文案、商品事实、评论和照片会一起删除，不能恢复。`)) {
+    } else if (window.confirm(`删除「${p.name}」？它的文案、商品事实、评论、照片和视频会一起删除，不能恢复。`)) {
       change(button, () => api.deleteStudioProduct(p), "list", `已删除「${p.name}」。`, p.product_id);
     }
   });

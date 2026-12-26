@@ -24,7 +24,7 @@ One topic:
 import re
 from decimal import Decimal
 
-from . import (acq_actions, acq_costs, acq_listing, acq_outreach, acq_pictures,
+from . import (acq_actions, acq_costs, acq_listing, acq_outreach, acq_pictures, acq_videos, config,
                crossborder_orchestrator, disc_candidates, file_pickup, metrics_store,
                operator_items, operator_today)
 from . import acq_amazon_engine as ads_engine
@@ -35,7 +35,8 @@ from .models import (ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_
 
 PACK = "chat"
 DOWN, UP = "down", "up"
-LISTING, PICTURES, OUTREACH, IDEAS = "listing", "pictures", "outreach", "ideas"    # kinds of work
+LISTING, PICTURES, VIDEOS = "listing", "pictures", "videos"         # kinds of work
+OUTREACH, IDEAS = "outreach", "ideas"
 MAX_NAME = 80
 COST_WORDS = {acq_costs.STATE_LOSS: "亏钱", acq_costs.STATE_NO_ROOM: "利润不够",
               acq_costs.STATE_MISSING: "缺成本", acq_costs.STATE_OK: "可以投广告"}
@@ -510,6 +511,44 @@ def _pictures(company_id, about):
                    "每个商品都有照片了。", rows, item, count=bare, basis=basis)
 
 
+def _videos(company_id, about):
+    rows = [{**p, "platform": key, "label": one["label"]}
+            for key, one in acq_costs.platform_packs().items()
+            for p in acq_videos.overview(company_id, key)["products"]]
+    if not rows:
+        return _report("videos", "还没有商品，所以没有可以做的视频。", found=False,
+                       notes=["请先在「商品素材」里添加商品，还没上架的也可以。"])
+
+    def item(p):
+        figures, why, verdict = [], "先在「商品图片」里上传照片，或者点按钮加手机视频。", "还没有照片"
+        if p["photos"] or p["clips"]:
+            page = acq_videos.payload(company_id, p["platform"], p["product_id"])
+            stores = page["stores"]
+            figures = [_figure(s["label"], "正在做" if s["video"]["state"] == "making" else
+                               "要重新做" if s["video"].get("old") else
+                               "做好了" if s["video"].get("made") else
+                               "素材不够" if s["why"] else "可以做") for s in stores]
+            verdict = "有视频" if p["videos"] else "素材不够" if all(s["why"] for s in stores) \
+                else "可以做视频"
+            why = next((s["why"] for s in stores if s["why"]), "")
+        return _item(p["name"], verdict, figures=figures, why=why,
+                     where=f"{p['label']} · {p['product_id']}",
+                     work=_work(VIDEOS, "做商品视频", p["product_id"], p["platform"]))
+
+    # Those with photos and no video first: there a click is enough.
+    rows.sort(key=lambda p: (bool(p["videos"]), not (p["photos"] or p["clips"])))
+    ready = sum(bool(p["photos"] or p["clips"]) and not p["videos"] for p in rows)
+    done, basis = sum(bool(p["videos"]) for p in rows), [f"商品素材：{len(rows)} 个商品"]
+    notes = [] if config.video_tools() else ["这台服务器还没有安装做视频的工具，「商品视频」页面上写了怎么装。"]
+    if about:
+        found = _search(rows, about, lambda p: (p["name"], p["product_id"]), lambda p: (p["label"],))
+        return _named("videos", about, "商品", found, item, sum(not p["videos"] for p in found),
+                      notes, basis)
+    return _report("videos", f"{done} 个商品有视频，{ready} 个有素材但还没有视频。" if ready else
+                   f"{done} 个商品有视频，其他商品还没有照片。" if done < len(rows) else
+                   "每个商品都有视频了。", rows, item, count=ready, notes=notes, basis=basis)
+
+
 def _messages(company_id, about):
     page = acq_outreach.payload(company_id)
     everyone = page["today"] + page["waiting"] + page["over"]
@@ -708,7 +747,7 @@ def _today(company_id, _about):
 
 
 TOPICS = {"today": _today, "ads": _ads, "buyers": _buyers, "creators": _creators, "costs": _costs,
-          "titles": _titles, "pictures": _pictures, "messages": _messages,
+          "titles": _titles, "pictures": _pictures, "videos": _videos, "messages": _messages,
           "finance": _finance_checks, "ideas": _ideas}
 
 

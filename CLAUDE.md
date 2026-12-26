@@ -33,9 +33,9 @@ Five surfaces, all sign-in required. The first is the front page, the others are
   广告上限, Amazon 流失诊断 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
   Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; all six steps are built.
 
-- **商品素材** (`/studio`) — writing a product's listing text and making its pictures, one tab each:
-  **Listing 改进** (Amazon) and **商品图片** (Amazon, TikTok Shop, Shopify). A section of its own, not a
-  part of 获客, which only links to it (see "商品素材").
+- **商品素材** (`/studio`) — writing a product's listing text and making its pictures and videos, one tab
+  each: **Listing 改进** (Amazon), **商品图片** and **商品视频** (Amazon, TikTok Shop, Shopify). A section of
+  its own, not a part of 获客, which only links to it (see "商品素材").
 
 `/` is the landing page for visitors; a signed-in seller always starts at 聊天. There is **no menu**: a new page
 goes into `pages` in `chat.yaml` (全部页面 beside the chat), or nobody finds it. **设置** (`/settings`) is in the
@@ -410,9 +410,24 @@ each request; nothing is uploaded to a store. `studio_outline.js` is the outline
 away, erase, restore, draw around). Limits and store rules, each with its source, are in
 `product_pictures.yaml`; no seller's own product photo has been tried yet.
 
+**商品视频** (`/studio/videos`, `/api/studio/videos*`) puts one video per store together from the finished
+pictures of that store's set and the seller's own clips. No model, no network; ffmpeg runs on the server
+(`config.video_tools`, in the Dockerfile; without it the page still plans and says how to install it).
+`acq_videos_engine.py` is pure and runs nothing: `storyboard` (scenes, seconds, what is left out, or what
+is missing: Amazon wants a minute), `stage` / `frames` (a slow zoom that never enlarges a picture beyond
+its pixels), `caption`, the arguments for ffmpeg, `clip_facts` (what is refused: HDR, too long, too small)
+and `broken`, the last look at the finished file. A clip is always opened as MP4/MOV from this computer
+(`_IN`), because other formats can name addresses ffmpeg would visit. `acq_videos.py` keeps one
+`acq_drafts` row of kind `videos` per product (the storage helpers are those of `acq_pictures`), clips
+without sound, place and phone, and per store the last video with a `stamp` of what it showed, so the page
+can say that it is out of date. `begin` claims a store's video, `make` runs in a thread, one at a time per
+process; a run that a restart cut off can start again after `stuck_minutes`. TikTok Shop gets no captions,
+to be careful: its rule names pictures only. Rules are in `product_videos.yaml`. No real photo or phone
+clip of a seller has been tried, and no silent video has been uploaded to Amazon.
+
 ### 聊天
-`/chat` (`views/chat.js`, `/api/chat*`) answers ten topics: today, ads, buyers, creators, costs, and those
-with work behind them: titles, pictures, messages, finance, ideas. It is not Fusion and shares no table
+`/chat` (`views/chat.js`, `/api/chat*`) answers eleven topics: today, ads, buyers, creators, costs, and
+those with work behind them: titles, pictures, videos, messages, finance, ideas. It is not Fusion and shares no table
 with it. `chat_facts.py` is pure reading: `look(company_id, topic, about)` asks the engines of the pages and puts their answer into one shape (headline, items, figures written out
 as text, notes for what is missing or old, basis); it never judges anything itself. A **ready-made
 question** is that report as it is: no model, no key. A **typed one** goes to `chat_agent.py`: at most 4
@@ -490,7 +505,7 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理, 本周行动, 效果追踪);
-商品素材 (Listing 改进, 商品图片); 聊天 (the front page, ten topics, work buttons, report / finance / photo / new-product files, PDF);
+商品素材 (Listing 改进, 商品图片, 商品视频); 聊天 (the front page, eleven topics, work buttons, report / finance / photo / new-product files, PDF);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
 (own keys for 聊天 and the writers of 商品素材 and 获客). Planned (no code
 yet): Amazon

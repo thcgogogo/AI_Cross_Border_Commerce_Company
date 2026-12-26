@@ -9,6 +9,7 @@ picks it up automatically.
 """
 
 import os
+import shutil
 
 # ---------------------------------------------------------------------------
 # MODELS
@@ -330,6 +331,13 @@ def acq_message_rate_limit():
     """Per-account limit on drafting messages to creators (获客). One is a single short call,
     and a morning's list is longer than an hour's report runs."""
     return _env("ACQ_MESSAGE_RATE_LIMIT") or "120 per hour"
+
+
+def video_tools():
+    """(ffmpeg, ffprobe) for 商品视频, or None when they are not installed. FFMPEG_PATH and
+    FFPROBE_PATH name them where they are not on the search path."""
+    found = [shutil.which(_env(f"{name.upper()}_PATH") or name) for name in ("ffmpeg", "ffprobe")]
+    return tuple(found) if all(found) else None
 
 
 def acq_photo_rate_limit():

@@ -1,0 +1,79 @@
+# 商品视频: how a store video is put together from the finished pictures and the seller's own
+# clips, and what each store accepts. Pages were read on 2026-12-27. "Ours" marks a limit we chose.
+
+rules:
+  fps: 30                   # ours
+  picture_seconds: [3, 8]   # ours: shortest and longest time one picture is shown
+  zoom: 0.06                # ours: how much a picture grows or shrinks while it is shown
+  # The seller's clips
+  max_clips: 8              # ours, per product
+  max_clip_mb: 45           # ours: the server takes 50 MB per request
+  max_clip_seconds: 90      # ours
+  clip_seconds: 6           # ours: how much of a new clip is used until the seller says otherwise
+  min_side: 480             # ours: below this a clip is a blur at the size of the video
+  max_side: 4096            # ours: 4K
+  # The file
+  crf: 20                   # ours: quality of the H.264 encoder, 0 is lossless and 51 the worst
+  max_mbps: 8               # ours: plenty for 1080p
+  size_room: 0.9            # ours: share of a store's size limit to aim for
+  stuck_minutes: 20         # ours: a video that is not finished by then was interrupted
+
+stores:
+  amazon:
+    label: Amazon
+    # "MOV or MP4", at most 5 GB, "Up to 1080p", 16 x 9 or 9 x 16, "1-12 minutes". The account
+    # must be "active for more than three months". Softlines with "six or more images" do not
+    # show the video on a desktop. "Ensure clear audio recording" is a best practice; the page
+    # does not say that a silent video is refused.
+    source: https://sellercentral.amazon.com/help/hub/reference/external/GUZBYWTTVULY6C9Y?locale=en-US
+    shape: [1920, 1080]
+    shortest: 60
+    target: 62              # ours: a little more than the shortest
+    longest: 180            # ours, within Amazon's 12 minutes
+    max_mb: 5000
+    captions: true
+    notes:
+      - Amazon 要求账号开通满三个月才能上传视频。
+      - 服装鞋包类商品如果有六张或更多图片，电脑上的商品页不显示视频。
+      - 视频没有声音。Amazon 建议有清楚的声音，但没有写无声的视频会被拒绝。
+  tiktok:
+    label: TikTok Shop
+    # "up to 1 video for each product listing", "must not exceed 5MB". No length, shape or file
+    # type is given. The ban on added text names images only, not the video.
+    source: https://seller-us.tiktok.com/university/essay?knowledge_id=3196690250417921&lang=en
+    shape: [720, 1280]      # ours: sharper than 1080 x 1920 when the file has to stay under 5 MB
+    shortest: 9             # ours: two scenes
+    target: 20              # ours
+    longest: 30             # ours
+    max_mb: 5
+    captions: false         # ours, to be careful
+    notes:
+      - 每个商品只能放一个视频，最大 5 MB。
+      - TikTok Shop 只写了图片上不能加文字，没有提到视频。为了稳妥，这个视频也不加字幕。
+      - 视频没有声音。
+  shopify:
+    label: Shopify
+    # ".mp4, .mov, or .webm", "Up to 10 minutes", "Up to 1 GB", up to 4K. The theme must
+    # support videos.
+    source: https://help.shopify.com/en/manual/products/product-media/product-media-types
+    shape: [1080, 1920]
+    shortest: 9             # ours
+    target: 20              # ours
+    longest: 30             # ours
+    max_mb: 1000
+    captions: true
+    notes:
+      - 店铺的主题要支持视频才会显示。
+      - 视频没有声音。
+
+# Words that may not stand in a caption, beside those of 商品图片. Amazon: no "external website
+# links", no "promotional calls to action".
+caption_words:
+  不能写网址或联系方式: [www, http, https, link in bio, email us, whatsapp, instagram, facebook, youtube, tiktok]
+  不能催人下单: [buy now, order now, shop now, order today, buy today, add to cart, click, limited time, hurry]
+
+# How to install the video tool, for whoever runs the server.
+install:
+  - Mac：在终端里运行 brew install ffmpeg，然后重新启动程序。
+  - Docker：重新构建镜像（docker compose build），新的镜像里已经带了 ffmpeg。
+  - Linux：apt-get install ffmpeg，然后重新启动程序。
