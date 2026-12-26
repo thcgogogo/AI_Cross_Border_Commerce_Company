@@ -12,6 +12,10 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# ffmpeg makes the store videos of 商品视频 (/studio/videos). Everything else runs without it.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # Install deps FIRST (own layer) so code edits don't bust the pip cache.
 COPY requirements.txt ./
 RUN pip install -r requirements.txt

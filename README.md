@@ -160,11 +160,12 @@ brands or patents could stop it, past US recalls of similar products, whether pe
 still search for it when the stock arrives, and, from Amazon's own niche files, whether new
 sellers get anywhere with it and how big a first batch should be; then a small test sale that
 says when to stop, go on or buy more), 商品素材 (`/studio`, a section of its own: an Amazon listing
-with three titles to choose from, written only from facts the seller confirms, and a set of
-pictures for Amazon, TikTok Shop and Shopify made from the seller's own photos without any AI;
+with three titles to choose from, written only from facts the seller confirms, a set of
+pictures for Amazon, TikTok Shop and Shopify made from the seller's own photos without any AI,
+and a short video for each of these stores made from those pictures and the seller's own phone clips;
 a product needs no costs there, and no ASIN before it is on Amazon), a page where a seller
 enters, tests and removes their own model keys (`/settings`), 聊天 (`/chat`, the first page: one box to ask about
-today's work, ads, lost buyers, creators, costs, titles, pictures, creator messages, finance checks and
+today's work, ads, lost buyers, creators, costs, titles, pictures, videos, creator messages, finance checks and
 new product ideas; ready-made questions use no model, typed ones run on the seller's own key, and every
 figure in an answer is printed by the app, never by the model; a button under an answer opens the work
 inside the chat; report files, finance exports and photos can be dropped in, which the app reads itself;
@@ -244,6 +245,7 @@ your local `data/`.
 | Fusion says no model is available | No model key is set: add one to `.env`, then click 重新检测. |
 | Port 8000 busy | `PORT=8001 python app.py` |
 | `ModuleNotFoundError` | `source .venv/bin/activate` then `pip install -r requirements.txt`. |
+| 商品视频 says ffmpeg is missing | It is a free video tool: `brew install ffmpeg` on a Mac, `apt-get install ffmpeg` on Linux; the Docker image has it. Then restart the app. |
 | Scheduled job didn't fire | The app (or the scheduler container) must be running; check cron validity and that the timezone is Asia/Shanghai. |
 | Chinese PDF shows □□□ | Restore the bundled `assets/fonts/NotoSansSC-Regular.ttf`. |
 | Email not sending | Set the `SMTP_*` vars in `.env`; unset SMTP is skipped on purpose. |

@@ -25,6 +25,7 @@ import { ideasCard } from "./acquisition_ideas.js";
 import { outreachCard } from "./acquisition_outreach.js";
 import { listingCard } from "./studio_listing.js";
 import { picturesCard } from "./studio_pictures.js";
+import { videosCard } from "./studio_videos.js";
 
 const POLL_MS = 1500;
 const MAX_MB = 45;                    // of one drop; the server takes 50 MB with everything around
@@ -32,9 +33,9 @@ const FEW = 8;                        // more choices than this become a list
 const TONES = {
   "pill-error": ["停投", "查退款", "暂停", "访客减少", "转化下降", "丢了购买按钮", "缺货", "亏钱",
     "赚不到", "先别卖", "太挤", "需求在降", "突然爆发", "到货时已过季", "停"],
-  "pill-running": ["降价", "降佣金", "利润不够", "缺成本", "建议改", "有新文案", "还没有照片",
+  "pill-running": ["降价", "降佣金", "利润不够", "缺成本", "建议改", "有新文案", "还没有照片", "素材不够",
     "提醒一次", "问问样品", "要处理", "先办证", "试卖中", "继续"],
-  "pill-done": ["加价", "单独投放", "加大合作", "可以投广告", "已上线", "有照片", "没有要处理的",
+  "pill-done": ["加价", "单独投放", "加大合作", "可以投广告", "已上线", "有照片", "有视频", "可以做视频", "没有要处理的",
     "发邀请", "可以继续查", "可以试卖", "补货"],
 };
 const tone = (verdict) => Object.keys(TONES).find((k) => TONES[k].includes(verdict)) || "pill-idle";
@@ -72,6 +73,7 @@ function creatorMessages() {
 const CARDS = {
   listing: (w) => listingCard({ product: w.product_id }),
   pictures: async (w) => picturesCard({ product: w.product_id, platforms: (await api.getStudio()).platforms }),
+  videos: async (w) => videosCard({ product: w.product_id, platforms: (await api.getStudio()).platforms }),
   outreach: creatorMessages,
   ideas: newProducts,
 };

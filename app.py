@@ -56,6 +56,7 @@ from agent_team import (  # noqa: E402
     acq_listing,
     acq_outreach,
     acq_pictures,
+    acq_videos,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -394,6 +395,7 @@ def _validate_industry_packs_or_exit():
         acq_listing.validate_pack()
         acq_outreach.validate_pack()
         acq_pictures.validate_pack()
+        acq_videos.validate_pack()
         disc_candidates.validate_pack()
         disc_trends.validate_pack()
         disc_ideas.validate_pack()
@@ -4596,12 +4598,12 @@ def _picture_file(call, *args):
     return response
 
 
-def _picture_upload(field, label):
+def _picture_upload(field, label, most=config.MAX_UPLOAD_BYTES_PER_FILE):
     """(bytes, name) of the one file of a form, screened."""
     f = request.files.get(field)
     if not f or not f.filename:
         raise workflow_chassis.UploadError(f"请选择{label}。")
-    workflow_chassis.screen_uploads([(field, label, f)], config.MAX_UPLOAD_BYTES_PER_FILE)
+    workflow_chassis.screen_uploads([(field, label, f)], most)
     return f.read(), f.filename
 
 
@@ -4705,6 +4707,106 @@ def acquisition_picture_set():
     except acq_costs.ProductError as e:
         return _product_error(e)
     return send_file(packed, mimetype="application/zip", as_attachment=True, download_name=name)
+
+
+# ---------------------------------------------------------------------------
+# 商品视频 — one video per store, from the finished pictures and the seller's own clips. No model.
+# ---------------------------------------------------------------------------
+def _videos(platform, product_id, act=None, *args):
+    """Do one thing with a product's videos, then answer with its whole page."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        if act:
+            act(company_id, platform, product_id, *args)
+        return jsonify(acq_videos.payload(company_id, platform, product_id))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/studio/videos")
+def studio_video_products():
+    """The products of ?platform=, with how many photos, clips and videos each has."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        return jsonify(acq_videos.overview(company_id, request.args.get("platform", "")))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/studio/videos/product")
+def studio_videos():
+    """Everything about the videos of one product: ?platform=&product_id=."""
+    return _videos(*_picture_args())
+
+
+@app.route("/api/studio/videos/<platform>/<product_id>", methods=["DELETE"])
+def studio_videos_delete(platform, product_id):
+    """Forget a product's clips and videos. Its photos stay."""
+    return _videos(platform, product_id, acq_videos.delete)
+
+
+@app.route("/api/studio/videos/<platform>/<product_id>/clips", methods=["POST"])
+@limiter.limit(config.acq_photo_rate_limit, key_func=_run_rate_key)
+def studio_clips(platform, product_id):
+    """One clip as the file `clip`, or {clips: [{id, start, length, caption}]} for all of them in
+    their order."""
+    if not request.files:
+        return _videos(platform, product_id, acq_videos.save_clips, _json_dict())
+    try:
+        raw, name = _picture_upload("clip", "视频",
+                                    acq_videos.pack()["rules"]["max_clip_mb"] * 1024 * 1024)
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    return _videos(platform, product_id, acq_videos.add_clip, raw, name)
+
+
+@app.route("/api/studio/videos/<platform>/<product_id>/clips/<clip_id>", methods=["DELETE"])
+def studio_clip_delete(platform, product_id, clip_id):
+    return _videos(platform, product_id, acq_videos.delete_clip, clip_id)
+
+
+@app.route("/api/studio/videos/clip")
+def studio_clip_poster():
+    """The small picture of a clip (&clip_id=)."""
+    return _picture_file(acq_videos.poster, *_picture_args(), request.args.get("clip_id", ""))
+
+
+@app.route("/api/studio/videos/<platform>/<product_id>/make", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
+def studio_video_make(platform, product_id):
+    """{store}: make this store's video in the background. The page asks again until it is there."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        job = acq_videos.begin(company_id, platform, product_id,
+                               str(_json_dict().get("store") or ""))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    threading.Thread(target=acq_videos.make, kwargs=job, daemon=True).start()
+    return _videos(platform, product_id)
+
+
+@app.route("/api/studio/videos/file")
+def studio_video_file():
+    """A finished video (&store=), to watch or with &download=1 to keep. The seller uploads it by
+    hand; the app changes no listing."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        raw, name = acq_videos.video(company_id, *_picture_args(), request.args.get("store", ""))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    response = send_file(io.BytesIO(raw), mimetype="video/mp4", download_name=name,
+                         as_attachment=request.args.get("download") == "1", conditional=True)
+    response.headers["Cache-Control"] = "private, max-age=600"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.route("/api/acquisition/creators")

@@ -254,6 +254,20 @@ export async function getAcqPictureSet(p, store) {
   }
   return { blob: await res.blob(), name: `${p.product_id}-${store}.zip` };
 }
+// 商品视频. Every change returns the page of the product as it is afterwards.
+const studioVideos = (p, tail = "") =>
+  `/api/studio/videos/${encodeURIComponent(p.platform)}/${encodeURIComponent(p.product_id)}${tail}`;
+const studioVideosGet = (what, p, more = {}) =>
+  `/api/studio/videos/${what}?${new URLSearchParams({ platform: p.platform, product_id: p.product_id, ...more })}`;
+export const getStudioVideoProducts = (platform) => getJSON(`/api/studio/videos?platform=${encodeURIComponent(platform)}`);
+export const getStudioVideos = (p) => getJSON(studioVideosGet("product", p));
+export const deleteStudioVideos = (p) => delJSON(studioVideos(p));
+export const addStudioClip = (p, file) => postForm(studioVideos(p, "/clips"), oneFile("clip", file, file.name));
+export const saveStudioClips = (p, clips) => postJSON(studioVideos(p, "/clips"), { clips });
+export const deleteStudioClip = (p, id) => delJSON(studioVideos(p, `/clips/${encodeURIComponent(id)}`));
+export const makeStudioVideo = (p, store) => postJSON(studioVideos(p, "/make"), { store });
+export const studioClipURL = (p, id) => studioVideosGet("clip", p, { clip_id: id });
+export const studioVideoURL = (p, store, stamp) => studioVideosGet("file", p, { store, v: stamp });
 export const getAcqCreators = () => getJSON("/api/acquisition/creators");
 export const importAcqCreators = (formData) => postForm("/api/acquisition/creators", formData);
 export const clearAcqCreators = () => delJSON("/api/acquisition/creators");
