@@ -55,6 +55,7 @@ from agent_team import (  # noqa: E402
     acq_imports,
     acq_listing,
     acq_outreach,
+    acq_pictures,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -386,6 +387,7 @@ def _validate_industry_packs_or_exit():
         acq_actions.validate_packs()
         acq_listing.validate_pack()
         acq_outreach.validate_pack()
+        acq_pictures.validate_pack()
         disc_candidates.validate_pack()
         disc_trends.validate_pack()
         disc_ideas.validate_pack()
@@ -4311,6 +4313,154 @@ def acquisition_listing_live(product_id):
         return _listing_page(company_id, product_id)
     except acq_costs.ProductError as e:
         return _product_error(e)
+
+
+# ---------------------------------------------------------------------------
+# 商品图片 — sets of pictures for each store, made from the seller's own photos. No model.
+# ---------------------------------------------------------------------------
+def _pictures(platform, product_id, act=None, *args):
+    """Do one thing with a product's photos, then answer with its whole page."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        if act:
+            act(company_id, platform, product_id, *args)
+        return jsonify(acq_pictures.payload(company_id, platform, product_id))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+def _picture_args():
+    return request.args.get("platform", ""), request.args.get("product_id", "")
+
+
+def _picture_file(call, *args):
+    """call() gives (bytes, type or file name). Its address changes when the picture does."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        raw, kind = call(company_id, *args)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    response = Response(raw, mimetype=kind if "/" in kind else "image/jpeg")
+    response.headers["Cache-Control"] = "private, max-age=600"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if "/" not in kind:
+        response.headers.set("Content-Disposition", "inline", filename=kind)
+    return response
+
+
+def _picture_upload(field, label):
+    """(bytes, name) of the one file of a form, screened."""
+    f = request.files.get(field)
+    if not f or not f.filename:
+        raise workflow_chassis.UploadError(f"请选择{label}。")
+    workflow_chassis.screen_uploads([(field, label, f)], config.MAX_UPLOAD_BYTES_PER_FILE)
+    return f.read(), f.filename
+
+
+@app.route("/api/acquisition/pictures")
+def acquisition_picture_products():
+    """The products of ?platform=, and how many photos each has."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        return jsonify(acq_pictures.overview(company_id, request.args.get("platform", "")))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/acquisition/pictures/product")
+def acquisition_pictures():
+    """Everything about the pictures of one product: ?platform=&product_id=."""
+    return _pictures(*_picture_args())
+
+
+@app.route("/api/acquisition/pictures/<platform>/<product_id>", methods=["DELETE"])
+def acquisition_pictures_delete(platform, product_id):
+    """Forget a product's pictures, the photos included."""
+    return _pictures(platform, product_id, acq_pictures.delete)
+
+
+@app.route("/api/acquisition/pictures/<platform>/<product_id>/photos", methods=["POST"])
+@limiter.limit(config.acq_photo_rate_limit, key_func=_run_rate_key)
+def acquisition_photo_add(platform, product_id):
+    """One photo as `photo`. It is measured, stored without its metadata, and outlined when its
+    background is plain."""
+    try:
+        raw, name = _picture_upload("photo", "照片")
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    return _pictures(platform, product_id, acq_pictures.add_photo, raw, name)
+
+
+@app.route("/api/acquisition/pictures/<platform>/<product_id>/photos/<photo_id>",
+           methods=["POST", "DELETE"])
+def acquisition_photo(platform, product_id, photo_id):
+    """POST {angle, marks, crop, main}: what the seller says about a photo."""
+    if request.method == "DELETE":
+        return _pictures(platform, product_id, acq_pictures.delete_photo, photo_id)
+    return _pictures(platform, product_id, acq_pictures.edit_photo, photo_id, _json_dict())
+
+
+@app.route("/api/acquisition/pictures/photo")
+def acquisition_photo_view():
+    """One photo (&photo_id=), or its outline with &what=outline, both at the size the outline
+    is corrected at."""
+    what = request.args.get("what", "photo")
+    if what not in ("photo", "outline"):
+        return jsonify({"error": "没有这个地址。"}), 404
+    return _picture_file(acq_pictures.view, *_picture_args(),
+                         request.args.get("photo_id", ""), what)
+
+
+@app.route("/api/acquisition/pictures/<platform>/<product_id>/photos/<photo_id>/outline",
+           methods=["POST", "DELETE"])
+def acquisition_photo_outline(platform, product_id, photo_id):
+    """POST a corrected outline as the PNG `mask`, or {ok} for the one that is there. DELETE
+    asks the app to look for it again."""
+    if request.method == "DELETE":
+        return _pictures(platform, product_id, acq_pictures.suggest_again, photo_id)
+    if not request.files:
+        return _pictures(platform, product_id, acq_pictures.confirm_outline, photo_id,
+                         _json_dict().get("ok") is True)
+    try:
+        raw, _name = _picture_upload("mask", "轮廓")
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    return _pictures(platform, product_id, acq_pictures.save_outline, photo_id, raw)
+
+
+@app.route("/api/acquisition/pictures/<platform>/<product_id>/details", methods=["POST"])
+def acquisition_picture_details(platform, product_id):
+    """{unit, height, width, depth, size_photo, facts, texts}: for the pictures with text."""
+    return _pictures(platform, product_id, acq_pictures.save_details, _json_dict())
+
+
+@app.route("/api/acquisition/pictures/picture")
+def acquisition_picture():
+    """One picture of a store's set (&store=&at=): a small preview, or the finished file with
+    &full=1."""
+    return _picture_file(acq_pictures.picture, *_picture_args(), request.args.get("store", ""),
+                         request.args.get("at", -1, type=int), request.args.get("full") == "1")
+
+
+@app.route("/api/acquisition/pictures/package")
+@limiter.limit(config.acq_photo_rate_limit, key_func=_run_rate_key)
+def acquisition_picture_set():
+    """A store's whole set (&store=). The seller uploads it by hand; the app changes no listing."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        packed, name = acq_pictures.package(company_id, *_picture_args(),
+                                            request.args.get("store", ""))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return send_file(packed, mimetype="application/zip", as_attachment=True, download_name=name)
 
 
 @app.route("/api/acquisition/creators")

@@ -28,7 +28,8 @@ Three surfaces, all sign-in required:
 - **获客** (`/acquisition`) — winning more customers for products the seller already sells,
   one tab per platform (Amazon, TikTok Shop). Kept apart from 工作流. Built so far: the
   产品成本表, each product's limit per order, TikTok Shop 达人利润榜, 邀请与样品跟进 and 佣金 +
-  广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动 and 效果追踪 (see "AI 获客").
+  广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 商品图片 on both tabs, 本周行动 and 效果追踪
+  (see "AI 获客").
   Its tab **发现新品** (`/acquisition/discover`) is about products not sold yet; all six steps are built.
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
@@ -239,6 +240,23 @@ complaint with a `product_faults` word goes to 产品要改, not into the text. 
 words are in `amazon_listing.yaml` (each source beside it). 已上线 stores an `acq_actions` row of
 kind `listing`, which counts as 已做 for the diagnoses in `acq_traffic_engine.LISTING_FIXES`.
 
+**商品图片** (both tabs) makes a set of pictures for Amazon, TikTok Shop and Shopify from the seller's
+own photos. No model, no network, no new dependency (Pillow and numpy were already installed): the
+product is cut out, made smaller and put on white, never enlarged and never drawn.
+`acq_pictures_engine.py` is pure: `measure` / `warnings` / `rank` (blur, darkness, size, near-equal
+photos: they order and warn, and never remove a photo), `suggest` (an outline, only on a white or one
+smooth background), `plan` (which pictures a store gets and why one is left out) and `render` (one
+finished picture). An outline is used only after the seller has checked it; a soft shadow stays in the
+suggestion and is clicked away. Text goes through the fact check of Listing 改进 and is set only beside
+the product. A colour that differs from the main picture is a question, never a verdict; similar shades
+are not noticed. `acq_pictures.py` keeps one `acq_drafts` row of kind `pictures` per product (changed
+by compare-and-swap, because photos arrive one by one) and the photos in
+`DATA_DIR/pictures/<company id>/`: upright, in sRGB, without metadata, encrypted when the install has
+keys. HEIC, animated, 16-bit and AI-marked files are refused. Store sets are planned and drawn again on
+each request; nothing is uploaded to a store. `acquisition_outline.js` is the outline editor (click
+away, erase, restore, draw around). Limits and store rules, each with its source, are in
+`product_pictures.yaml`; no seller's own product photo has been tried yet.
+
 **效果追踪** is recomputed like everything else (`outcome_json` stays empty): ads by profit per
 day on settled days after the change (`acq_amazon_engine.follow` / `outcome`; 单独投放 in the
 whole account, because its orders move to a new keyword), diagnoses and creators by the figure
@@ -379,7 +397,8 @@ wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `
 Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, AR + 催收,
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
-邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪);
+邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪) and
+商品图片;
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接). Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,

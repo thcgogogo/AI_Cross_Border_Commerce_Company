@@ -1,0 +1,89 @@
+# 商品图片: what the app may make from the seller's own photos, and what each store accepts.
+# Pages were read on 2026-12-26. "Ours" marks a limit we chose ourselves.
+
+rules:
+  # Photos
+  max_photos: 20            # ours, per product
+  max_megapixels: 60        # ours: a larger file can fill the memory of a small server
+  keep_px: 3000             # ours: longest side a photo is kept at; no store needs more
+  work_px: 1000             # ours: size at which photos are measured and outlined
+  # Warnings about a photo. They rank the photos and never remove one.
+  blur_max: 0.65            # ours: 0 is sharp, 1 is blurred (Crete et al. 2007). 49 sharp real
+                            # pictures were all below 0.62; most blurred copies were above 0.65
+  dark_max: 120             # ours: brightness (0-255) that 19 of 20 pixels stay below
+  same_hash: 4              # ours: of 64 bits; up to this many differences is the same picture
+  same_colour: 0.5          # ours: share of the product's colours also found in the main picture
+  # Outlines found by the app
+  white_from: 245           # ours: two corners this bright make a white background
+  edge_plain: 0.85          # ours: share of the photo's edge that must be one smooth colour
+  rough_max: 8              # ours: above this the background is not plain and nothing is suggested
+  # Pictures the app draws
+  fill: 0.9                 # ours: longest side of the product on white. Amazon asks for 85%
+  size_fill: 0.6            # ours: smaller in the size picture, to leave room for the lines
+  ratio_off: 0.2            # ours: how far the typed size may be from the shape in the photo
+  max_texts: 3              # ours
+  text_chars: 60            # ours: what three lines hold in letters a phone can show
+  jpeg_quality: 92          # ours
+
+# What the seller says a photo shows. TikTok Shop refuses two pictures of the same angle.
+angles:
+  front: 正面
+  back: 背面
+  left: 左侧
+  right: 右侧
+  top: 顶部
+  bottom: 底部
+  detail: 细节
+  contents: 包装里的全部东西
+  use: 使用场景
+one_each: [front, back, left, right, top, bottom, contents]
+
+stores:
+  amazon:
+    label: Amazon
+    # "pure white background (RGB color values: 255, 255, 255)", "85% of the image", at least 500
+    # pixels on the longest side, 1,000 or more for zoom, "at least six additional images", names
+    # such as B000123456.MAIN.jpg, "do not artificially enlarge small images"
+    source: https://sellercentral.amazon.com/help/hub/reference/external/G1881?locale=en-US
+    side: 2000              # ours, within Amazon's 500 to 10,000
+    min_long: 500
+    zoom_px: 1000
+    advised: 7
+    text: true              # not on the main picture, which never has any here
+    main_name: MAIN
+    other_name: PT
+  tiktok:
+    label: TikTok Shop
+    # "up to 9 square images", "at least 600 x 600 pixels", main picture "front physical view" on
+    # "pure white", no "added logos, text, borders, watermarks", "multiple images showing the
+    # same angle are not allowed", "black-and-white images are not acceptable"
+    source: https://seller-us.tiktok.com/university/essay?knowledge_id=3196690250417921&lang=en
+    side: 2000              # ours; the page names no largest size
+    min_short: 600
+    max_pictures: 9
+    text: false
+    square: true
+    front_main: true
+    one_per_angle: true
+    colour_only: true
+  shopify:
+    label: Shopify
+    # "2048 x 2048 px usually displays best" for square pictures, up to 5000 x 5000, under 20 MB.
+    # The page has no rule about text or backgrounds.
+    source: https://help.shopify.com/en/manual/products/product-media/product-media-types
+    side: 2048
+    text: true
+
+# Words Amazon refuses in any product picture (same page): badges, its own names, claims such as
+# free shipping, and anything that looks like a review.
+picture_words:
+  不能写 Amazon 的名称或标志: [amazon, prime, alexa]
+  不能写徽章: ["amazon's choice", premium choice, best seller, top seller]
+  不能写评价或星级: [five star, 5 star, "5 stars", star rating, customer review, reviews]
+  不能写价格或促销: [free shipping, sale, "% off", price, discount]
+
+# What only the seller can see. Shown beside the main picture.
+look:
+  - 整个商品都在画面里，没有被切掉
+  - 只有一件商品，没有不随货寄出的道具
+  - 颜色和实物一样
