@@ -395,11 +395,15 @@ def _inspect(data, name, all_units, company_name):
             else no("unreadable", "日期一列无法识别"))
 
 
-def recognise(company_id, name, data):
-    """What a finance export is, in words ("银行流水，用于对账"), or "" when it is none."""
+def inspect(company_id, name, data):
+    """What one file is, for a file that did not come from the folder (聊天)."""
+    return _inspect(data, name, units(company_id),
+                    metrics_store.get_profile(company_id).get("company_name"))
+
+
+def in_words(company_id, found):
+    """What `inspect` found ("银行流水，用于对账"), or "" when it is no finance export."""
     all_units = units(company_id)
-    found = _inspect(data, name, all_units,
-                     metrics_store.get_profile(company_id).get("company_name"))
     if found["status"] == "unclear":
         return f"财务文件，但{found['reason']}"
     uses = {}
@@ -407,6 +411,12 @@ def recognise(company_id, name, data):
         source = all_units[key].source
         uses.setdefault(ROLES[source][match["role"]].label, []).append(SOURCE_LABELS[source])
     return "，或者".join(f"{label}，用于{'、'.join(dict.fromkeys(of))}" for label, of in uses.items())
+
+
+def needs():
+    """[(workflow, the files it cannot do without)]."""
+    return [(SOURCE_LABELS[source], [r.label for r in roles.values() if r.use == NEEDED])
+            for source, roles in ROLES.items()]
 
 
 def _layout_key(all_units, company_name):
@@ -671,25 +681,31 @@ def _orchestrator(unit, memory, files_by_role, saved_on, ids):
 
 def _run(company_id, account_id, key, unit, combo):
     """Run one workflow on copies of these files; returns the page's line about it."""
-    contents = {role: _same_bytes(company_id, f) for role, f in combo.items()}
-    job_id = _job_id(company_id, key, combo)
+    contents = {role: (f["name"], _same_bytes(company_id, f)) for role, f in combo.items()}
+    return run(company_id, account_id, unit, contents, job_id=_job_id(company_id, key, combo),
+               goal=f"{JOB_NAME}：{SOURCE_LABELS[unit.source]}",
+               saved_on=_saved_on(next(iter(combo.values()))))
+
+
+def run(company_id, account_id, unit, contents, *, job_id, goal, saved_on):
+    """Run one workflow without a model on `contents`, {role: (name, bytes)}. `saved_on` is the
+    day an 应收 list counts for. Never raises: the outcome says what went wrong."""
     copies = os.path.join(config.data_path("UPLOAD_DIR", "uploads"), job_id)
     os.makedirs(copies, exist_ok=True)
     files_by_role = {}
-    for role, f in combo.items():
-        path = os.path.join(copies, role + os.path.splitext(f["name"])[1].lower())
+    for role, (name, data) in contents.items():
+        path = os.path.join(copies, role + os.path.splitext(name)[1].lower())
         with open(path, "wb") as fh:
-            fh.write(contents[role])
+            fh.write(data)
         crypto.encrypt_file_in_place(path)
-        files_by_role[role] = (path, f["name"])
-    goal = f"{JOB_NAME}：{SOURCE_LABELS[unit.source]}"
+        files_by_role[role] = (path, name)
     memory = SharedMemory(job_id, owner_account_id=account_id, goal=goal,
                           store_dir=config.data_path("MEMORY_DIR", "memory_store"),
                           output_dir=os.path.join(config.data_path("OUTPUT_DIR", "outputs"), job_id))
     kind = {"settlement": RUN_KIND_RECON, "ar": RUN_KIND_AR}.get(unit.source, RUN_KIND_CROSSBORDER)
     run_id = metrics_store.create_run(company_id, goal, kind=kind, report_path=job_id)
     try:
-        _orchestrator(unit, memory, files_by_role, _saved_on(next(iter(combo.values()))), {
+        _orchestrator(unit, memory, files_by_role, saved_on, {
             "company_id": company_id, "run_id": run_id, "account_id": account_id}).run()
     except Exception as e:  # noqa: BLE001 — recorded; the next workflow still runs
         if memory.snapshot().get("status") != "error":
@@ -697,7 +713,7 @@ def _run(company_id, account_id, key, unit, combo):
         metrics_store.finish_run(run_id, RUN_FAILED, report_path=job_id)
     status = (metrics_store.get_run(run_id) or {}).get("status")
     return {"run_id": run_id, "source": unit.source, "status": status,
-            "files": [f["name"] for f in combo.values()],
+            "files": [name for name, _data in contents.values()],
             "error": "" if status == RUN_SUCCEEDED
             else str(memory.snapshot().get("error") or "运行中断")[:200]}
 
