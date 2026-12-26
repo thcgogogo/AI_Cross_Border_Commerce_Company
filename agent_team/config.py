@@ -316,6 +316,11 @@ def run_rate_limit():
     return _env("RUN_RATE_LIMIT") or "10 per hour"
 
 
+def model_key_rate_limit():
+    """Per-account limit on testing model keys (模型密钥). Each test asks the provider once."""
+    return _env("MODEL_KEY_RATE_LIMIT") or "30 per hour"
+
+
 def acq_message_rate_limit():
     """Per-account limit on drafting messages to creators (获客). One is a single short call,
     and a morning's list is longer than an hour's report runs."""

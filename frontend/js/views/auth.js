@@ -82,6 +82,7 @@ export function renderAccountWidget() {
         <span class="an-name">${esc(c.name)}</span>
         ${c.email ? `<span class="an-email">${esc(c.email)}</span>` : ""}
       </span>
+      <a class="account-btn account-keys" href="/model-keys" data-nav>模型密钥</a>
       <button type="button" class="account-btn" id="acctLogout">退出登录</button>`;
     $("acctLogout").addEventListener("click", doLogout);
   } else {

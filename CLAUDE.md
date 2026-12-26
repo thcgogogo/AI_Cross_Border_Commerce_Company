@@ -72,7 +72,7 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
   the `/api/*` JSON API (auth, runs + `/api/status`, `/api/company-brain/*`,
   `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
   `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`,
-  `/api/acquisition*`), the help pages and
+  `/api/acquisition*`, `/api/model-keys*`), the help pages and
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
@@ -129,6 +129,18 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
   `config.effective_model`) win over the preset.
 - `LOCAL_MODEL_MODE=1` routes every agent to a local Ollama model (degraded, offline).
 - The OpenAI-compatible adapter strips a leading `<think>…</think>` block.
+- **模型密钥** (`/model-keys`, `model_keys.py`): an account's own keys for Alibaba (`qwen`) and
+  ByteDance (`bytedance`, no feature uses it yet). A key is tested by asking for the provider's list
+  of models, which runs none, and stored only when accepted; no clear answer is a 502, never "wrong
+  key". It goes only to the addresses in `acquisition_packs/model_keys.yaml`, and an answer holds at
+  most its last four characters. One encrypted file per account and provider in
+  `<MEMORY_DIR>/model_keys/` (`FERNET_KEYS`, else a generated `.secret` beside them), bound to the
+  account's email, read again on every use because several processes share it. Never put a key in
+  `os.environ` (`load_env` overrides it and every account shares it), in the database or in
+  `profile_json` (which goes to the browser). `providers.own_keys(model_keys.of(company_id))` makes
+  the calls inside it use them; a new thread has to open it again (`app._write_draft`). Only the three
+  writers of 获客 do so: with an own key they write with a model it pays for (`acq_writer.model`), and
+  one that cannot be read stops them instead of spending the server's.
 
 ### Data (the company brain)
 `db.py` + `models.py` (SQLAlchemy) + `metrics_store.py`: every metric from every run is
@@ -380,7 +392,8 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断, Listing 改进 and 广告词清理, 本周行动, 效果追踪);
-发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接). Planned (no code
+发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
+(own keys for 获客's writers). Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.

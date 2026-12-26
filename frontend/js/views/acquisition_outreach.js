@@ -181,7 +181,7 @@ const formsHTML = (data) => `<details class="acq-more" data-form="facts"><summar
       <p class="acq-id" data-limit></p>
       <div class="acq-tools"><button type="submit" class="run-btn">加入名单</button></div></form>
       <div class="acq-msg" role="status"></div></details>
-  <p class="muted acq-id">「写消息」会把商品资料、佣金、达人用户名和你的备注发给你自己配置的模型，费用由模型服务商直接向你收取。
+  <p class="muted acq-id">「写消息」会把商品资料、佣金、达人用户名和你的备注发给你自己配置的模型，费用由模型服务商直接向你收取。<a href="/model-keys" data-nav>模型密钥</a><br>
     这里不会替你发送，请复制到 TikTok 里发，再回来点「已发送」。</p>`;
 
 function limitHTML(p) {

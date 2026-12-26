@@ -20,6 +20,7 @@ import * as crossBorder from "./views/cross_border.js";
 import * as marketIntel from "./views/market_intel.js";
 import * as today from "./views/today.js";
 import * as acquisition from "./views/acquisition.js";
+import * as modelKeys from "./views/model_keys.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -43,6 +44,8 @@ const ROUTES = [
   // 获客 — its own section, one tab per platform the seller sells on.
   { pattern: /^\/acquisition$/, view: () => acquisition, auth: true, params: () => ({ tab: "overview" }) },
   { pattern: /^\/acquisition\/([a-z]+)$/, view: () => acquisition, auth: true, params: (m) => ({ tab: m[1] }) },
+  // 模型密钥 — the seller's own API keys; opened from the account area.
+  { pattern: /^\/model-keys$/, view: () => modelKeys, auth: true, params: () => ({}) },
   // 工作流 hub: a page presenting the two work surfaces (reports + 对账) as cards.
   { pattern: /^\/workflow$/, view: () => workflowHub, auth: true, params: () => ({}) },
   // The whole report workflow on one page; each legacy path selects its in-page tab.
@@ -219,6 +222,10 @@ function renderNavSheet() {
     html += navLinkHTML({ path: "/acquisition", label: "获客" }, current);
   } else {
     html += navLinkHTML({ path: "/agents", label: "工作流" }, current);
+  }
+  if (state.account) {
+    html += `<div class="nav-sheet-group">账号</div>`
+      + navLinkHTML({ path: "/model-keys", label: "模型密钥" }, current);
   }
   html += `<div class="nav-sheet-group">帮助</div>
     <a class="nav-link" href="/help">帮助中心</a>

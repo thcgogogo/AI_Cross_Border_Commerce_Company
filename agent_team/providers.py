@@ -17,10 +17,11 @@ swap one for the other with no other changes. The router just looks at
 It also exposes `gateway_chat()` — the same dispatch, but taking a raw
 OpenAI-style `messages` list — which powers Fusion in app.py.
 
-SECURITY: provider keys are read ONLY from environment variables (put them in
-.env). They are never written to disk, never logged, and never returned to a
-caller. A model whose key is absent fails with a clear "add KEY to .env" message
-instead of silently doing nothing.
+SECURITY: provider keys come from environment variables (put them in .env), or from
+the account a call is made for (`own_keys`; model_keys.py stores those). This module
+never writes one to disk, never logs one and never returns one to a browser. A model
+whose key is absent fails with a clear "add KEY to .env" message instead of silently
+doing nothing.
 """
 
 import json
@@ -49,6 +50,26 @@ def request_deadline(deadline):
         yield
     finally:
         _REQUEST_DEADLINE.reset(token)
+
+
+# One account's own keys, {provider id: (key, base URL)}, for the calls made on its behalf.
+_OWN_KEYS = ContextVar("own_model_keys", default=None)
+
+
+@contextmanager
+def own_keys(keys):
+    """Inside, these keys go before the server's, each with its own address. A background
+    thread starts without them: open this again there."""
+    token = _OWN_KEYS.set(keys)
+    try:
+        yield
+    finally:
+        _OWN_KEYS.reset(token)
+
+
+def own_providers():
+    """The providers the current account has its own key for."""
+    return set(_OWN_KEYS.get() or {})
 
 
 def _request_options():
@@ -84,15 +105,36 @@ def _strip_reasoning(text):
     return _THINK_RE.sub("", text, count=1).strip()
 
 
-def provider_key(model_id):
-    """The provider's API key from the environment, cleaned — or None if absent.
+def server_key(pid):
+    """A provider's API key from the environment, cleaned — or None if absent.
 
-    Strips the whitespace/quotes a key often picks up when pasted into .env. We
-    return None (not "") so callers can do a simple truthiness check."""
-    pid, p = _provider_cfg(model_id)
-    env = p.get("env_key")
+    Strips the whitespace/quotes a key often picks up when pasted into .env."""
+    env = config.PROVIDERS.get(pid, {}).get("env_key")
     raw = os.environ.get(env, "") if env else ""
-    cleaned = (raw or "").strip().strip('"').strip("'").strip()
+    return (raw or "").strip().strip('"').strip("'").strip() or None
+
+
+def hide_keys(text):
+    """`text` without any key a call could have used: a provider's error can quote one."""
+    keys = [own[0] for own in (_OWN_KEYS.get() or {}).values()]
+    for key in keys + [server_key(pid) for pid in config.PROVIDERS]:
+        if key and len(key) >= 8:
+            text = text.replace(key, "[已隐藏]")
+    return text
+
+
+def _base_url(pid):
+    own = (_OWN_KEYS.get() or {}).get(pid)
+    return own[1] if own else config.provider_base_url(pid)
+
+
+def provider_key(model_id):
+    """The key a call to this model uses: the account's own (`own_keys`), else the server's.
+
+    We return None (not "") so callers can do a simple truthiness check."""
+    pid = config.provider_for(model_id)
+    own = (_OWN_KEYS.get() or {}).get(pid)
+    cleaned = own[0] if own else server_key(pid)
     # Ollama's local server ignores the API key; return a placeholder when unset so the
     # OpenAI-compatible adapter doesn't raise ProviderKeyMissing (loopback, no real secret).
     # This does NOT weaken the missing-key behaviour for any real provider.
@@ -140,7 +182,7 @@ def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False
 
     client = openai.OpenAI(
         api_key=key,
-        base_url=config.provider_base_url(pid),
+        base_url=_base_url(pid),
         **(_request_options() or {"timeout": 120.0, "max_retries": max_retries}),
     )
     kwargs = {"model": model_id, "messages": messages, "max_tokens": max_tokens}
@@ -324,7 +366,7 @@ def _openai_chat_with_tools(model_id, messages, tool_specs, executor, max_tokens
     if not key:
         raise ProviderKeyMissing(_missing_key_message(model_id))
     import openai
-    client = openai.OpenAI(api_key=key, base_url=config.provider_base_url(pid),
+    client = openai.OpenAI(api_key=key, base_url=_base_url(pid),
                            timeout=120.0, max_retries=max_retries)
     tools = _anthropic_to_openai_tools(tool_specs)
     extra = {"extra_body": {"enable_search": True}} if (web_search and pid == "qwen") else {}
