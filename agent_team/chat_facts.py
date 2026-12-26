@@ -2,9 +2,10 @@
 chat_facts.py — 聊天 (/chat): what the app itself knows about one topic, as a short report.
 
 `look(company_id, topic, about)` asks the engines the pages use (今日, 本周行动, 广告词清理,
-流失诊断, 达人利润榜, 产品成本表) and puts their answer into one shape. No model takes part, nothing is
-worked out a second time and nothing is stored. The ready-made questions show this report as it
-is; for a typed question the model sees the same things and may only point at them.
+流失诊断, 达人利润榜, 产品成本表, 商品素材, 邀请与样品跟进, 发现新品, 跨境财务) and puts their answer into
+one shape. No model takes part, nothing is worked out a second time and nothing is stored. The
+ready-made questions show this report as it is; for a typed question the model sees the same
+things and may only point at them.
 
 One topic:
 
@@ -15,19 +16,25 @@ One topic:
     total      how many things there are to show; `items` holds the first of them
     notes      what is missing or old: with a note, the answer is not complete
     basis      which files and days it rests on
+    work       what a button under the report opens inside the chat, or None: {kind, label,
+               platform, product_id}. An item can have one of its own. Opening it starts nothing
     state      {thing: (its name, its verdict)} of everything that waits, to compare two reports;
                never shown and never stored
 """
 import re
 from decimal import Decimal
 
-from . import acq_actions, acq_costs, acq_outreach, operator_items, operator_today
+from . import (acq_actions, acq_costs, acq_listing, acq_outreach, acq_pictures,
+               crossborder_orchestrator, disc_candidates, file_pickup, metrics_store,
+               operator_items, operator_today)
 from . import acq_amazon_engine as ads_engine
 from . import acq_tiktok_engine as tiktok
 from . import acq_traffic_engine as traffic
+from .models import ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING
 
 PACK = "chat"
 DOWN, UP = "down", "up"
+LISTING, PICTURES, OUTREACH, IDEAS = "listing", "pictures", "outreach", "ideas"    # kinds of work
 MAX_NAME = 80
 COST_WORDS = {acq_costs.STATE_LOSS: "亏钱", acq_costs.STATE_NO_ROOM: "利润不够",
               acq_costs.STATE_MISSING: "缺成本", acq_costs.STATE_OK: "可以投广告"}
@@ -51,7 +58,7 @@ def validate_pack():
     acq_costs.need(data["words"], PACK, ("plain", "figures", "links", "acted", "promises", "fine",
                                          "up", "down", "earns", "loses"))
     for topic in data["topics"].values():
-        acq_costs.need(topic, PACK, ("title", "ask", "about", "link"))
+        acq_costs.need(topic, PACK, ("title", "group", "ask", "about", "link"))
 
 
 # ---------------------------------------------------------------------------
@@ -81,11 +88,16 @@ def _clip(text, most=MAX_NAME):
 
 def _item(name, verdict, **more):
     return {"name": _clip(name), "verdict": verdict, "where": "", "why": "", "how": "", "hold": "",
-            "figures": [], "key": None, "answered": "", "link": None, **more}
+            "figures": [], "key": None, "answered": "", "link": None, "work": None, **more}
+
+
+def _work(kind, label, product_id="", platform=acq_actions.AMAZON):
+    """What a button opens inside the chat: a card of the page that does this work."""
+    return {"kind": kind, "label": label, "platform": platform, "product_id": product_id}
 
 
 def _report(topic, headline, rows=(), of=None, *, count=0, total=0, notes=(), basis=(),
-            found=True, about="", state=None):
+            found=True, about="", state=None, work=None):
     """`of` turns a row into an item. Only the first rows are, a shop can have thousands."""
     rules, rows = pack(), list(rows)
     title, link = (rules["topics"][topic][k] for k in ("title", "link"))
@@ -93,7 +105,7 @@ def _report(topic, headline, rows=(), of=None, *, count=0, total=0, notes=(), ba
     return {"topic": topic, "title": title, "headline": headline, "items": items,
             "count": count, "total": max(total, len(rows)), "notes": [n for n in notes if n],
             "basis": [b for b in basis if b], "found": found, "about": about,
-            "state": state or {},
+            "state": state or {}, "work": work,
             "link": {"href": link[0], "label": link[1]}}
 
 
@@ -142,6 +154,7 @@ def _product(p, stale=False):
         figures.append(_figure("估计少赚", money(p["stake"], p["currency"])))
     return _item(p["title"], p["label"], why=p["why"], how=p["how"], where=p["product_id"],
                  figures=figures, key=_key(p, p["fix"], stale),
+                 work=_work(LISTING, "改标题和文案", p["product_id"]) if p["rewrite"] else None,
                  answered=p["answer"]["label"] if p["answer"] else "")
 
 
@@ -419,6 +432,227 @@ def _costs(company_id, about):
                        r["name"] or r["product_id"], most(r)) for r in rows})
 
 
+# ---------------------------------------------------------------------------
+# The work behind a button
+# ---------------------------------------------------------------------------
+_WRITTEN = {ACQ_DRAFT_OPEN: ("有新文案", "看新文案"), ACQ_DRAFT_WRITING: ("正在写", "看进度"),
+            ACQ_DRAFT_USED: ("已上线", "再写一版"), ACQ_DRAFT_SAVED: ("填了资料，还没写", "写标题和文案")}
+
+
+def _titles(company_id, about):
+    products = acq_listing.overview(company_id)["products"]
+    if not products:
+        return _report("titles", "还没有 Amazon 商品，所以没有可以写的。", found=False, notes=[
+            "请先在「商品素材」里添加商品，还没上架的也可以。标题和文案现在只能给 Amazon 的商品写。"])
+    # Only what 流失诊断 still waits for: a text that went live answers its advice.
+    wanted = {p["product_id"] for p in acq_actions.diagnosis(company_id)["products"]
+              if p["rewrite"] and not p["answer"]}
+
+    def place(p):
+        if p["state"] == ACQ_DRAFT_OPEN:
+            return 0
+        if p["state"] != ACQ_DRAFT_WRITING and p["product_id"] in wanted:
+            return 1
+        return [ACQ_DRAFT_SAVED, ACQ_DRAFT_WRITING, "", ACQ_DRAFT_USED].index(p["state"]) + 2
+
+    def item(p):
+        verdict, label = _WRITTEN.get(p["state"], ("还没写", "写标题和文案"))
+        verdict = "建议改" if place(p) == 1 else verdict
+        return _item(p["name"], verdict, where=p["product_id"],
+                     why="流失诊断看到，问题可能出在标题或主图。" if place(p) == 1 else "",
+                     how="选一个标题，检查以后自己复制到 Amazon。" if place(p) == 0 else "",
+                     figures=[_figure("上线日期", p["live_on"])] if p["live_on"] else [],
+                     work=_work(LISTING, label, p["product_id"]))
+
+    rows = sorted(products, key=place)
+    open_ = [p for p in rows if place(p) < 2]
+    basis = [f"商品素材：{len(rows)} 个 Amazon 商品"]
+    if about:
+        found = _search(rows, about, lambda p: (p["name"], p["product_id"]), lambda p: ())
+        return _named("titles", about, "Amazon 商品", found, item,
+                      sum(p in open_ for p in found), (), basis)
+    drafts = sum(place(p) == 0 for p in open_)
+    head = "，".join(filter(None, (f"{drafts} 个商品有新文案等你选" if drafts else "",
+                                  f"{len(open_) - drafts} 个商品建议改标题或文案" if len(open_) > drafts else "")))
+    return _report("titles", f"{head or '没有急着要改的标题。想写哪个商品，就点它下面的按钮'}。", rows, item,
+                   count=len(open_), basis=basis)
+
+
+def _pictures(company_id, about):
+    rows = [{**p, "platform": key, "label": one["label"]}
+            for key, one in acq_costs.platform_packs().items()
+            for p in acq_pictures.overview(company_id, key)["products"]]
+    if not rows:
+        return _report("pictures", "还没有商品，所以没有可以做的图片。", found=False,
+                       notes=["请先在「商品素材」里添加商品，还没上架的也可以。"])
+
+    def item(p):
+        figures, why = [], "把你自己拍的照片拖进来，或者点按钮上传。"
+        if p["photos"]:
+            page = acq_pictures.payload(company_id, p["platform"], p["product_id"])
+            figures = [_figure("照片", _count(p["photos"], "张"))] + [
+                _figure(f"{s['label']} 能做", _count(len(s["pictures"]), "张")) for s in page["stores"]]
+            waits = sum(bool(x["outline"]) and not x["outline"]["ok"] for x in page["photos"])
+            why = f"{waits} 张照片的轮廓还没确认，确认以后才能换成白底。" if waits else ""
+        return _item(p["name"], "有照片" if p["photos"] else "还没有照片", figures=figures, why=why,
+                     where=f"{p['label']} · {p['product_id']}",
+                     work=_work(PICTURES, "做商品图片", p["product_id"], p["platform"]))
+
+    rows.sort(key=lambda p: p["photos"] > 0)
+    bare = sum(not p["photos"] for p in rows)
+    basis = [f"商品素材：{len(rows)} 个商品"]
+    if about:
+        found = _search(rows, about, lambda p: (p["name"], p["product_id"]), lambda p: (p["label"],))
+        return _named("pictures", about, "商品", found, item, sum(not p["photos"] for p in found),
+                      (), basis)
+    return _report("pictures", f"{bare} 个商品还没有照片，{len(rows) - bare} 个有。" if bare else
+                   "每个商品都有照片了。", rows, item, count=bare, basis=basis)
+
+
+def _messages(company_id, about):
+    page = acq_outreach.payload(company_id)
+    everyone = page["today"] + page["waiting"] + page["over"]
+    work = _work(OUTREACH, "写消息和跟进" if everyone else "添加达人", platform=acq_actions.TIKTOK)
+    if not everyone:
+        return _report("messages", "还没有添加想联系的达人，所以名单是空的。", found=False, work=work,
+                       notes=["" if page["products"] else
+                              "产品成本表里还没有 TikTok Shop 的商品。先填好成本，才知道佣金最多能给多少。"])
+    ready = {ACQ_DRAFT_OPEN: "消息写好了，检查以后自己复制到 TikTok 里发。", ACQ_DRAFT_WRITING: "消息正在写。"}
+
+    def item(c):
+        figures = [_figure("佣金", f"{c['offer']['commission_pct']}%")] if c["offer"] else []
+        if c["due"] and not c["step"]:
+            figures.append(_figure("下一步在", c["due"]))
+        return _item(f"@{c['creator']}", c["step_label"] or c["label"], where=c["product"],
+                     why=f"现在：{c['label']}。" if c["step"] else "", figures=figures,
+                     how=ready.get(c.get("message", {}).get("state"), "") if c["step"] else "")
+
+    basis = [f"邀请名单：{page['today_count'] + page['waiting_count'] + page['over_count']} 位达人"]
+    queue = sum(c["wait_quota"] for c in page["waiting"])
+    notes = [f"还有 {queue} 位要排队：这周或者今天的邀请额度用完了。" if queue else ""]
+    if about:
+        found = _search(everyone, about, lambda c: (c["creator"],), lambda c: (
+            c["product"], c["product_id"]))
+        return {**_named("messages", about, "达人", found, item, sum(bool(c["step"]) for c in found),
+                         notes, basis), "work": work}
+    due = page["today_count"]
+    head = f"今天要联系 {due} 位达人：{_tally([{'label': c['step_label']} for c in page['today']])}。" if (
+        due) else "今天没有要联系的达人。"
+    return _report("messages", head, page["today"], item, count=due, total=due, notes=notes,
+                   basis=basis, work=work)
+
+
+def _ideas(company_id, about):
+    page = disc_candidates.payload(company_id)
+    rows, work = page["candidates"], _work(IDEAS, "打开候选清单，找点子")
+    if not rows:
+        return _report("ideas", "还没有想卖的新品，候选清单是空的。", found=False, work=work, notes=[
+            "先添加一个想卖的商品，或者用 Google 的热门搜索找点子。"])
+
+    def item(c):
+        used = next((p for p in c["check"]["prices"] if p["basis"] == c["check"]["used"]), None)
+        figures = []
+        if used:
+            figures = [_figure(used["label"], money(used["price"], c["currency"])),
+                       _profit("不算广告费每单赚", used["kept"], c["currency"])]
+            if used["spend"] is not None:
+                figures.append(_figure("每单最多花", money(used["spend"], c["currency"])))
+        if not c["check"]["stake"]["missing"]:
+            figures.append(_figure("最多亏", money(c["check"]["stake"]["total"], c["currency"])))
+        return _item(c["name"], c["verdict"]["label"], figures=figures,
+                     why=" ".join(c["verdict"]["reasons"]), where="Amazon 美国站")
+
+    ready = (disc_candidates.TRY, disc_candidates.RESTOCK)
+    waiting = lambda found: sum(c["verdict"]["answer"] in ready for c in found)
+    basis = [f"候选清单：{len(rows)} 个想卖的商品，按 Amazon 美国站算"]
+    old = [c["name"] for c in rows if c["costs_stale"]]
+    notes = [f"这些商品的成本已经很久没更新：{_names(old)}。" if old else ""]
+    if about:
+        found = _search(rows, about, lambda c: (c["name"],), lambda c: c["words"])
+        return {**_named("ideas", about, "候选商品", found, item, waiting(found), notes, basis),
+                "work": work}
+    return _report("ideas", f"候选清单里有 {len(rows)} 个商品："
+                   f"{_tally([{'label': c['verdict']['label']} for c in rows])}。", rows, item,
+                   count=waiting(rows), notes=notes, basis=basis, work=work,
+                   state={c["id"]: (c["name"], c["verdict"]["label"]) for c in rows})
+
+
+# ---------------------------------------------------------------------------
+# 财务核对
+# ---------------------------------------------------------------------------
+# The figures of a check, by the names its own page gives them.
+_CHECKED = {"settlement": ("应收", "到账", "未解释差异"), "ar": ("应收账款总额", "逾期总额"),
+            **{kind: tuple(key for _label, key, _warn in one["summary_cards"])
+               for kind, one in crossborder_orchestrator.REGISTRY.items()}}
+
+
+def checked(source, summary):
+    """The figures of one finance check. Money is a float in its result, a count is not."""
+    return [_figure(key, money(summary[key], "CNY") if isinstance(summary[key], float)
+                    else f"{summary[key]:,}")
+            for key in _CHECKED[source] if summary.get(key) is not None]
+
+
+def _latest(company_id, source):
+    """The last result of one finance check, or None."""
+    found = (metrics_store.list_settlement_reports(company_id, 1) if source == "settlement" else
+             metrics_store.list_ar_reports(company_id, 1) if source == "ar" else
+             metrics_store.list_crossborder_reports(company_id, source, 1))
+    return found[0] if found else None
+
+
+def finance_page(source, run_id=""):
+    """Where the whole result of a check is."""
+    tab = operator_today._TABS.get(source, source)
+    return f"/cross-border/{tab}" + (f"/{run_id}" if run_id else "")
+
+
+def _finance_checks(company_id, about):
+    page = operator_today.build(company_id)
+    open_ = page["act_on"] + [it for group in page["everything_else"] for it in group["items"]
+                              if it["state"] == operator_items.ITEM_OPEN]
+    used, cash = {s["source_kind"]: s for s in page["sources"]}, page["cash"]
+    waits = operator_items.counts_by_source(open_)
+    if not used and not cash:
+        return _report("finance", "还没有财务数据，暂时回答不了。", found=False, notes=[
+            "把一种核对要用的文件一起拖进来，就会算出结果，不用密钥。",
+            *(f"{label}：{'、'.join(roles)}。" for label, roles in file_pickup.needs())])
+    basis = [f"{s['source_label']}：最近上传 {str(s['latest_upload'])[:10]}" for s in used.values()
+             if s["latest_upload"]]
+    old = [s["source_label"] for s in used.values() if s["stale"]]
+    held = sum(len(b["items"]) for b in page["needs_look"]["held"])
+    notes = [f"这些数据较旧，请上传最新文件：{'、'.join(old)}。" if old else "",
+             f"有 {held} 个问题在新文件里没有了，请在「今日」确认是不是真的解决了。" if held else ""]
+    if about:
+        found = _search(open_, about, lambda it: (it["ref"], it["source_label"]),
+                        lambda it: (it["cause"],))
+        return _named("finance", about, "没处理的问题", found, _finance, len(found), notes, basis)
+
+    def item(source):
+        verdict = "要处理" if waits.get(source) else "没有要处理的"
+        figures = [_figure("要处理", _count(waits[source], "件"))] if source in waits else []
+        if source == "cash":
+            href = finance_page("cash")
+            if cash:
+                figures += [_figure("现在可用", money(cash["available_now"], "CNY"))] if (
+                    cash["available_now"] is not None) else []
+                figures += [_figure("最早缺钱", cash["crunch_date"])] if cash["crunch_date"] else []
+        else:
+            last = _latest(company_id, source)
+            href = finance_page(source, last["run_id"] if last else "")
+            figures += checked(source, last["summary"]) if last else []
+        return _item(used[source]["source_label"], verdict, figures=figures,
+                     link={"href": href, "label": "看明细"})
+
+    rows = sorted(used, key=lambda k: k not in waits)                   # a stable sort
+    head = f"{len(open_)} 件事要处理：" + "，".join(
+        f"{used[k]['source_label']} {waits[k]} 件" for k in rows if k in waits) + "。" if (
+        open_) else "最近的核对里，没有要处理的事。"
+    return _report("finance", head, rows, item, count=len(open_), notes=notes, basis=basis,
+                   state={it["id"]: (" ".join(filter(None, (it["ref"], it["cause"]))),
+                                     it["source_label"]) for it in open_})
+
+
 _OF_TYPE = {"term": _term, "product": _product, "creator": _creator}
 
 
@@ -434,9 +668,8 @@ def _today(company_id, _about):
     later = [_finance(it) for it in page["act_on"] if it["tier"] != 1]
     items = [*soon, *(_OF_TYPE[it["type"]](it) for it in weekly["items"]), *later]
     if due:
-        items.append(_item("给 TikTok 达人写消息", "达人跟进", link={
-            "href": pack()["places"]["messages"][0], "label": "去写消息"},
-            figures=[_figure("今天要写", _count(due, "位"))]))
+        items.append(_item("给 TikTok 达人写消息", "达人跟进", work=_work(OUTREACH, "写消息"),
+                           figures=[_figure("今天要写", _count(due, "位"))]))
     waiting = sum(it["state"] == operator_items.ITEM_OPEN for group in page["everything_else"]
                   for it in group["items"])
     count = len(items) + weekly["more"] + waiting
@@ -452,7 +685,9 @@ def _today(company_id, _about):
                    items, count=count, total=count, notes=notes, basis=basis)
 
 
-TOPICS = {"today": _today, "ads": _ads, "buyers": _buyers, "creators": _creators, "costs": _costs}
+TOPICS = {"today": _today, "ads": _ads, "buyers": _buyers, "creators": _creators, "costs": _costs,
+          "titles": _titles, "pictures": _pictures, "messages": _messages,
+          "finance": _finance_checks, "ideas": _ideas}
 
 
 def look(company_id, topic, about=""):

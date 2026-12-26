@@ -18,8 +18,8 @@ from datetime import datetime
 
 from . import crypto, metrics_store, security
 
-# Closes a facts-only report (自动收取文件): what the seller is, and is not, looking at.
-FACTS_ONLY_NOTE = "> 本报告由「自动收取文件」生成，只列系统核算结果，没有调用模型。"
+# Closes a facts-only report (自动收取文件, 聊天): what the seller is, and is not, looking at.
+FACTS_ONLY_NOTE = "> 本报告只列系统核算结果，没有调用模型。"
 
 
 # ---------------------------------------------------------------------------
