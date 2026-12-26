@@ -5,23 +5,32 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 7 (active)
+## Version 8 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v7` |
-| Commit | `b9a27a05494dfa227605771c6bded99664d7904b` |
-| Regression tests | 1784 |
-| Approval | Bruce Tang, 2026-12-24 |
+| Version | `v8` |
+| Commit | `a66e37f6e066dbb43cbb1cf33f4cdb8fc7d81f1f` |
+| Regression tests | 2311 |
+| Approval | Bruce Tang, 2026-12-27 |
 
-Version 7 promotes everything merged since v6: 发现新品 steps 2 to 6 (PRs #22 to
-#26), which complete it. The pinned inventory adds 367 tests in 5 new modules. No
-existing test was edited, removed or skipped, and there is no new migration. The
-protected architecture is unchanged.
+Version 8 promotes everything merged since v7: readers checked against real export
+headers (PR #28), own model keys (#29), 商品素材 (#30, #31) and 聊天, which is now the
+front page (#32 to #35). The pinned inventory adds 527 tests in 9 new modules. Two
+existing tests required the old menu and 今日 as the first page; they now require the
+chat: `test_the_page_is_its_own_section`, and `test_signing_in_opens_the_today_page`,
+renamed to `test_signing_in_opens_the_chat`. A third,
+`test_an_unchanged_receivables_list_saved_on_a_later_day_shows_what_fell_due`, failed
+from 00:00 to 01:00 Shanghai time in v5 to v7 and is corrected. No test was removed or
+skipped, and there is no new migration. The protected architecture is unchanged.
 
-Measure outside 00:00 to 01:00 Shanghai time (16:00 to 17:00 UTC). One pinned
-test in `tests/test_file_pickup.py`, in every version since v5, fails in that
-hour, and a failed reference gives `INCONCLUSIVE`.
+That test still needs its files to be two minutes old on the same day, so do not start
+a measurement just before 00:00 Shanghai time (16:00 UTC).
+
+## Version 7 (archived)
+
+`archive/v7.json` records 发现新品 steps 2 to 6 (PRs #22 to #26). Its source commit is
+`b9a27a05494dfa227605771c6bded99664d7904b` (1784 tests).
 
 ## Version 6 (archived)
 
