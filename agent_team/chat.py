@@ -7,6 +7,8 @@ Two ways to ask:
     typed        a model on the seller's own key finds the right topic and words the answer
                  (chat_agent), in the background, after the seller sends it
 
+A file can be dropped in as well: chat_files reads it and says what it changed, without a model.
+
 Every question with its answer is one `acq_drafts` row of kind `chat`, so no table was added. Its
 states are those of acq_drafts: `writing` while the model works, `draft` when the answer is there,
 `saved` when it failed. `product_id` holds the ID of the chat, which is the ID of its first
@@ -22,8 +24,8 @@ from datetime import datetime
 
 from sqlalchemy import func
 
-from . import (acq_costs, acq_drafts, acq_writer, chat_agent, chat_facts, config, metrics_store,
-               model_keys, providers)
+from . import (acq_costs, acq_drafts, acq_writer, chat_agent, chat_facts, chat_files, config,
+               metrics_store, model_keys, providers)
 from .acq_actions import DECISIONS
 from .acq_costs import ProductError
 from .db import session_scope
@@ -101,6 +103,23 @@ def opening(company_id, topic="today"):
                    "topics": [chat_facts.short(report, chat_facts.pack()["rules"]["shown"])]})
 
 
+def files(company_id, uploads, answers, chat_id=None):
+    """Files dropped into the chat, [(name, bytes, the day it was saved or None)]. Returns the
+    chat's ID, or raises chat_files.Question: then nothing was stored, and the same files come
+    again with the seller's answer to it."""
+    rules = chat_facts.pack()["rules"]
+    if len(uploads) > rules["files"]:
+        raise ProductError(f"一次最多传 {rules['files']} 个文件。")
+    with session_scope() as session:
+        _open(session, company_id, chat_id, rules)
+    answer = _dated(chat_files.take(company_id, uploads, answers))
+    names = "、".join(name for name, _raw, _saved in uploads)
+    with session_scope() as session:
+        row = _add(session, company_id, chat_id, {"question": f"上传文件：{names}", "files": True},
+                   state=ACQ_DRAFT_OPEN, body=acq_drafts.write(answer))
+        return int(row.product_id)
+
+
 def _question(value, most):
     text = "\n".join(filter(None, (" ".join(line.split()) for line in value.splitlines()))) \
         if isinstance(value, str) else ""
@@ -109,6 +128,11 @@ def _question(value, most):
     if len(text) > most:
         raise ProductError(f"问题太长，最多 {most} 个字符。")
     return text
+
+
+def _asked(facts):
+    """An earlier question as the model reads it. The name of a file stays here."""
+    return "（上传了文件）" if facts.get("files") else facts["question"]
 
 
 def begin(company_id, question, chat_id=None):
@@ -120,7 +144,7 @@ def begin(company_id, question, chat_id=None):
     if name is None:
         raise acq_drafts.NoModel(NO_KEY)
     with session_scope() as session:
-        history = [{"question": acq_drafts.read(r.facts_json)["question"],
+        history = [{"question": _asked(acq_drafts.read(r.facts_json)),
                     "answer": chat_agent.plain(acq_drafts.read(r.body))}
                    for r in _open(session, company_id, chat_id, rules) if r.body]
     # The run says nothing about the question: its title is not encrypted.

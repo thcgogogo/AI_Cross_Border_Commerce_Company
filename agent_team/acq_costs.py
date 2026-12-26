@@ -76,11 +76,12 @@ class PackError(Exception):
 
 
 class ProductError(ValueError):
-    """Something the seller can fix. `messages` are shown to them as they are."""
+    """Something the seller can fix. `messages` are shown to them as they are. `missing` says
+    what the file itself does not say and the seller can: currency, period or product."""
 
-    def __init__(self, messages, status=400):
+    def __init__(self, messages, status=400, missing=""):
         self.messages = [messages] if isinstance(messages, str) else list(messages)
-        self.status = status
+        self.status, self.missing = status, missing
         super().__init__("\n".join(self.messages))
 
 
@@ -510,9 +511,29 @@ def read_rows(raw, filename, max_rows=MAX_ROWS):
     raise ProductError("请上传 .xlsx 或 .csv 文件。")
 
 
+def recognise(lines):
+    """Whether these first lines of a file are a cost sheet: a product ID with its platform, or
+    with two more of our columns."""
+    index = _header_index(sheet_pack())
+    fields = {index.get(_header(c)) for c in lines[0]} - {None} if lines else set()
+    return "product_id" in fields and ("platform" in fields or len(fields) > 2)
+
+
 def import_products(company_id, raw, filename):
+    """Add or update products from a file. Returns {added, updated, ignored_columns}."""
+    with session_scope() as session:
+        out = save_products(session, company_id, raw, filename)
+    return {k: out[k] for k in ("added", "updated", "ignored_columns")}
+
+
+def _plain(value):
+    return "空" if value in (None, "") else f"{value:f}" if isinstance(value, Decimal) else str(value)
+
+
+def save_products(session, company_id, raw, filename):
     """Add or update products from a file, matched by platform, product ID and SKU. Blank
-    cells keep what is saved. Returns {added, updated, ignored_columns}."""
+    cells keep what is saved. Returns {added, updated, ignored_columns, changes}: `changes`
+    says of every saved value that is not the same any more what it was and is."""
     rows = read_rows(raw, filename)
     if not rows or not any(as_text(c) for c in rows[0]):
         raise ProductError("第一行要写列名。可以先下载模板。")
@@ -536,45 +557,46 @@ def import_products(company_id, raw, filename):
     if problems:
         raise ProductError(problems)
 
-    with session_scope() as session:
-        saved = {(p.platform, p.product_id, p.sku): p for p in
-                 session.query(AcqProduct).filter_by(company_id=company_id)}
-        seen, added, updated = {}, 0, 0
-        for line, cells in enumerate(rows[1:], start=2):
-            data = {f: cells[at] for at, f in columns.items() if at < len(cells)}
-            if not any(as_text(v) for v in data.values()):
-                continue
-            key = (_platform_key(data.get("platform"), packs),
-                   _id_text(data.get("product_id")), as_text(data.get("sku")))
-            p = saved.get(key)
-            try:
-                values = clean(data, packs, sheet, from_file=True,
-                               saved=_row(p) if p else None)
-            except ProductError as e:
-                problems += [f"第 {line} 行：{m}" for m in e.messages]
-                continue
-            if key in seen:
-                problems.append(f"第 {line} 行：和第 {seen[key]} 行是同一个商品。")
-                continue
-            seen[key] = line
-            if p is None:
-                p = AcqProduct(company_id=company_id, created_at=now)
-                session.add(p)
-                added += 1
-            else:
-                updated += 1
-            for field, value in values.items():
-                setattr(p, field, value)
-            p.updated_at = now
-            if p.costs_at is None or any(as_text(data.get(f)) for f in COST_FIELDS):
-                p.costs_at = now             # a file of stock alone confirms no cost
-        if problems:          # raising rolls the whole file back
-            more = len(problems) - MAX_ERRORS
-            raise ProductError(problems[:MAX_ERRORS]
-                               + ([f"还有 {more} 处问题没有列出。"] if more > 0 else []))
-        if not seen:
-            raise ProductError("文件里没有商品。请从第二行开始，每行填一个商品。")
-    return {"added": added, "updated": updated, "ignored_columns": ignored}
+    saved = {(p.platform, p.product_id, p.sku): p for p in
+             session.query(AcqProduct).filter_by(company_id=company_id)}
+    seen, added, updated, changes = {}, 0, 0, []
+    for line, cells in enumerate(rows[1:], start=2):
+        data = {f: cells[at] for at, f in columns.items() if at < len(cells)}
+        if not any(as_text(v) for v in data.values()):
+            continue
+        key = (_platform_key(data.get("platform"), packs),
+               _id_text(data.get("product_id")), as_text(data.get("sku")))
+        p = saved.get(key)
+        try:
+            values = clean(data, packs, sheet, from_file=True, saved=_row(p) if p else None)
+        except ProductError as e:
+            problems += [f"第 {line} 行：{m}" for m in e.messages]
+            continue
+        if key in seen:
+            problems.append(f"第 {line} 行：和第 {seen[key]} 行是同一个商品。")
+            continue
+        seen[key] = line
+        if p is None:
+            p = AcqProduct(company_id=company_id, created_at=now)
+            session.add(p)
+            added += 1
+        else:
+            updated += 1
+            name = p.name or p.product_id
+            changes += [f"{name}：{LABELS[f]} {_plain(getattr(p, f))} → {_plain(v)}"
+                        for f, v in values.items() if f in LABELS and getattr(p, f) != v]
+        for field, value in values.items():
+            setattr(p, field, value)
+        p.updated_at = now
+        if p.costs_at is None or any(as_text(data.get(f)) for f in COST_FIELDS):
+            p.costs_at = now             # a file of stock alone confirms no cost
+    if problems:              # raising rolls the whole file back
+        more = len(problems) - MAX_ERRORS
+        raise ProductError(problems[:MAX_ERRORS]
+                           + ([f"还有 {more} 处问题没有列出。"] if more > 0 else []))
+    if not seen:
+        raise ProductError("文件里没有商品。请从第二行开始，每行填一个商品。")
+    return {"added": added, "updated": updated, "ignored_columns": ignored, "changes": changes}
 
 
 def template_xlsx():

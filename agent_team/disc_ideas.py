@@ -98,6 +98,14 @@ def _period(text, rules):
     raise failed or ProductError("看不出这份列表是哪段时间的。请选「过去 12 个月」再下载。" + PASTE)
 
 
+def recognise(lines):
+    """Whether these first lines of a file are a list of rising searches."""
+    rules = pack()
+    first = [as_text(line[0]).lower() for line in lines if line]
+    return bool(first) and (first[0] in (rules["columns"]["word"], rules["topics"])
+                            or rules["rising"].lower() in first)
+
+
 def _new_layout(lines, filename, rules):
     """(rows of [word, growth, line number], last day) of the new page's file."""
     header = [as_text(c).lower() for c in lines[0]]

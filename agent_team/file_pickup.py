@@ -395,6 +395,20 @@ def _inspect(data, name, all_units, company_name):
             else no("unreadable", "日期一列无法识别"))
 
 
+def recognise(company_id, name, data):
+    """What a finance export is, in words ("银行流水，用于对账"), or "" when it is none."""
+    all_units = units(company_id)
+    found = _inspect(data, name, all_units,
+                     metrics_store.get_profile(company_id).get("company_name"))
+    if found["status"] == "unclear":
+        return f"财务文件，但{found['reason']}"
+    uses = {}
+    for key, match in found["matches"].items():
+        source = all_units[key].source
+        uses.setdefault(ROLES[source][match["role"]].label, []).append(SOURCE_LABELS[source])
+    return "，或者".join(f"{label}，用于{'、'.join(dict.fromkeys(of))}" for label, of in uses.items())
+
+
 def _layout_key(all_units, company_name):
     """Changes when a file read earlier could now be recognised differently."""
     return hashlib.sha256(json.dumps(

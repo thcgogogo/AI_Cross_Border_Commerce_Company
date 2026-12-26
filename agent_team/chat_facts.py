@@ -15,6 +15,8 @@ One topic:
     total      how many things there are to show; `items` holds the first of them
     notes      what is missing or old: with a note, the answer is not complete
     basis      which files and days it rests on
+    state      {thing: (its name, its verdict)} of everything that waits, to compare two reports;
+               never shown and never stored
 """
 import re
 from decimal import Decimal
@@ -41,7 +43,8 @@ def validate_pack():
     data = pack()
     acq_costs.need(data["rules"], PACK, (
         "shown", "look_items", "looks", "calls", "seconds", "stuck_minutes", "max_tokens",
-        "question_chars", "answer_chars", "about_chars", "products", "history", "turns", "chats"))
+        "question_chars", "answer_chars", "about_chars", "products", "history", "turns", "chats",
+        "files", "file_changes", "file_names"))
     if data["rules"]["seconds"] >= data["rules"]["stuck_minutes"] * 60:
         raise acq_costs.PackError(f"{PACK}.yaml: stuck_minutes must be longer than seconds")
     acq_costs.need(data["topics"], PACK, TOPICS)
@@ -82,7 +85,7 @@ def _item(name, verdict, **more):
 
 
 def _report(topic, headline, rows=(), of=None, *, count=0, total=0, notes=(), basis=(),
-            found=True, about=""):
+            found=True, about="", state=None):
     """`of` turns a row into an item. Only the first rows are, a shop can have thousands."""
     rules, rows = pack(), list(rows)
     title, link = (rules["topics"][topic][k] for k in ("title", "link"))
@@ -90,6 +93,7 @@ def _report(topic, headline, rows=(), of=None, *, count=0, total=0, notes=(), ba
     return {"topic": topic, "title": title, "headline": headline, "items": items,
             "count": count, "total": max(total, len(rows)), "notes": [n for n in notes if n],
             "basis": [b for b in basis if b], "found": found, "about": about,
+            "state": state or {},
             "link": {"href": link[0], "label": link[1]}}
 
 
@@ -249,7 +253,7 @@ def _tally(rows):
 def _blocked(b):
     """Search terms without a verdict, and what would give them one."""
     what = f"{b['terms']} 个搜索词（花了 {money(b['spend'], b['currency'])}）"
-    names = _names(b["names"])
+    names = _names([name or code for name, code in zip(b["names"], b["products"])])
     return {
         ads_engine.NO_PRODUCT: f"{what}没有判断：不知道它们的广告组在卖哪个商品。请上传「推广的商品报告」。",
         ads_engine.NO_COSTS: f"{what}没有判断：{names} 还没填好成本。",
@@ -296,8 +300,12 @@ def _ads(company_id, about):
     if held:
         notes.append(f"{held} 个可以加价的词先等一等：商品缺货，或者丢了购买按钮。")
     head = (f"{len(open_)} 个搜索词需要处理：{_tally(open_)}。" if open_ else
-            "现在没有需要处理的搜索词。" if any(m["to"] for m in markets) else "广告数据还太少，暂时不能判断。")
-    return _report("ads", head, _by_stake(open_), item, count=len(open_), notes=notes, basis=basis)
+            "广告数据还太少，暂时不能判断。" if not any(m["to"] for m in markets) else
+            "搜索词还没有判断，原因写在下面。" if page["blocked"] and not page["terms"] else
+            "有判断的搜索词里，没有需要处理的。" if page["blocked"] else "现在没有需要处理的搜索词。")
+    return _report("ads", head, _by_stake(open_), item, count=len(open_), notes=notes, basis=basis,
+                   state={tuple(t[f] for f in ("country", "currency", "campaign", "ad_group", "term")):
+                          (t["term"], t["label"]) for t in open_})
 
 
 def _buyers(company_id, about):
@@ -313,6 +321,8 @@ def _buyers(company_id, about):
         notes.append(f"流量数据已经 {page['age_days']} 天没更新，下面的判断可能过时。请上传新的报告。")
     if not was:
         notes.append("还缺再之前四周的流量报告，所以没法对比。")
+    if not page["products"] and not page["unlisted"]:
+        notes.append("产品成本表里还没有 Amazon 商品，所以没有判断。请先填写成本表。")
     if page["unlisted"]:
         notes.append(f"报告里没有这些商品：{_names([p['title'] for p in page['unlisted']])}。"
                      "请确认成本表里填的是子 ASIN。")
@@ -332,7 +342,8 @@ def _buyers(company_id, about):
     head = (f"{len(open_)} 个商品需要处理：{_tally(open_)}。" if open_ else
             "数据还不够，看不出有没有流失买家。" if len(unsure) == len(page["products"]) else
             "没有发现新的流失。")
-    return _report("buyers", head, open_, item, count=len(open_), notes=notes, basis=basis)
+    return _report("buyers", head, open_, item, count=len(open_), notes=notes, basis=basis,
+                   state={p["product_id"]: (p["title"], p["label"]) for p in open_})
 
 
 def _creators(company_id, about):
@@ -364,7 +375,9 @@ def _creators(company_id, about):
     order = sorted(_by_stake(open_), key=lambda c: c["verdict"] != tiktok.MORE)
     head = (f"{len(open_)} 个达人需要处理：{_tally(order)}。" if open_ else
             f"现在没有需要处理的达人。满 {page['min_orders']} 个已结算订单才会判断。")
-    return _report("creators", head, order, item, count=len(open_), notes=notes, basis=basis)
+    return _report("creators", head, order, item, count=len(open_), notes=notes, basis=basis,
+                   state={(c["creator"], c["currency"]): (f"@{c['creator']}", c["label"])
+                          for c in open_})
 
 
 def _costs(company_id, about):
@@ -396,7 +409,14 @@ def _costs(company_id, about):
     notes += [f"{COST_WORDS[s]}：{_names([r['name'] or r['product_id'] for r in states[s]])}。"
               for s in (acq_costs.STATE_LOSS, acq_costs.STATE_NO_ROOM, acq_costs.STATE_MISSING)
               if s in states]
-    return _report("costs", head, ok + worry, _cost, count=len(worry), notes=notes, basis=basis)
+
+    def most(r):
+        return f"每单最多花 {money(r['limit']['spend'], r['currency'])}" if (
+            r["limit"]["state"] == acq_costs.STATE_OK) else COST_WORDS[r["limit"]["state"]]
+
+    return _report("costs", head, ok + worry, _cost, count=len(worry), notes=notes, basis=basis,
+                   state={(r["platform"], r["product_id"], r["sku"]): (
+                       r["name"] or r["product_id"], most(r)) for r in rows})
 
 
 _OF_TYPE = {"term": _term, "product": _product, "creator": _creator}
@@ -440,9 +460,34 @@ def look(company_id, topic, about=""):
     return TOPICS[topic](company_id, " ".join(str(about or "").split()))
 
 
+def changes(before, after, notes=False):
+    """What is different between two reports on one topic, in sentences. [] for nothing, and
+    when there was nothing to compare with. `notes` adds what has become missing or urgent, for
+    a topic whose report is not shown: a product that can no longer pay for ads takes its
+    searches off the list, and the reason is the thing to act on."""
+    if not before["found"] or not after["found"]:
+        return []
+    most, was, now = pack()["rules"]["file_names"], before["state"], after["state"]
+
+    def names(rows):
+        return "、".join(rows[:most]) + (f" 等 {len(rows)} 个" if len(rows) > most else "")
+
+    new = [f"{_clip(n, 40)}（{verdict}）" for k, (n, verdict) in now.items() if k not in was]
+    gone = [_clip(n, 40) for k, (n, _v) in was.items() if k not in now]
+    other = [f"{_clip(n, 40)}（{was[k][1]} → {verdict}）" for k, (n, verdict) in now.items()
+             if k in was and was[k][1] != verdict]
+    more, less, changed = ("新增 {} 个商品", "少了 {} 个商品", "{} 个商品变了") if (
+        after["topic"] == "costs") else (
+        "新增 {} 个要处理的", "{} 个不在要处理的清单里了", "{} 个判断变了")
+    return [f"{words.format(len(rows))}：{names(rows)}。" for words, rows in (
+        (more, new), (changed, other), (less, gone)) if rows] + [
+        n for n in after["notes"] if notes and n not in before["notes"]]
+
+
 def cut(report, items):
     """A topic as it is stored and shown: these things, and how many more there are."""
-    return {**report, "items": list(items), "more": report["total"] - len(items)}
+    shown = {k: v for k, v in report.items() if k != "state"}
+    return {**shown, "items": list(items), "more": report["total"] - len(items)}
 
 
 def short(report, most):

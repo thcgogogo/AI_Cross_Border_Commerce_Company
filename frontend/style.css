@@ -1633,6 +1633,13 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .chat-box textarea { resize: vertical; line-height: 1.5; }
 .chat-box .run-btn { width: auto; margin: 0; padding: 12px 24px; }
 .chat-box p { grid-column: 1 / -1; margin: 0; }
+.chat-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 12px 0 0; }
+.chat-upload span { flex: 1 1 220px; }
+.chat-over { outline: 2px dashed var(--accent); outline-offset: 10px; border-radius: 14px; }
+.chat-ask { margin-bottom: 18px; border-color: var(--accent); }
+.chat-options { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.chat-options select { width: auto; margin: 0; }
+.chat-change { margin: 14px 0 0; }
 .chat-today { margin-top: 26px; }
 .chat-past { margin-top: 26px; }
 .chat-past ul { list-style: none; margin: 0 0 14px; padding: 0; }

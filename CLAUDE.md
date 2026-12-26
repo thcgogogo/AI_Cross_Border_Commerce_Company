@@ -35,8 +35,8 @@ Five surfaces, all sign-in required:
   **Listing 改进** (Amazon) and **商品图片** (Amazon, TikTok Shop, Shopify). A section of its own, not a
   part of 获客, which only links to it (see "商品素材").
 
-- **聊天** (`/chat`) — one box to ask about the shop; short reports from the same engines the pages
-  use. Meant to become the front door later (see "聊天").
+- **聊天** (`/chat`) — one box to ask about the shop or drop a report file into; short reports from the
+  same engines the pages use. Meant to become the front door later (see "聊天").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -423,6 +423,15 @@ verdict, trend or profit turned round, links, promises, "I have done it", and "a
 waits or a note says data is missing. One repair, then its words are dropped and the page says so; what was
 looked up is always shown. The app's conclusion stands on top, the model's words under it as AI 说明. It can only
 look: 已做 / 不做 / 稍后 are the seller's clicks on `/api/acquisition/actions`, finance items link to 今日.
+**Files** dropped into the chat go to `chat_files.py` (`POST /api/chat/files`), which needs no model and no key.
+`_recognise` tells by the column names what a file is (each reader module has a small `recognise`); six kinds
+are read here by the strict readers of 获客, the other kinds are named and their page is linked, anything else is
+refused. All files of one drop are stored in one transaction or none, so the importers of `acq_costs` and
+`acq_imports` have a `save_*` half that takes a session. What a file does not say (`ProductError.missing`:
+currency, period, product), and a cost sheet that would change saved figures, raise `Question`: nothing is
+stored, the page keeps the files and sends them again with the answer. The answer lists what was read and
+`chat_facts.changes` between the reports before and after (`state`, never stored), also for topics the file only
+moves (`FEEDS`: a cost sheet moves the ads). The name of a file never reaches a model.
 Model: `config.chat_model()` (`CHAT_MODEL`, default `qwen-plus`), only on the account's own key. `chat.py`
 keeps one `acq_drafts` row of kind `chat` per question (`product_id` = ID of the chat = its first row;
 `edited_body` says what is being looked at while a model works); reports keep the figures of their day, the
@@ -460,7 +469,7 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理, 本周行动, 效果追踪);
-商品素材 (Listing 改进, 商品图片); 聊天 (questions about today, ads, buyers, creators, costs);
+商品素材 (Listing 改进, 商品图片); 聊天 (questions about today, ads, buyers, creators, costs; six kinds of report files);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
 (own keys for 聊天 and the writers of 商品素材 and 获客). Planned (no code
 yet): Amazon

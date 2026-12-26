@@ -81,7 +81,7 @@ PERIOD_NEEDED = {TRAFFIC: ("product_id", "sessions", "units", "buy_button_pct"),
 PERIOD_RULES = ("chance", "min_change_pct", "buy_button_pct", "share_gap_pct", "period_days",
                 "shortest_days", "longest_days", "longest_query_days", "gap_days", "lag_days",
                 "stale_days")
-ORDERS_LABEL = "联盟订单"
+ORDERS, ORDERS_LABEL = "orders", "联盟订单"
 ORDER_COLUMNS = {
     "order_id": "订单 ID", "product_id": "商品 ID", "sku_id": "SKU ID", "creator": "达人用户名",
     "content_type": "内容类型", "content_id": "内容 ID", "ordered_on": "下单时间",
@@ -191,6 +191,24 @@ def _column_index(columns, file):
             if index.setdefault(_column(name)[0], field) != field:
                 raise PackError(f"{file}.yaml: '{name}' names two columns")
     return index
+
+
+def recognise(lines):
+    """Which report the first lines of a file belong to, or None. Its reader decides whether
+    everything it needs is there."""
+    kind = _period_kind(lines)[0]
+    if kind or not lines:
+        return kind
+    names = {_column(c)[0] for c in lines[0]}
+    order, creator = ({_column(n)[0] for n in orders_pack()["columns"][f]}
+                      for f in ("order_id", "creator"))
+    if names & order and names & creator:
+        return ORDERS
+    index = _column_index(ads_pack()["columns"], "amazon_ads")
+    fields = {index.get(n) for n in names}
+    if fields & {"campaign", "ad_group"} and fields & {"term", "product_id"}:
+        return SOURCE_ADS if "term" in fields else SOURCE_PRODUCTS
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -317,15 +335,16 @@ def read_report(raw, filename, currency=""):
     if problems:
         raise ProductError(problems)
     days, rows = read_dates(row[f] for _at, row in data for f in dated), {}
-    asin = re.compile(acq_costs.platform_packs()[AMAZON]["id_pattern"])
+    asin, missing = re.compile(acq_costs.platform_packs()[AMAZON]["id_pattern"]), set()
     for at, row in data:
         try:
             _add_row(rows, kind, row, [days[row[f]] for f in dated], currency, currencies,
                      pack["match_types"], asin)
         except ProductError as e:
             problems += [f"第 {at} 行：{m}" for m in e.messages]
+            missing.add(e.missing)
     if problems:
-        raise ProductError(problems)
+        raise ProductError(problems, missing=missing.pop() if len(missing) == 1 else "")
     date_to = max(r["date_to"] for r in rows.values())
     if date_to > operator_items.business_today() + timedelta(days=1):
         raise ProductError(f"报告里有还没到的日期：{date_to.isoformat()}。请检查日期列。")
@@ -360,7 +379,7 @@ def _add_row(rows, kind, row, days, currency, currencies, match_types, asin):
             problems.append("搜索词是空的")
         out["currency"] = row.get("currency", "").upper() or currency
         if not out["currency"]:
-            raise ProductError("文件里没有币种。请在上传前选好「报告币种」。")
+            raise ProductError("文件里没有币种。请在上传前选好「报告币种」。", missing="currency")
         if out["currency"] not in currencies:
             problems.append(f"不支持的币种：{out['currency'][:8]}")
     else:
@@ -433,14 +452,20 @@ def import_reports(company_id, files, currency="", saved_on=()):
                            + ([f"还有 {more} 处问题没有列出。"] if more > 0 else []))
     try:
         with session_scope() as session:
-            for _name, report in sorted(reports, key=lambda r: r[1]["date_to"]):
-                _store(session, company_id, report)
+            save_reports(session, company_id, [r for _name, r in reports])
     except IntegrityError as e:
         raise ProductError("另一份报告正在保存，请稍后再上传。", 409) from e
     return [{"name": name, "kind": r["kind"], "label": KIND_LABELS[r["kind"]],
              "rows": len(r["rows"]), "date_from": r["date_from"].isoformat(),
              "date_to": r["date_to"].isoformat()}
             for name, r in reports]
+
+
+def save_reports(session, company_id, reports):
+    """Store ad reports as `read_report` gives them, each with the day it was saved
+    (`saved_on`). `kept` tells of each how many of its rows were not already there, newer."""
+    for report in sorted(reports, key=lambda r: r["date_to"]):
+        report["kept"] = _store(session, company_id, report)
 
 
 def _store(session, company_id, report):
@@ -474,6 +499,7 @@ def _store(session, company_id, report):
                     "market_json": json.dumps({"country": row["country"], **about})})
     if new:
         session.execute(T.__table__.insert(), new)
+    return len(new)
 
 
 def clear_reports(company_id):
@@ -523,7 +549,7 @@ def _check_period(kind, start, end, rules):
 
 def read_period_report(raw, filename, period, product_id=""):
     """One report as {kind, digest, date_from, date_to, product_id, currency, rows}. `period`
-    and `product_id` are what the seller entered."""
+    and `product_id` are what the seller entered, None and "" when they were not asked yet."""
     pack, lines = traffic_pack(), acq_costs.read_rows(raw, filename, MAX_ROWS)
     if len(lines) > MAX_ROWS + 1:
         raise ProductError(f"一份报告最多 {MAX_ROWS} 行。")
@@ -561,6 +587,8 @@ def read_period_report(raw, filename, period, product_id=""):
         report["product_id"] = _about_product(about, product_id)
         period = _about_period(about, data, period)
         report["rows"] = _query_rows(data, labels)
+    if period is None:
+        raise ProductError("请填写报告的开始日期和结束日期。", missing="period")
     _check_period(kind, *period, pack["rules"])
     return {**report, "date_from": period[0], "date_to": period[1]}
 
@@ -575,7 +603,8 @@ def _about_product(about, chosen):
         raise ProductError(f"文件里写的是 {next(iter(stated))}，不是你选的 {chosen}。")
     code = next(iter(stated), chosen)
     if not code:
-        raise ProductError("文件里没有写是哪个商品。请先在「商品」里选好，再上传。")
+        raise ProductError("文件里没有写是哪个商品。请先在「商品」里选好，再上传。",
+                           missing="product")
     if not re.fullmatch(acq_costs.platform_packs()[AMAZON]["id_pattern"], code):
         raise ProductError(f"ASIN 的格式不对：{code[:40]}")
     return code
@@ -590,6 +619,8 @@ def _about_period(about, data, period):
             return tuple(sorted(map(date.fromisoformat, stated)))
         except ValueError:
             pass
+    if period is None:
+        return None
     try:
         days = read_dates(r["date"] for _line, r in data if r.get("date")).values()
     except ProductError:            # "03/04/2026" can be two days: nothing to check against
@@ -681,19 +712,24 @@ def import_period_reports(company_id, files, date_from, date_to, product_id=""):
         more = len(problems) - acq_costs.MAX_ERRORS
         raise ProductError(problems[:acq_costs.MAX_ERRORS]
                            + ([f"还有 {more} 处问题没有列出。"] if more > 0 else []))
-    places = [(r["kind"], r["product_id"], r["date_from"], r["date_to"]) for r in reports]
-    if len(set(places)) < len(places):
-        raise ProductError("同一段日期有两份一样的报告。每段日期请分开上传。")
     try:
         with session_scope() as session:
-            for report in reports:
-                (_store_traffic if report["kind"] == TRAFFIC else _store_queries)(
-                    session, company_id, report)
+            save_period_reports(session, company_id, reports)
     except IntegrityError as e:
         raise ProductError("另一份报告正在保存，请稍后再上传。", 409) from e
     return [{"kind": r["kind"], "label": PERIOD_LABELS[r["kind"]], "rows": len(r["rows"]),
              "product_id": r["product_id"], "date_from": r["date_from"].isoformat(),
              "date_to": r["date_to"].isoformat()} for r in reports]
+
+
+def save_period_reports(session, company_id, reports):
+    """Store traffic and search query reports as `read_period_report` gives them."""
+    places = [(r["kind"], r["product_id"], r["date_from"], r["date_to"]) for r in reports]
+    if len(set(places)) < len(places):
+        raise ProductError("同一段日期有两份一样的报告。每段日期请分开上传。")
+    for report in reports:
+        (_store_traffic if report["kind"] == TRAFFIC else _store_queries)(
+            session, company_id, report)
 
 
 def _used_before(session, T, mine, report):
@@ -837,11 +873,13 @@ def read_creator_orders(raw, filename, currency=""):
         return found[0] if found else text
 
     days, rows, seen, unpaid = read_dates(day_of(r["ordered_on"]) for _at, r in data), {}, {}, set()
+    missing = set()
     for at, row in data:
         try:
             line = _order_line(row, fields, pack, stated or as_text(currency).upper(), currencies)
         except ProductError as e:
             problems += [f"第 {at} 行：{m}" for m in e.messages]
+            missing.add(e.missing)
             continue
         if line is None:
             unpaid.add(row["order_id"])
@@ -850,9 +888,10 @@ def read_creator_orders(raw, filename, currency=""):
         key = (line["order_id"], line["sku"])
         if rows.setdefault(key, line) != line:
             problems.append(f"第 {at} 行：和第 {seen[key]} 行是同一个订单的同一个 SKU，但内容不一样")
+            missing.add("")
         seen.setdefault(key, at)
     if problems:
-        raise ProductError(problems)
+        raise ProductError(problems, missing=missing.pop() if len(missing) == 1 else "")
     late = max((r["ordered_on"] for r in rows.values()), default=None)
     if late and late > operator_items.business_today() + timedelta(days=1):
         raise ProductError(f"文件里有还没到的日期：{late.isoformat()}。请检查下单时间。")
@@ -892,7 +931,7 @@ def _order_line(row, fields, pack, currency, currencies):
             problems.append(f"{ORDER_COLUMNS[column]}不对：{out[field][:40] or '（空）'}")
     out["currency"] = row.get("currency", "").upper() or currency
     if not out["currency"]:
-        raise ProductError("文件里没有币种。请在上传前选好「文件币种」。")
+        raise ProductError("文件里没有币种。请在上传前选好「文件币种」。", missing="currency")
     if out["currency"] not in currencies:
         problems.append(f"不支持的币种：{out['currency'][:8]}")
 
@@ -957,30 +996,39 @@ def _progress(line, statuses):
 
 def import_creator_orders(company_id, files, currency=""):
     """Save affiliate order files given as [(name, bytes)]. Returns what they held."""
-    statuses, problems, rows, unpaid = orders_pack()["statuses"], [], {}, 0
+    problems, found = [], []
     for name, raw in files:
         try:
-            found = read_creator_orders(raw, name, currency)
+            found.append(read_creator_orders(raw, name, currency))
         except ProductError as e:
             problems += [f"{name}：{m}" if len(files) > 1 else m for m in e.messages]
-            continue
-        unpaid += found["unpaid"]
-        for key, row in found["rows"].items():
-            if key not in rows or _progress(row, statuses) >= _progress(rows[key], statuses):
-                rows[key] = {**row, "digest": found["digest"]}
     if problems:
         more = len(problems) - acq_costs.MAX_ERRORS
         raise ProductError(problems[:acq_costs.MAX_ERRORS]
                            + ([f"还有 {more} 处问题没有列出。"] if more > 0 else []))
-    if not rows:
-        raise ProductError("文件里的订单都还没有付款，等付款后再上传。")
     try:
         with session_scope() as session:
-            _store_orders(session, company_id, rows, statuses)
+            out = save_creator_orders(session, company_id, found)
     except IntegrityError as e:
         raise ProductError("另一份文件正在保存，请稍后再上传。", 409) from e
-    days = [r["ordered_on"] for r in rows.values()]
-    return {"orders": len({order for order, _sku in rows}), "unpaid": unpaid,
+    return {k: v for k, v in out.items() if k != "kept"}
+
+
+def save_creator_orders(session, company_id, files):
+    """Store affiliate orders as `read_creator_orders` gives them, one entry per file. Returns
+    what they held together; `kept` counts the lines that were not already there, further
+    along."""
+    statuses, rows = orders_pack()["statuses"], {}
+    for found in files:
+        for key, row in found["rows"].items():
+            if key not in rows or _progress(row, statuses) >= _progress(rows[key], statuses):
+                rows[key] = {**row, "digest": found["digest"]}
+    if not rows:
+        raise ProductError("文件里的订单都还没有付款，等付款后再上传。")
+    kept, days = _store_orders(session, company_id, rows, statuses), [
+        r["ordered_on"] for r in rows.values()]
+    return {"orders": len({order for order, _sku in rows}), "kept": kept,
+            "unpaid": sum(f["unpaid"] for f in files),
             "creators": len({r["creator"] for r in rows.values()}),
             "date_from": min(days).isoformat(), "date_to": max(days).isoformat()}
 
@@ -1007,6 +1055,7 @@ def _store_orders(session, company_id, rows, statuses):
            for key, row in rows.items() if key not in newer]
     if new:
         session.execute(T.__table__.insert(), new)
+    return len(new)
 
 
 def clear_creator_orders(company_id):

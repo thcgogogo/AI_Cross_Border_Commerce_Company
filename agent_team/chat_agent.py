@@ -343,7 +343,8 @@ def _answer(llm, name, question, look, rules, late, *, history=(), products=(),
 def plain(result):
     """What was answered, as one line the model reads when the seller asks on."""
     said = "".join(words for _kind, words in result.get("said") or [])
+    read = "、".join(dict.fromkeys(r["label"] for r in result.get("read") or []))
     names = [item["name"] for t in result["topics"] for item in t["items"]]
     heads = [t["headline"] for t in result["topics"]]
-    return " ".join(filter(None, [said or " ".join(heads),
+    return " ".join(filter(None, [f"（读入了：{read}）" if read else "", said or " ".join(heads),
                                   f"（列出了：{'、'.join(names)}）" if names else ""]))

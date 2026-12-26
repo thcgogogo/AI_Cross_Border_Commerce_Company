@@ -6,13 +6,19 @@
 // until it is there. The app's own conclusion is always on top; what the model wrote stands
 // under it with the label AI. The buttons answer a suggestion like those of 获客 do: they record
 // what the seller did, and change nothing at Amazon or TikTok.
+//
+// Files can be dropped anywhere on the page. The app reads them itself. When a file leaves
+// something out, the server stores nothing and asks one question; this page keeps the files and
+// sends them again with the answer.
 // ===========================================================================
 import * as api from "../api.js";
 import { cny, esc, pageHead, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
-import { answers, day } from "./acquisition_ads.js";
+import { answers, day, errorHTML } from "./acquisition_ads.js";
 
 const POLL_MS = 1500;
+const MAX_MB = 45;                    // of one drop; the server takes 50 MB with everything around
+const FEW = 8;                        // more choices than this become a list
 const TONES = {
   "pill-error": ["停投", "查退款", "暂停", "访客减少", "转化下降", "丢了购买按钮", "缺货", "亏钱"],
   "pill-running": ["降价", "降佣金", "利润不够", "缺成本"],
@@ -68,6 +74,15 @@ function topicHTML(topic, answered, under) {
   topic.more ? `还有 ${esc(topic.more)} 条没有列出。` : ""}${link(topic.link)}</div></div>`;
 }
 
+// What was read, what was left for another page, and what that changed.
+function filesHTML(a) {
+  return `<p class="chat-head">${a.read.length ? "文件读好了。" : "这次没有读入文件。"}</p>
+    <ul class="acq-notes">${a.read.map((r) => `<li><b>${esc(r.label)}</b>（${esc(r.names.join("、"))}）：${esc(r.text)}</li>`).join("")}
+      ${a.others.map((o) => `<li>${esc(o.name)}：${esc(o.text)}${o.link ? ` ${link(o.link)}` : ""}</li>`).join("")}</ul>
+    ${a.changes.length ? `<p class="chat-change"><b>和上传前比</b></p>
+      <ul class="acq-notes">${a.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}`;
+}
+
 function answerHTML(answer, answered, today) {
   if (answer.kind === "open") {
     return `<p class="chat-head">这件事在「${esc(answer.place.label)}」页面做。</p>
@@ -75,12 +90,13 @@ function answerHTML(answer, answered, today) {
   }
   if (answer.kind === "cannot") {
     return `<p class="chat-head">这个问题现在还回答不了。</p>
-      <p>可以问今天先做什么，或者问 Amazon 的广告词、流失的买家、TikTok Shop 达人、成本和每单上限。店铺以外的问题可以用 <a href="/fusion" data-nav>Fusion</a>。</p>`;
+      <p>可以问今天先做什么，或者问 Amazon 的广告词、流失的买家、TikTok Shop 达人、成本和每单上限，也可以把报告文件拖进来。店铺以外的问题可以用 <a href="/fusion" data-nav>Fusion</a>。</p>`;
   }
   if (answer.kind === "ask") return `${saidHTML(answer)}<p class="muted">请在下面补充。</p>`;
   const old = answer.date !== today
     ? `<p class="muted acq-id">这是 ${esc(day(answer.date))} 的回答，数据可能已经变了。再问一次可以看到最新的。</p>` : "";
-  return old + answer.topics.map((t, i) => topicHTML(t, answered, i ? "" : saidHTML(answer))).join("");
+  const top = answer.kind === "file" ? `<div class="chat-topic">${filesHTML(answer)}</div>` : "";
+  return old + top + answer.topics.map((t, i) => topicHTML(t, answered, i ? "" : saidHTML(answer))).join("");
 }
 
 function turnHTML(turn, chat) {
@@ -105,7 +121,26 @@ function boxHTML(home) {
       <textarea class="field-input" id="chatText" aria-label="你的问题" rows="2" maxlength="${esc(home.question_chars)}" ${ready ? "" : "disabled"}
         placeholder="${ready ? "例如：哪些广告在浪费钱？" : "填好密钥以后，可以在这里打字提问"}"></textarea>
       <button type="submit" class="run-btn" ${ready ? "" : "disabled"}>发送</button>
-      <p class="muted acq-id">${note}</p></form>`;
+      <p class="muted acq-id">${note}</p></form>
+    <div class="chat-upload"><button type="button" class="ghost-btn" data-pick>上传文件</button>
+      <input type="file" accept=".xlsx,.csv,.xls" multiple hidden>
+      <span class="muted acq-id">Amazon、TikTok 的报告或成本表，也可以直接拖进来。由程序读，不用密钥，也不会发给 AI。</span></div>`;
+}
+
+// The one thing a file does not say. The buttons are what the app thinks likely; the seller knows.
+function questionHTML(q) {
+  const few = q.options.length <= FEW;
+  return `<section class="card chat-ask" role="group" aria-label="还差一点信息"><p class="chat-head">${esc(q.text)}</p>
+    ${q.lines.length ? `<ul class="acq-notes">${q.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+    <div class="chat-options">${few
+    ? q.options.map((o) => `<button type="button" class="ghost-btn" data-option="${esc(o.value)}">${esc(o.label)}</button>`).join("")
+    : `<select class="field-input" aria-label="请选择"><option value="">请选择</option>${q.options.map((o) =>
+      `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")}</select>
+       <button type="button" class="ghost-btn" data-chosen>确定</button>`}</div>
+    ${q.dates ? `<div class="acq-dates"><label class="acq-inline">或者从 <input type="date" class="field-input" data-from></label>
+      <label class="acq-inline">到 <input type="date" class="field-input" data-to></label>
+      <button type="button" class="ghost-btn" data-dated>用这段日期</button></div>` : ""}
+    <p class="muted acq-id">文件还没有保存。 <button type="button" class="link-btn" data-cancel>不传了</button></p></section>`;
 }
 
 const readyHTML = (home) => `<div class="chat-ready"><p class="muted acq-id">现成的问题，不用密钥，也不会发送任何数据：</p>
@@ -125,24 +160,26 @@ export async function mount(el, ctx) {
   let chat = null;
   let timer = null;
   let busy = false;
+  let drop = null;                    // files waiting for an answer: {files, answers, ask}
   const first = ctx.params.chatId;
 
   el.innerHTML = `<div class="page page-narrow acq chat"><div data-part="head"></div>
     <div data-part="turns">${skeletonCard()}</div><div class="acq-msg" role="alert"></div>
-    <div data-part="ask"></div><div data-part="rest"></div></div>`;
+    <div data-part="file"></div><div data-part="ask"></div><div data-part="rest"></div></div>`;
   const page = el.firstElementChild;
   const part = (name) => page.querySelector(`[data-part="${name}"]`);
   const text = () => page.querySelector("#chatText");
 
   function say(message, ok = false) {
     const msg = page.querySelector(".acq-msg");
-    msg.textContent = message;
+    if (message instanceof Error) msg.innerHTML = errorHTML(message); else msg.textContent = message;
     msg.className = `acq-msg ${ok ? "form-ok" : "form-error"}`;
   }
 
   function lock() {
     const wait = busy || !!(chat && chat.writing);
-    page.querySelectorAll("[data-topic], .chat-box button, [data-act]").forEach((b) => { b.disabled = wait; });
+    page.querySelectorAll("[data-topic], .chat-box button, [data-act], [data-pick], .chat-ask button")
+      .forEach((b) => { b.disabled = wait; });
     if (!home.key.ready) page.querySelector(".chat-box button").disabled = true;
   }
 
@@ -192,7 +229,7 @@ export async function mount(el, ctx) {
       return await call();
     } catch (e) {
       if (isAuthError(e)) requestLogin();
-      if (page.isConnected) say(e.message);
+      if (page.isConnected) say(e);
       return null;
     } finally {
       busy = false;
@@ -208,6 +245,36 @@ export async function mount(el, ctx) {
     watch();
     const last = page.querySelector(".chat-turn:last-child");
     if (last) last.scrollIntoView({ block: "start" });
+  }
+
+  // Sends the waiting files. The server either answers with the chat or asks one thing more.
+  async function upload() {
+    part("file").innerHTML = `<p class="chat-wait"><span class="spinner" aria-hidden="true"></span>正在读文件…</p>`;
+    const next = await send(() => api.sendChatFiles(drop.files, drop.answers, chat && chat.id));
+    if (!page.isConnected) return;
+    // An answer that was refused, such as dates that are not over yet: the question stays.
+    const ask = next ? next.ask : drop.ask;
+    drop = ask ? { ...drop, ask } : null;
+    part("file").innerHTML = drop ? questionHTML(drop.ask) : "";
+    if (next && !next.ask) { show(next); return; }
+    if (drop) part("file").scrollIntoView({ block: "nearest" });
+    if (!next) page.querySelector(".acq-msg").scrollIntoView({ block: "nearest" });
+  }
+
+  function take(files) {
+    if (!files.length || !home || busy || (chat && chat.writing)) return;
+    if (files.reduce((sum, f) => sum + f.size, 0) > MAX_MB * 1024 * 1024) {
+      say(`一次最多传 ${MAX_MB} MB，请分几次上传。`);
+      return;
+    }
+    drop = { files, answers: {}, ask: null };
+    upload();
+  }
+
+  function answered(value) {
+    if (!value) { say("请先选择。"); return; }
+    drop = { ...drop, answers: { ...drop.answers, [drop.ask.key]: value } };
+    upload();
   }
 
   const load = async () => {
@@ -244,7 +311,21 @@ export async function mount(el, ctx) {
   page.addEventListener("click", async (e) => {
     const button = e.target.closest("button");
     if (!button || button.disabled) return;
-    if (button.dataset.topic) {
+    const asked = button.closest(".chat-ask");
+    if ("pick" in button.dataset) {
+      page.querySelector('input[type="file"]').click();
+    } else if ("cancel" in button.dataset) {
+      drop = null;
+      part("file").innerHTML = "";
+      say("");
+    } else if ("option" in button.dataset) {
+      answered(button.dataset.option);
+    } else if ("chosen" in button.dataset) {
+      answered(asked.querySelector("select").value);
+    } else if ("dated" in button.dataset) {
+      const [from, to] = ["from", "to"].map((k) => asked.querySelector(`[data-${k}]`).value);
+      answered(from && to ? `${from}/${to}` : "");
+    } else if (button.dataset.topic) {
       show(await send(() => api.askReady(button.dataset.topic, chat && chat.id)));
     } else if (button.dataset.act) {
       const done = await send(() => api.decideAcqActions([button.dataset.key], button.dataset.act));
@@ -262,6 +343,32 @@ export async function mount(el, ctx) {
     }
   });
 
+  page.addEventListener("change", (e) => {
+    if (e.target.type !== "file") return;
+    const files = [...e.target.files];
+    e.target.value = "";              // the same file can be chosen again after a fix
+    take(files);
+  });
+
+  // Anywhere on the page, so that a file dropped beside the box does not replace the page.
+  const holds = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  const over = (on) => page.classList.toggle("chat-over", on);
+  const drags = {
+    dragover: (e) => { if (holds(e)) { e.preventDefault(); over(true); } },
+    dragleave: (e) => { if (!e.relatedTarget) over(false); },
+    drop: (e) => {
+      if (!holds(e)) return;
+      e.preventDefault();
+      over(false);
+      take([...e.dataTransfer.files]);
+    },
+  };
+
   await load();
-  return () => clearTimeout(timer);
+  if (!page.isConnected) return undefined;      // the seller has left: nobody would remove them
+  Object.entries(drags).forEach(([name, act]) => document.addEventListener(name, act));
+  return () => {
+    clearTimeout(timer);
+    Object.entries(drags).forEach(([name, act]) => document.removeEventListener(name, act));
+  };
 }

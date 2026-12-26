@@ -104,6 +104,12 @@ def _listing(form, problems):
             "bullets": acq_drafts.lines(form.get("bullets"), "五点描述", MAX_LINES, 1000, problems)}
 
 
+def recognise(lines):
+    """Whether these first lines of a file name a review column."""
+    names = {acq_costs._header(n) for n in pack()["reviews"]["columns"]["text"]}
+    return any(names & {acq_costs._header(c) for c in header} for header in lines[:10])
+
+
 def read_review_file(raw, filename, rules):
     """Reviews from a file with a review column. Other columns, such as the buyer's name, are
     not read."""

@@ -86,6 +86,14 @@ def _header(lines, rules, currencies):
     return at, kind, found, currency
 
 
+def recognise(lines):
+    """Whether these first lines of a file are one of the two niche files."""
+    try:
+        return bool(_header(lines, pack(), acq_costs.sheet_pack()["currencies"])[1])
+    except ProductError:
+        return False
+
+
 def _above(lines, start, what):
     """What a line above the header says after `start`."""
     for cells in lines:

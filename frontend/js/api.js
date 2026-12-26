@@ -195,7 +195,8 @@ export const importAcqProducts = (formData) => postForm("/api/acquisition/produc
 export const getAcqAds = () => getJSON("/api/acquisition/ads");
 // Ad reports. The day each file was saved says how far its orders are complete: a file has no
 // line for a day without clicks.
-export function importAcqAds(files, currency) {
+// The files and, for each, the day it was saved on this computer.
+function datedFiles(files) {
   const form = new FormData();
   for (const file of files) {
     const saved = new Date(file.lastModified);
@@ -203,6 +204,10 @@ export function importAcqAds(files, currency) {
     form.append("saved_on", [saved.getFullYear(), saved.getMonth() + 1, saved.getDate()]
       .map((n) => String(n).padStart(2, "0")).join("-"));
   }
+  return form;
+}
+export function importAcqAds(files, currency) {
+  const form = datedFiles(files);
   form.append("currency", currency);
   return postForm("/api/acquisition/ads", form);
 }
@@ -384,6 +389,13 @@ export const onboardingSchedule = (channels) => postJSON("/api/onboarding/schedu
 export const getChatHome = () => getJSON("/api/chat");
 export const getChat = (id) => getJSON(`/api/chat/${encodeURIComponent(id)}`);
 export const askChat = (question, chat) => postJSON("/api/chat/ask", { question, chat });
+// The chat, or {ask: {key, text, lines, options, dates}}: the files come again with the answer.
+export function sendChatFiles(files, answers, chat) {
+  const form = datedFiles(files);
+  form.append("answers", JSON.stringify(answers));
+  if (chat) form.append("chat", chat);
+  return postForm("/api/chat/files", form);
+}
 export const askReady = (topic, chat) => postJSON("/api/chat/ready", { topic, chat });
 export const deleteChat = (id) => delJSON(`/api/chat/${encodeURIComponent(id)}`);
 
