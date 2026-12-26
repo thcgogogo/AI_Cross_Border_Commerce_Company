@@ -159,6 +159,10 @@ The database dump does not include files: back up the `appdata` volume too (uplo
 report PDFs, Fusion attachments). If you set `FERNET_KEYS`, keep the keys somewhere
 safe — encrypted files cannot be read without them.
 
+Keys entered on the 模型密钥 page are in neither: they live in the `memory` volume, in
+`memory_store/model_keys/`. Leave that folder out of ordinary backups; a seller can enter
+a key again in a minute. If you do back it up, treat the copy like the keys themselves.
+
 ---
 
 ## 4. Restore (tested)
@@ -286,6 +290,14 @@ and attachments on disk. Comma-separated, NEWEST first: rotate by prepending a n
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
+
+Model keys entered on the 模型密钥 page are always encrypted, one file per account and
+provider, readable only by the app's user. Without `FERNET_KEYS` the encryption key is
+generated once and kept beside them (`memory_store/model_keys/.secret`), which protects a
+copied file but not a copied folder, so set `FERNET_KEYS` on a server. When rotating, keep
+the old key in the list until sellers have entered their keys again: these files are
+rewritten only when a key is saved or tested. The page needs HTTPS (§1) on anything but
+your own computer.
 
 ### 8.2 Audit log
 

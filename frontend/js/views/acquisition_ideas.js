@@ -46,7 +46,7 @@ function stateHTML(list) {
   return `<div class="acq-block">${failed}<p>${open === list.words.length ? `共 ${esc(open)} 个词，还没有分类。`
     : `还有 ${esc(open)} 个词没有分类。`}${esc(left)}</p>
       <div class="acq-tools"><button type="button" class="run-btn" data-do="sort">分类</button></div>
-      <p class="muted acq-id">会调用一次你自己配置的模型，把词分成商品、品牌或 IP、不是商品。也可以在「分类结果」里自己选。</p></div>`;
+      <p class="muted acq-id">会调用一次你自己配置的模型，把词分成商品、品牌或 IP、不是商品。也可以在「分类结果」里自己选。<a href="/model-keys" data-nav>模型密钥</a></p></div>`;
 }
 
 // ---- the products -------------------------------------------------------------------

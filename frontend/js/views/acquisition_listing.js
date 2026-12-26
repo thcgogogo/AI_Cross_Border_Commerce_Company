@@ -46,7 +46,7 @@ function formHTML(w) {
         <button type="submit" class="run-btn" data-do="write">${w.draft ? "重新写" : "写新文案"}</button>
         <button type="submit" class="ghost-btn" data-do="check">只保存和检查（免费）</button>
         ${w.inputs ? `<button type="button" class="link-btn acq-del" data-do="delete">删除这个商品的材料和文案</button>` : ""}</div>
-      <p class="muted acq-id">「写新文案」会把上面的内容发给你自己配置的模型，费用由模型服务商直接向你收取。只保存和检查不调用模型。</p>
+      <p class="muted acq-id">「写新文案」会把上面的内容发给你自己配置的模型，费用由模型服务商直接向你收取。只保存和检查不调用模型。<a href="/model-keys" data-nav>模型密钥</a></p>
     </form>`;
 }
 
