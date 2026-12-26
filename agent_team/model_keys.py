@@ -231,7 +231,7 @@ def delete(company_id, provider):
 
 
 def _unreadable(p):
-    return f"你存的{p['label']}密钥读不出来了，可能是服务器的加密设置变了。请在「模型密钥」页面重新填写，或者删除它。"
+    return f"你存的{p['label']}密钥读不出来了，可能是服务器的加密设置变了。请在「设置」页面重新填写，或者删除它。"
 
 
 def of(company_id):

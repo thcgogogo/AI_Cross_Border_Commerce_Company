@@ -401,7 +401,7 @@ def test_without_an_own_key_the_server_pays_as_before(client, writing, monkeypat
 def test_one_accounts_key_never_pays_for_another(client, writing):
     _put(_client("b@example.com"), OTHER)
     r = _write(client, 400)
-    assert r["code"] == "no_models_configured" and "「模型密钥」" in r["error"]
+    assert r["code"] == "no_models_configured" and "「设置」" in r["error"]
     assert client.get(URL).get_json()["writer"] is None and writing.made == []
 
 

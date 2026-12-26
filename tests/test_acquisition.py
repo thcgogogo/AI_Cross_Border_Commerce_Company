@@ -366,7 +366,5 @@ def test_the_page_is_its_own_section(fresh):
         assert client.get(path).status_code == 200
         assert app.app.test_client().get(path).status_code == 302
     with open(os.path.join(ROOT, "frontend/js/main.js"), encoding="utf-8") as fh:
-        source = fh.read()
-    assert source.count('{ path: "/acquisition", label: "获客" }') == 2      # top bar and sheet
-    agents = source.split("const AGENTS_PATHS = [", 1)[1].split("]", 1)[0]
-    assert "acquisition" not in agents                                      # not part of 工作流
+        assert "view: () => acquisition, auth: true" in fh.read()           # not part of 工作流
+    assert ["/acquisition", "获客"] in [p[:2] for p in client.get("/api/chat").get_json()["pages"]]

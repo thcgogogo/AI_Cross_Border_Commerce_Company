@@ -100,7 +100,6 @@ a { color: var(--accent); }
 }
 .brand-name { font-size: 17px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
 
-.nav { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
 .nav-link {
   position: relative; display: inline-flex; align-items: center; gap: 6px;
   padding: 8px 11px; border-radius: 9px; text-decoration: none;
@@ -116,6 +115,7 @@ a { color: var(--accent); }
   border: 1px solid var(--line-2); background: var(--card); color: var(--ink);
   font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
 }
+.topbar-back[hidden] { display: none; }
 .topbar-back:hover { border-color: var(--accent); color: var(--accent); }
 
 /* account widget */
@@ -165,12 +165,11 @@ a { color: var(--accent); }
 }
 
 @media (max-width: 960px) {
-  .nav { display: none; }
   .nav-toggle { display: flex; }
   .topbar-inner { padding: 10px 14px; gap: 12px; }
   .account-name .an-email { display: none; }
   .account-btn { padding: 8px 11px; }
-  .account-keys { display: none; }      /* it is in the menu sheet there */
+  .account.signed-in { display: none; }      /* it is in the sheet there */
 }
 
 /* ===========================================================================
@@ -1282,6 +1281,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .agents-gate { text-align: center; padding: 48px 0; }
 .agents-gate h1 { font-size: 26px; margin: 6px 0 10px; }
 .agents-gate-actions { display: flex; gap: 10px; justify-content: center; margin-top: 22px; }
+.agents-gate-actions button { width: auto; margin: 0; white-space: nowrap; }
 .btn-ghost {
   border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px;
   padding: 11px 22px; font: inherit; font-weight: 700; font-size: 15px; cursor: pointer;
@@ -1426,8 +1426,8 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .exc-done { color: #1d9e75; font-size: 13px; font-weight: 600; }
 
 /* 今日 — the morning page (views/today.js) */
-.today .td-sec-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
-.today .td-sub-title { font-size: 14px; font-weight: 600; margin: 18px 0 2px; }
+.td-sec-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.td-sub-title { font-size: 14px; font-weight: 600; margin: 18px 0 2px; }
 .td-cash-main { display: flex; align-items: baseline; gap: 12px; margin: 8px 0 4px; }
 .td-cash-main b { font-size: 26px; font-weight: 600; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 .td-cash-crunch { font-size: 14px; margin-bottom: 6px; }
@@ -1637,6 +1637,7 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .chat [data-part="work"]:not(:empty) { margin-bottom: 26px; }
 .chat [data-card] .acq-ideas { margin-top: 18px; }
 .back-to-chat { max-width: 1080px; margin: 0 auto; padding: 16px 24px 0; font-size: 14px; font-weight: 600; }
+@media (max-width: 720px) { .back-to-chat { padding: 14px 16px 0; } }
 .chat-box { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; }
 .chat-box textarea { resize: vertical; line-height: 1.5; }
 .chat-box .run-btn { width: auto; margin: 0; padding: 12px 24px; }
@@ -1649,10 +1650,23 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .chat-options select { width: auto; margin: 0; }
 .chat-change { margin: 14px 0 0; }
 .chat-today { margin-top: 26px; }
-.chat-past { margin-top: 26px; }
-.chat-past ul { list-style: none; margin: 0 0 14px; padding: 0; }
-.chat-past li { display: flex; align-items: baseline; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
-.chat-past li a { margin-right: auto; overflow-wrap: anywhere; }
+.chat-side { margin-top: 30px; font-size: 14px; }
+.chat-side ul { list-style: none; margin: 0 0 14px; padding: 0; }
+.chat-side li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.chat-side li a { margin-right: auto; overflow-wrap: anywhere; }
+.chat-side a[aria-current] { color: var(--ink); font-weight: 600; text-decoration: none; }
+.chat-pages { margin-bottom: 14px; }
+.chat-pages summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.chat-pages li span { flex-basis: 100%; }
+@media (min-width: 961px) {      /* the chat, with a column beside it */
+  .chat { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 44px; align-items: start; }
+  .chat-main { grid-area: 1 / 2; max-width: 760px; }
+  .chat-side { grid-area: 1 / 1; position: sticky; top: 84px; max-height: calc(100vh - 104px); overflow-y: auto; margin: 0; padding-right: 6px; }
+  .chat-past li a { flex-basis: 100%; }
+}
+
+/* 设置 (/settings) — settings.js */
+.set-h { font-size: 19px; font-weight: 600; margin: 30px 0 12px; }
 
 /* ===========================================================================
    工作流 hub (/workflow) — workflow_hub.js

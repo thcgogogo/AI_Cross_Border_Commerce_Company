@@ -8,9 +8,7 @@
 //   - 自上次查看以来: new / worse / reopened / resolved since this browser's last visit;
 //   - 需要你看一眼: closures held for the seller (confirm / reject) and items older
 //     than the latest files reach;
-//   - 其他事项: the rest, collapsed, grouped by source;
-//   - 自动收取文件: the folder the app watches, what it is waiting for and what it ran;
-//   - 今日晨报: the seller's setting for the same facts by email or 企业微信 each morning.
+//   - 其他事项: the rest, collapsed, grouped by source.
 // An action calls the same classify the old worklist pages use, so the two views stay in
 // step. Nothing here sends a reminder or moves money: 催收 is only a link to its page.
 // No amount is ever added across sources.
@@ -18,7 +16,6 @@
 import * as api from "../api.js";
 import { state } from "../state.js";
 import { esc, cny, skeleton } from "../components.js";
-import { fmtNextRun } from "./schedule.js";
 
 // "自上次查看以来" starts at this browser's previous visit. Opens within VISIT_GAP_MS of
 // each other count as one visit, so a refresh keeps the same list.
@@ -74,7 +71,7 @@ function utc(iso) {
   return new Date(/[zZ]|[+-]\d\d:\d\d$/.test(t) ? t : t + "Z");
 }
 
-function when(iso) {
+export function when(iso) {
   if (!iso) return "";
   const d = utc(iso);
   if (isNaN(d)) return day(iso);
@@ -271,87 +268,6 @@ function emptyHTML() {
     </div>`;
 }
 
-// ---- 自动收取文件 ------------------------------------------------------------------
-const PICKUP_POLL_MS = 2000;
-
-function pickupStatusHTML(d) {
-  const out = [];
-  const list = (title, rows) => {
-    if (rows.length) out.push(`<div class="td-sub-title">${title}</div><ul class="td-pick-list">${rows.map((r) => `<li>${r}</li>`).join("")}</ul>`);
-  };
-  if (d.folder_error) out.push(`<p class="form-error">${esc(d.folder_error)}</p>`);
-  if (d.settling.length) list("刚放入，稍后读取", d.settling.map(esc));
-  list("还在等", d.waiting.map((w) => `<b>${esc(w.label)}</b>：${esc(w.text)}`));
-  list("没有使用的文件", d.problems.map((p) => `${esc(p.name)}：${esc(p.reason)}${
-    p.by_hand ? `，可以到<a href="/cross-border" data-nav>跨境财务</a>手动上传` : ""}`));
-  list("最近自动处理", d.recent.map((r) => `${esc(when(r.at))} <b>${esc(r.label)}</b>：${r.files.map(esc).join("、")} · ${
-    r.status === "succeeded" ? `已完成 <a href="${esc(r.link)}" data-nav>查看</a>` : `未完成：${esc(r.error)}`}`));
-  return out.join("");
-}
-
-function pickupHTML(d) {
-  const needs = d.workflows.map((w) => `<li><b>${esc(w.label)}</b>：${w.needs.map(esc).join(" + ")}${
-    w.extra.length ? `（可加 ${w.extra.map(esc).join("、")}）` : ""}</li>`).join("");
-  return `<section class="card td-digest td-pickup">
-      <div class="td-sec-title">自动收取文件</div>
-      <p class="muted">把平台、银行、报关等导出文件放进一个文件夹，系统每 ${esc(d.every_minutes)} 分钟看一次，认出后自动核算并更新这一页。只读取这一个文件夹，不会改动、移动或删除你的文件；不调用模型，没有模型费用。</p>
-      <div class="td-digest-row">
-        <label class="toggle" title="开启或关闭自动收取"><input type="checkbox" id="tdPickupOn" aria-label="开启自动收取文件" ${d.enabled ? "checked" : ""}><span class="tknob"></span></label>
-        <label for="tdPickupOn">${d.enabled ? "已开启" : "未开启"}</label>
-        ${d.enabled ? `<button type="button" class="ghost-btn td-pickup-check" ${d.checking ? "disabled" : ""}>${d.checking ? "正在检查…" : "立即检查"}</button>` : ""}
-        ${d.enabled && d.checked_at && !d.checking ? `<span class="muted">上次检查 ${esc(when(d.checked_at))}</span>` : ""}
-      </div>
-      ${d.enabled ? `<div class="td-pick-folder"><span class="muted">文件夹</span> <code title="点一下即可全选，再复制">${esc(d.folder)}</code></div>` : ""}
-      <details class="td-group"><summary>哪些文件会自动处理</summary>
-        <p class="muted">同一项工作的文件日期要对得上，缺一份就先等着。催收草稿和文字报告仍由你手动生成。</p>
-        <ul class="td-pick-list">${needs}</ul></details>
-      ${d.enabled ? pickupStatusHTML(d) : ""}
-      <p class="td-msg form-error" hidden></p>
-    </section>`;
-}
-
-// ---- 今日晨报 ----------------------------------------------------------------------
-const CHANNEL_LABELS = { email: "邮箱", wechat: "企业微信群" };
-
-function digestStatusHTML(d) {
-  const out = [];
-  if (d.enabled && d.next_run_at) out.push(`下次发送：${esc(fmtNextRun(d.next_run_at))}（北京时间）`);
-  if (d.nothing_last_run && d.last_run_at) {
-    out.push(`${esc(when(d.last_run_at))} 没有需要处理的事项或变化，未发送`);
-  } else {
-    for (const s of d.last_deliveries || []) {
-      const result = s.status === "sent" ? "已发送"
-        : s.status === "unknown" ? esc(s.error) : `发送失败：${esc(s.error)}`;
-      out.push(`上次（${esc(CHANNEL_LABELS[s.channel] || s.channel)}，${esc(when(s.created_at))}）：${result}`);
-    }
-  }
-  return out.map((t) => `<div>${t}</div>`).join("");
-}
-
-function digestHTML(d) {
-  const on = (c) => ((d.channels || []).includes(c) ? "checked" : "");
-  return `<section class="card td-digest">
-      <div class="td-sec-title">今日晨报</div>
-      <p class="muted">每天早上把这一页的要点发给你：现金、最该处理的几件事、数据带来的变化。没有需要处理的事项或变化时不发送。</p>
-      <div class="td-digest-row">
-        <label class="toggle" title="开启或关闭晨报"><input type="checkbox" id="tdDigestOn" aria-label="开启今日晨报" ${d.enabled ? "checked" : ""}><span class="tknob"></span></label>
-        <label for="tdDigestTime">每天</label>
-        <input id="tdDigestTime" class="field-input" type="time" value="${esc(d.time || "08:30")}">
-        <span class="muted">北京时间</span>
-      </div>
-      <div class="td-digest-row">
-        <label class="ob-check"><input type="checkbox" id="tdDigestEmail" ${on("email")}> 邮箱 ${esc(d.email)}</label>
-        <label class="ob-check"><input type="checkbox" id="tdDigestWechat" ${on("wechat")} ${d.wechat_ready || on("wechat") ? "" : "disabled"}> 企业微信群机器人</label>
-      </div>
-      ${d.email_ready ? "" : `<p class="muted">这个站点还没有配置发信服务（.env 里的 SMTP_*），邮件暂时发不出去。</p>`}
-      ${d.wechat_ready ? "" : `<p class="muted">要发到企业微信，请先在<a href="/schedule" data-nav>定时与送达</a>保存群机器人地址。</p>`}
-      <div class="td-actions"><button type="button" class="ghost-btn td-digest-save">保存</button></div>
-      <p class="td-msg form-error" hidden></p>
-      <p class="sch-ok" hidden></p>
-      <div class="muted td-digest-status">${digestStatusHTML(d)}</div>
-    </section>`;
-}
-
 // ---- history ----------------------------------------------------------------------
 function historyHTML(events, currency) {
   if (!events.length) return `<p class="muted">暂无记录。</p>`;
@@ -380,13 +296,9 @@ export async function mount(el) {
         <p class="muted">今天最该处理的几件事。所有事项和金额都来自你上传的文件，排序由程序计算，不经过模型。</p>
       </header>
       <div id="tdBody"><div class="card">${skeleton({ title: true, lines: 5 })}</div></div>
-      <div id="tdPickup"></div>
-      <div id="tdDigest"></div>
+      <p class="muted">让文件自动进来，或者每天早上收到这一页的要点：<a href="/settings" data-nav>到「设置」里开启</a>。</p>
     </div>`;
   const body = el.querySelector("#tdBody");
-  const digest = el.querySelector("#tdDigest");
-  const pickup = el.querySelector("#tdPickup");
-  let pickupTimer = 0;
   let alive = true;
   let data = null;
 
@@ -408,67 +320,6 @@ export async function mount(el) {
       + sourcesHTML(data.sources || []);
   }
 
-  // Kept outside #tdBody: an action reloads the items without losing an unsaved setting.
-  async function loadDigest() {
-    try {
-      const d = await api.getTodayDigest();
-      if (alive) digest.innerHTML = digestHTML(d);
-    } catch (e) { /* the page works without the setting; the next visit retries */ }
-  }
-
-  // Draws the card; while a check runs, asks again until it ends, then reloads the items.
-  function showPickup(d) {
-    if (!alive) return;
-    const open = pickup.querySelector("details[open]");
-    pickup.innerHTML = pickupHTML(d);
-    if (open) pickup.querySelector("details").open = true;
-    clearTimeout(pickupTimer);
-    if (!d.checking) return;
-    pickupTimer = setTimeout(async () => {
-      let next = d;
-      try { next = await api.getTodayPickup(); } catch (e) { /* ask again */ }
-      showPickup(next);
-      if (alive && !next.checking) {
-        await load();
-        if (alive && data && data.has_data && !digest.innerHTML) await loadDigest();
-      }
-    }, PICKUP_POLL_MS);
-  }
-
-  async function loadPickup() {
-    try { showPickup(await api.getTodayPickup()); } catch (e) { /* like the digest */ }
-  }
-
-  async function changePickup(control, call) {
-    control.disabled = true;
-    try {
-      showPickup(await call());
-    } catch (err) {
-      await loadPickup();
-      showError(pickup.querySelector(".td-pickup"), err);
-    }
-  }
-
-  async function saveDigest(btn) {
-    const card = btn.closest(".td-digest");
-    const channels = [["#tdDigestEmail", "email"], ["#tdDigestWechat", "wechat"]]
-      .filter(([sel]) => card.querySelector(sel).checked).map(([, c]) => c);
-    btn.disabled = true;
-    try {
-      const d = await api.saveTodayDigest({
-        enabled: card.querySelector("#tdDigestOn").checked,
-        time: card.querySelector("#tdDigestTime").value, channels });
-      if (!alive) return;
-      digest.innerHTML = digestHTML(d);
-      const ok = digest.querySelector(".sch-ok");
-      ok.hidden = false;
-      ok.textContent = d.enabled ? "已保存，晨报已开启。" : "已保存，晨报已关闭。";
-    } catch (err) {
-      btn.disabled = false;
-      showError(card, err);
-    }
-  }
-
   function showError(row, err) {
     const msg = row && row.querySelector(".td-msg");
     if (msg) { msg.hidden = false; msg.textContent = err.message; }
@@ -486,21 +337,13 @@ export async function mount(el) {
     }
   }
 
-  el.addEventListener("change", (e) => {
-    if (e.target.id === "tdPickupOn") changePickup(e.target, () => api.saveTodayPickup(e.target.checked));
-  });
-
-  el.addEventListener("click", async (e) => {
+  el.firstElementChild.addEventListener("click", async (e) => {
     const btn = e.target.closest("button");
-    if (!btn || !el.contains(btn)) return;
+    if (!btn) return;
     const item = btn.closest("[data-id]");
     const held = btn.closest(".td-held");
     const id = item && item.dataset.id;
-    if (btn.classList.contains("td-digest-save")) {
-      await saveDigest(btn);
-    } else if (btn.classList.contains("td-pickup-check")) {
-      await changePickup(btn, api.checkTodayPickup);
-    } else if (btn.classList.contains("td-decide") && id) {
+    if (btn.classList.contains("td-decide") && id) {
       await run(btn, item, () => api.todayDecide(id, btn.dataset.action));
     } else if (btn.classList.contains("td-snooze") && id) {
       await run(btn, item, () => api.todaySnooze(id, Number(btn.dataset.days)));
@@ -525,8 +368,5 @@ export async function mount(el) {
   });
 
   await load();
-  if (alive) await loadPickup();
-  // Nothing to put in a digest yet: the empty page only points at the first upload.
-  if (alive && data && data.has_data) await loadDigest();
-  return () => { alive = false; clearTimeout(pickupTimer); };
+  return () => { alive = false; };
 }

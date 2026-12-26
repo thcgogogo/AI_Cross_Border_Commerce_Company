@@ -72,7 +72,8 @@ function obDismissKey() {
   return "ob-dismissed-" + ((state.account && state.account.id) || "anon");
 }
 
-export async function maybeAutoOpenOnboarding() {
+// Opens it on the report page (workflow.js), whose set-up it is. `there`: is that page still shown?
+export async function maybeAutoOpenOnboarding(there) {
   if (!state.account || obOpen) return;
   let dismissed = false;
   try { dismissed = localStorage.getItem(obDismissKey()) === "1"; } catch (e) { /* fine */ }
@@ -80,7 +81,7 @@ export async function maybeAutoOpenOnboarding() {
   try {
     const st = await api.onboardingState();
     obState = st;
-    if (!st.done) openOnboarding();
+    if (!st.done && there()) openOnboarding({ there });
   } catch (e) { /* the wizard stays reachable from the workbench */ }
 }
 
@@ -94,6 +95,7 @@ export async function openOnboarding(opts) {
     // /start returns the state AND records the funnel's “wizard opened” event.
     obState = await api.onboardingStart();
   } catch (e) { /* fall through with whatever state we have */ }
+  if (opts && opts.there && !opts.there()) return;      // the page was left in the meantime
   if (!obState) obState = { steps: {}, next_step: 1, done: false };
   obStep = (opts && opts.demo) ? 2 : (obState.next_step || 1);
   obJobId = null; obSnap = null; obData = null; obScheduleDone = null;

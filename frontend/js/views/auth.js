@@ -54,6 +54,9 @@ export function signupMode() {
 export const signupOpen = () => signupMode() !== "closed";
 export const signupLabel = () => (signupMode() === "first_owner" ? "创建所有者账户" : "注册");
 
+// For a page that needs an account: on a new install nobody has one yet.
+export const openEntryModal = () => (signupMode() === "first_owner" ? openSignupModal() : openLoginModal());
+
 const SIGNUP_COPY = {
   first_owner: {
     title: "创建所有者账户",
@@ -75,6 +78,7 @@ const SIGNUP_COPY = {
 export function renderAccountWidget() {
   const el = $("account");
   if (!el) return;
+  el.classList.toggle("signed-in", !!state.account);      // on a phone the sheet has all of this
   if (state.account) {
     const c = state.account;
     el.innerHTML = `
@@ -82,8 +86,8 @@ export function renderAccountWidget() {
         <span class="an-name">${esc(c.name)}</span>
         ${c.email ? `<span class="an-email">${esc(c.email)}</span>` : ""}
       </span>
-      <a class="account-btn account-keys" href="/model-keys" data-nav>模型密钥</a>
-      <button type="button" class="account-btn" id="acctLogout">退出登录</button>`;
+      <a class="account-btn" href="/settings" data-nav>设置</a>
+      <button type="button" class="account-btn" id="acctLogout" data-logout>退出登录</button>`;
     $("acctLogout").addEventListener("click", doLogout);
   } else {
     el.innerHTML = `
@@ -95,7 +99,7 @@ export function renderAccountWidget() {
   }
 }
 
-async function doLogout() {
+export async function doLogout() {
   try { await api.logout(); } catch (e) { /* drop local state regardless */ }
   setAccount(null);
   onLogout();

@@ -604,8 +604,8 @@ def test_a_receivables_list_counts_for_the_day_it_was_saved(shop):
 
 def test_an_unchanged_receivables_list_saved_on_a_later_day_shows_what_fell_due(shop):
     due_today = [{**unpaid(1)[0], "到期日": iso(0)}]
-    shop.drop("inv.csv", due_today)
-    shop.drop("pay.csv", received())
+    shop.drop("inv.csv", due_today, ago=120)        # an hour ago is yesterday right after midnight
+    shop.drop("pay.csv", received(), ago=120)
     assert shop.check() == RUN_SUCCEEDED and ar_items(shop) == {}
     shop.touch("inv.csv", 60)                                       # saved again the same day
     shop.touch("pay.csv", 60)
@@ -954,8 +954,10 @@ def test_a_folder_that_cannot_be_opened_is_said_on_the_page(shop, tmp_path):
     assert shop.client().post("/api/today/pickup", json={"enabled": True}).status_code == 500
 
 
-def test_signing_in_opens_the_today_page():
+def test_signing_in_opens_the_chat():
     with open(os.path.join(ROOT, "frontend/js/main.js"), encoding="utf-8") as fh:
-        assert 'if (fromPublic) navigate("/today", { replace: true });' in fh.read()
+        source = fh.read()
+    assert 'const HOME = "/chat";' in source
+    assert 'if (path === "/" && state.account) {' in source
     with open(os.path.join(ROOT, "frontend/js/views/landing.js"), encoding="utf-8") as fh:
-        assert 'href="/today" data-nav>进入工作台' in fh.read()
+        assert 'href="/chat" data-nav>开始使用' in fh.read()

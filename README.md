@@ -80,7 +80,8 @@ Open **http://localhost:8000**. Press **Control+C** in the Terminal to stop.
 **First use:** click **创建所有者账户** (top-right). The first account on an install is the
 owner; after that sign-up is closed, except for emails you list in `SIGNUP_ALLOWED_EMAILS`
 in `.env`. Forgot a password? Run `python scripts/reset_password.py you@example.com`. The
-**新手引导** wizard opens automatically:
+app opens on **聊天**; drop in a report, or click a ready-made question. For the weekly report, open
+**全部页面 → 经营报告**: the **新手引导** wizard opens there the first time:
 
 1. 公司与行业 — pick your industry (selects the report template pack)
 2. 上传数据 — or click **用示例数据体验** (a bundled 12-week dataset; no file needed)
@@ -90,8 +91,11 @@ in `.env`. Forgot a password? Run `python scripts/reset_password.py you@example.
 5. 生成第一份报告 — watch the live agent feed; read/download the branded PDF
 6. 开启每周自动送达 — one click schedules every Monday 08:00 email/企业微信 delivery
 
-**Navigation:** **Fusion** (the multi-model chat) / **聊天** (ask about your own shop, drop in a file, or work on a listing) / **工作流** (数据分析+报告生成 · 跨境财务 ·
-跨境市场情报日报) / **帮助中心** / **更新日志** · bugs and questions: **问题反馈** (GitHub Issues).
+**Finding your way:** signing in opens **聊天**: ask about your own shop, drop in a file, or work on a
+listing. There is no menu. **全部页面** beside the chat lists every page behind it (今日, 获客, 商品素材,
+跨境财务, 经营报告, 市场情报), **Fusion** (the multi-model chat) is linked under your past chats, and
+**设置** in the top bar holds your model keys, the watched folder and the morning email. 帮助中心 and
+更新日志 are in the footer · bugs and questions: **问题反馈** (GitHub Issues).
 
 ## Configuration
 
@@ -105,7 +109,7 @@ Everything is optional except one model key. The full list with comments is in
 | `SIGNUP_ALLOWED_EMAILS` | Who may sign up after the owner |
 | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, … | Email delivery of scheduled reports |
 | `MI_ENABLED=1`, `MI_SEARCH_API_KEY` | Turn on the daily 市场情报 report (博查 web search) |
-| `PICKUP_DIR` | Where the 今日 page's 自动收取文件 looks for your exports (default: `data/pickup`) |
+| `PICKUP_DIR` | Where 自动收取文件 (on the 设置 page) looks for your exports (default: `data/pickup`) |
 | `FERNET_KEYS` | Encrypt uploads, PDFs and Fusion chats at rest |
 | `PHONE_VERIFICATION=1` | SMS codes for sign-up and password reset (off by default) |
 
@@ -159,7 +163,7 @@ says when to stop, go on or buy more), 商品素材 (`/studio`, a section of its
 with three titles to choose from, written only from facts the seller confirms, and a set of
 pictures for Amazon, TikTok Shop and Shopify made from the seller's own photos without any AI;
 a product needs no costs there, and no ASIN before it is on Amazon), a page where a seller
-enters, tests and removes their own model keys (`/model-keys`), 聊天 (`/chat`: one box to ask about
+enters, tests and removes their own model keys (`/settings`), 聊天 (`/chat`, the first page: one box to ask about
 today's work, ads, lost buyers, creators, costs, titles, pictures, creator messages, finance checks and
 new product ideas; ready-made questions use no model, typed ones run on the seller's own key, and every
 figure in an answer is printed by the app, never by the model; a button under an answer opens the work
@@ -171,7 +175,7 @@ an answer can be saved as a PDF), and China/domestic mode.
 1. **Platform connectors** — Amazon SP-API + TikTok Shop (US/UK) live data pulls
    (see [docs/connector-architecture.md](docs/connector-architecture.md)).
 2. **Setup wizard** — pick your council models, paste their keys, and connect your
-   platforms from the UI (today: 聊天, 获客 and 商品素材 can use keys pasted on `/model-keys`; everything else
+   platforms from the UI (today: 聊天, 获客 and 商品素材 can use keys pasted on `/settings`; everything else
    reads `.env`).
 3. **Action ledger** — agents *propose* actions; only safe/read-only ones auto-execute;
    **payments and safety-relevant actions always require a human approval.**

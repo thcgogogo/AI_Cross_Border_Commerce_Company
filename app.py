@@ -612,6 +612,7 @@ def company_brain_page():
 @app.route("/schedule")
 @app.route("/brain")
 @app.route("/today")
+@app.route("/settings")
 @app.route("/model-keys")
 @app.route("/acquisition")
 @app.route("/acquisition/<tab>")

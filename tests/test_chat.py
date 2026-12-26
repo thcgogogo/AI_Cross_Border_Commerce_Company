@@ -154,7 +154,7 @@ def _figure(seen, name, label):
 def test_every_ready_question_works_without_a_key_or_any_data(new, monkeypatch):
     monkeypatch.setattr(acq_writer, "router", lambda listener: pytest.fail("no model here"))
     home = _home(new)
-    assert home["key"]["ready"] is False and "模型密钥" in home["key"]["reason"]
+    assert home["key"]["ready"] is False and "「设置」" in home["key"]["reason"]
     assert [q["topic"] for q in home["questions"]] == list(chat_facts.TOPICS)
     assert home["chats"] == [] and home["opening"]["kind"] == "report"
     for topic in chat_facts.TOPICS:
@@ -224,7 +224,8 @@ def test_today_puts_the_deadline_first_and_only_links_finance(client, monkeypatc
             "amount_now": 1200, "deadline": "2027-04-30", "deadline_label": "收汇截止",
             "deadline_note": "请尽快收汇", "past_deadline": False, "state": "open"}
     page = {"has_data": True, "act_on": [{**item, "tier": 2, "cause": "欠款"}, item],
-            "everything_else": [{"items": [{"state": "open"}, {"state": "done"}]}], "sources": []}
+            "everything_else": [{"items": [{"state": "open"}, {"state": "done"}]}], "sources": [],
+            "needs_look": {"held": []}}
     monkeypatch.setattr(chat_facts.operator_today, "build", lambda company_id: page)
     (report,) = _last(_ready(client, "today"))["answer"]["topics"]
     assert report["items"][0]["name"] == "收汇缺失" and report["items"][0]["hold"] == "快到期了"
@@ -267,7 +268,7 @@ def test_a_typed_question_needs_the_sellers_own_key(client, monkeypatch):
     monkeypatch.setattr(acq_writer, "router", lambda listener: pytest.fail("no model here"))
     assert _home(client)["key"]["ready"] is False
     error = _ask(client, status=400)
-    assert error["code"] == "no_models_configured" and "模型密钥" in error["error"]
+    assert error["code"] == "no_models_configured" and "「设置」" in error["error"]
     with db.session_scope() as s:
         assert s.query(AcqDraft).count() == 0 and s.query(Run).count() == 0
 
@@ -343,7 +344,7 @@ def test_a_question_back_a_page_and_no(client, use):
     assert _text(_last(_ask(client, "它怎么样"))["answer"]) == chat_agent.VAGUE
     use({"do": "open", "place": "report"})
     place = _last(_ask(client, "帮我写周报"))["answer"]["place"]
-    assert place["href"] == "/workflow"
+    assert place["href"] == "/agents"
     use({"do": "cannot"})
     assert _last(_ask(client, "明天下雨吗"))["answer"]["kind"] == "cannot"
 
@@ -631,12 +632,9 @@ def test_what_is_not_a_topic(client):
 
 
 # ---- the page and the rules ---------------------------------------------------------------
-def test_the_page_opens_and_is_in_the_menu(new):
+def test_the_page_opens(new):
     assert new.get("/chat").status_code == new.get("/chat/7").status_code == 200
     assert app.app.test_client().get("/chat").status_code == 302           # to the sign-in
-    with open(os.path.join(ROOT, "frontend", "js", "main.js"), encoding="utf-8") as f:
-        main = f.read()
-    assert main.count('{ path: "/chat", label: "聊天" }') == 2             # top bar and sheet
 
 
 def test_every_place_and_link_is_a_page(new):
