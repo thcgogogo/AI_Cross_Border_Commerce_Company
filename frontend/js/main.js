@@ -106,9 +106,12 @@ function goBack() {
 
 async function render() {
   const seq = ++renderSeq;
-  const el = $("view");
   if (typeof cleanup === "function") { try { cleanup(); } catch (e) { /* view teardown */ } }
   cleanup = null;
+  // Every page gets an element of its own. One that was left takes its click handlers with it, and
+  // one that was left before it had loaded draws itself where nobody sees it.
+  const el = document.createElement("div");
+  $("view").replaceChildren(el);
 
   let path = location.pathname;
   if (path === "/company-brain") { // legacy deep link → the new 企业大脑 path
@@ -167,9 +170,14 @@ async function render() {
     return;
   }
 
-  const mod = matched.view();
-  const ret = await mod.mount(el, { params, navigate });
-  if (seq === renderSeq) cleanup = (typeof ret === "function") ? ret : null;
+  let done;
+  try {
+    done = await matched.view().mount(el, { params, navigate });
+  } catch (e) {
+    if (seq === renderSeq) throw e;     // a page that was left may not find its elements any more
+  }
+  if (typeof done !== "function") return;
+  if (seq === renderSeq) cleanup = done; else done();
 }
 
 const GATE_CHAT = ["💬", "问问你的店铺",

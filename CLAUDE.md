@@ -486,8 +486,8 @@ are reset with `scripts/reset_password.py`.
 product's sections as in-page tabs (workbench / report_new / reports / schedule / brain);
 the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-select a tab. That page, not
 signing in, opens the 新手引导 wizard the first time. `settings.js` is 设置: `model_keys.js`, a link to the
-产品成本表, 自动收取文件 and 今日晨报. A view is mounted into `#view`, which outlives it: listen on an element of
-your own, or remove the listener.
+产品成本表, 自动收取文件 and 今日晨报. Each page is mounted into an element of its own inside `#view`, thrown away
+when it is left; what a view adds to `document` or `window` it must remove itself.
 `landing.js` renders its own nav/footer (`body.landing-mode`).
 
 ### Other modules
