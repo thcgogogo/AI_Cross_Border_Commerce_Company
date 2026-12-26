@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "v7",
-  "commit": "b9a27a05494dfa227605771c6bded99664d7904b",
-  "test_inventory_sha256": "c3d49d75d783c33eca7d5a94fb55c85f672380f9779ef375b735a967cf712bf9",
-  "regression_test_count": 1784,
+  "version": "v8",
+  "commit": "a66e37f6e066dbb43cbb1cf33f4cdb8fc7d81f1f",
+  "test_inventory_sha256": "c3782c4cfd71f9cab4913c3e3212d3318325d9bc1d571d49a37a67de526a1547",
+  "regression_test_count": 2311,
   "approved": true,
   "approved_by": "Bruce Tang",
-  "approved_at": "2026-12-24",
-  "approval_note": "New product discovery steps 2-6 (PRs #22-#26), merged into main and promoted after BASELINE_OK, the 1784-test suite and the evaluator and Company Lab self-tests passed. The pinned inventory adds 367 tests in 5 new modules; no existing test was edited, removed or skipped, and there is no new migration. The protected architecture is unchanged. v1-v6 are archived."
+  "approved_at": "2026-12-27",
+  "approval_note": "The chat as the front page with every workflow behind it, own model keys, the Listing Studio and the export readers (PRs #28-#35), merged into main and promoted after BASELINE_OK, the 2311-test suite and the evaluator and Company Lab self-tests passed. The pinned inventory adds 527 tests in 9 new modules. Two existing tests that required the old menu and Today as the first page now describe the chat as the front page, one of them renamed, and one that failed between 00:00 and 01:00 Shanghai time is corrected; no test was removed or skipped, and there is no new migration. The protected architecture is unchanged. v1-v7 are archived."
 }
