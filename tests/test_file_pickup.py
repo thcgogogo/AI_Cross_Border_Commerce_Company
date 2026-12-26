@@ -604,8 +604,8 @@ def test_a_receivables_list_counts_for_the_day_it_was_saved(shop):
 
 def test_an_unchanged_receivables_list_saved_on_a_later_day_shows_what_fell_due(shop):
     due_today = [{**unpaid(1)[0], "到期日": iso(0)}]
-    shop.drop("inv.csv", due_today)
-    shop.drop("pay.csv", received())
+    shop.drop("inv.csv", due_today, ago=120)        # an hour ago is yesterday right after midnight
+    shop.drop("pay.csv", received(), ago=120)
     assert shop.check() == RUN_SUCCEEDED and ar_items(shop) == {}
     shop.touch("inv.csv", 60)                                       # saved again the same day
     shop.touch("pay.csv", 60)
