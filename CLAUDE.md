@@ -10,8 +10,10 @@ computer or server and brings their own model API keys. There are no plans, pric
 balances or quotas anywhere: every feature is on for every account, and model costs
 are paid directly by the seller's keys (each run records its cost at catalog prices).
 
-Five surfaces, all sign-in required:
+Five surfaces, all sign-in required. The first is the front page, the others are reached from it:
 
+- **聊天** (`/chat`) — one box to ask about the shop, drop files into, or open a piece of work in; short
+  reports from the same engines the pages use (see "聊天").
 - **Fusion** (`/fusion`) — a multi-turn, multi-model chat: one question fans out to
   several models and one fused answer is reconciled from them. Conversations are
   account-owned and persisted (`fusion_conversations`/`fusion_messages`), with file and
@@ -35,10 +37,9 @@ Five surfaces, all sign-in required:
   **Listing 改进** (Amazon) and **商品图片** (Amazon, TikTok Shop, Shopify). A section of its own, not a
   part of 获客, which only links to it (see "商品素材").
 
-- **聊天** (`/chat`) — one box to ask about the shop, drop files into, or open a piece of work in; short
-  reports from the same engines the pages use. Meant to become the front door later (see "聊天").
-
-`/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
+`/` is the landing page for visitors; a signed-in seller always starts at 聊天. There is **no menu**: a new page
+goes into `pages` in `chat.yaml` (全部页面 beside the chat), or nobody finds it. **设置** (`/settings`) is in the
+account area. The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
 
 ## Commands
@@ -136,7 +137,7 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
   `config.effective_model`) win over the preset.
 - `LOCAL_MODEL_MODE=1` routes every agent to a local Ollama model (degraded, offline).
 - The OpenAI-compatible adapter strips a leading `<think>…</think>` block.
-- **模型密钥** (`/model-keys`, `model_keys.py`): an account's own keys for Alibaba (`qwen`) and
+- **模型密钥** (on `/settings`; `/model-keys` still opens it; `model_keys.py`): an account's own keys for Alibaba (`qwen`) and
   ByteDance (`bytedance`, no feature uses it yet). A key is tested by asking for the provider's list
   of models, which runs none, and stored only when accepted; no clear answer is a 502, never "wrong
   key". It goes only to the addresses in `acquisition_packs/model_keys.yaml`, and an answer holds at
@@ -441,8 +442,14 @@ the idea or category the seller names.
 **Work buttons**: an item or report may carry `work` = `{kind, label, platform, product_id}`. `CARDS` in
 `chat.js` opens the very card of 商品素材 / 获客 inside the chat (`[data-part="work"]`), kept in memory while the
 chat page is open; opening starts nothing, and no model can press it. The page ignores events from inside a
-card (`mine`). `main.js` draws 「← 回到聊天」 on any page opened from the chat. 存成 PDF is `chat.pdf`: made on
+card (`mine`), and a link away asks first while a card has unsaved work. 存成 PDF is `chat.pdf`: made on
 request from the stored answer, no copy kept.
+**The front page**: `main.js` sends a signed-in seller from `/` and `/login` to `/chat` and draws 「← 回到聊天」 on
+every other page. `chat.home` must never fail, because every page is reached from it: a summary that cannot be
+made (`chat._start`) or a chat that cannot be decrypted (`chat._facts`) leaves the rest standing. 今日 is no longer
+seen first, so `chat_facts._today` also says what waits for a word there (`_held`) and what 自动收取文件 cannot
+settle alone (`_folder`, counts only). A page the app names in 「」 becomes a link through `pages` and `names` in
+`chat.yaml` (a test checks that they are there).
 Model: `config.chat_model()` (`CHAT_MODEL`, default `qwen-plus`), only on the account's own key. `chat.py`
 keeps one `acq_drafts` row of kind `chat` per question (`product_id` = ID of the chat = its first row;
 `edited_body` says what is being looked at while a model works); reports keep the figures of their day, the
@@ -459,10 +466,13 @@ are reset with `scripts/reset_password.py`.
 
 ### Frontend
 `frontend/` is a vanilla-JS ES-module SPA with no build step: `index.html` + `style.css`
-+ `js/` (router and nav in `js/main.js`, every server call in `js/api.js`, shared state in
++ `js/` (router and shell in `js/main.js`, every server call in `js/api.js`, shared state in
 `js/state.js`, error catalogue in `js/errors.js`). `js/views/workflow.js` hosts the report
 product's sections as in-page tabs (workbench / report_new / reports / schedule / brain);
-the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-select a tab.
+the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-select a tab. That page, not
+signing in, opens the 新手引导 wizard the first time. `settings.js` is 设置: `model_keys.js`, a link to the
+产品成本表, 自动收取文件 and 今日晨报. A view is mounted into `#view`, which outlives it: listen on an element of
+your own, or remove the listener.
 `landing.js` renders its own nav/footer (`body.landing-mode`).
 
 ### Other modules
@@ -480,7 +490,7 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理, 本周行动, 效果追踪);
-商品素材 (Listing 改进, 商品图片); 聊天 (ten topics, work buttons, report / finance / photo / new-product files, PDF);
+商品素材 (Listing 改进, 商品图片); 聊天 (the front page, ten topics, work buttons, report / finance / photo / new-product files, PDF);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
 (own keys for 聊天 and the writers of 商品素材 and 获客). Planned (no code
 yet): Amazon

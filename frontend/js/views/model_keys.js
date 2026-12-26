@@ -1,12 +1,12 @@
 // ===========================================================================
-// model_keys.js — 模型密钥 (/model-keys): the seller's own API keys.
+// model_keys.js — 模型密钥, the first part of 设置 (settings.js): the seller's own API keys.
 //
 // The seller picks a provider's region, pastes a key and has it tested; only a key the provider
 // accepts is stored. A key goes to the server and never comes back: the page gets its last four
 // characters. It is not kept in shared state either, only in the input until it is saved.
 // ===========================================================================
 import * as api from "../api.js";
-import { esc, pageHead, skeletonCard } from "../components.js";
+import { esc } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 
 // On a page without encryption, everyone on the way can read what is typed here.
@@ -60,11 +60,11 @@ function writerHTML(w) {
   return `写文案、写消息和分类现在用 <b>${esc(w.label)}</b>，由${w.own ? "你的密钥" : "服务器 .env 里的密钥"}付费。`;
 }
 
-const pageHTML = (data) => `
+const keysHTML = (data) => `
     ${exposed() ? `<div class="card"><p class="acq-why">这个网址以 http 开头，没有加密，别人可能在网络上看到你输入的密钥。请先给网站开启 https，再来填写。</p></div>` : ""}
     <p class="mk-writer">${writerHTML(data.writer)}</p>
     ${data.providers.map(cardHTML).join("")}
-    <section class="card"><h2 class="acq-h">密钥放在哪里，会怎么用</h2>
+    <details class="acq-more"><summary>密钥放在哪里，会怎么用</summary>
       <ul class="acq-notes">
         <li>密钥加密后存在你自己的服务器上，不进数据库，也不在数据库的备份里。</li>
         <li>保存以后只显示最后 4 位，谁都不能在页面上再看到完整的密钥。</li>
@@ -73,15 +73,11 @@ const pageHTML = (data) => `
         <li>测试只向服务商要一份模型列表，不会生成任何内容。</li>
         <li>「可以用」是说服务商接受这个密钥，不代表账户里有余额，也不代表每个模型都已经开通。</li>
         <li>Fusion、报告和跨境财务不用这里的密钥，还是用服务器 .env 里的。</li>
-      </ul></section>`;
+      </ul></details>`;
 
-export async function mount(el) {
+export async function mountKeys(body) {
   let data = null;
   let alive = true;
-  el.innerHTML = `<div class="page page-narrow acq">${pageHead("模型密钥",
-    "填你自己在模型服务商那里的 API 密钥。费用由服务商直接向你收取，这里不收钱，也不加价。")}
-    <div id="mkBody">${skeletonCard()}</div></div>`;
-  const body = el.querySelector("#mkBody");
 
   // The link to where a key is made follows the chosen region.
   const showGet = (card) => {
@@ -96,7 +92,7 @@ export async function mount(el) {
   };
   const draw = (next) => {
     data = next;
-    body.innerHTML = pageHTML(data);
+    body.innerHTML = keysHTML(data);
     body.querySelectorAll("[data-provider]").forEach(showGet);
   };
 

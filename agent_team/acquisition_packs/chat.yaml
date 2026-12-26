@@ -88,11 +88,29 @@ topics:
 
 # What the chat does not show, and where the seller finds it. The words are for the model.
 places:
-  results: [/acquisition, 获客 · 效果追踪, 看改动之后效果怎么样]
-  cash: [/cross-border/cash, 跨境财务 · 现金位置, 算现金够用多久、能补多少货]
-  report: [/workflow, 工作流 · 数据分析, 用表格生成经营周报、看总销售额]
-  markets: [/markets, 工作流 · 市场情报, 看政策和市场新闻]
-  keys: [/model-keys, 模型密钥, 填写或更换 API 密钥]
+  results: [/acquisition, 获客, 看改动之后效果怎么样]
+  cash: [/cross-border/cash, 现金位置, 算现金够用多久、能补多少货]
+  report: [/agents, 经营报告, 用表格生成经营周报、看总销售额]
+  markets: [/markets, 市场情报, 看政策和市场新闻]
+  settings: [/settings, 设置, 填写或更换 API 密钥、设置今日晨报和自动收取文件]
+
+# The pages behind the chat, for 全部页面 beside it. There is no other menu, so a page that is
+# not here can only be found by its address.
+pages:
+  - [/today, 今日, 财务上每一件要处理的事]
+  - [/acquisition, 获客, 产品成本表、本周行动、效果追踪]
+  - [/acquisition/amazon, Amazon 推广, 流失诊断、广告词清理]
+  - [/acquisition/tiktok, TikTok Shop 推广, 达人利润榜、邀请和样品]
+  - [/acquisition/discover, 发现新品, 找点子、判断新品能不能卖]
+  - [/studio/listing, Listing 改进, 标题和五点描述]
+  - [/studio/pictures, 商品图片, 各平台要的图片]
+  - [/cross-border, 跨境财务, 对账、应收、发票、退税、现金]
+  - [/agents, 经营报告, 用表格生成周报、定时发送]
+  - [/markets, 市场情报, 政策和市场新闻]
+  - [/settings, 设置, 密钥、成本、晨报、收文件的文件夹]
+# Other names the app's own sentences use. A name in 「」 becomes a link to its page.
+names: {产品成本表: /acquisition, 商品素材: /studio, 找点子: /acquisition/discover, 模型密钥: /settings,
+  定时与送达: /schedule}
 
 # What a model's sentence must not contain. Regular expressions, without regard to case.
 words:

@@ -30,7 +30,8 @@ from . import (acq_actions, acq_costs, acq_listing, acq_outreach, acq_pictures,
 from . import acq_amazon_engine as ads_engine
 from . import acq_tiktok_engine as tiktok
 from . import acq_traffic_engine as traffic
-from .models import ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING
+from .models import (ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING,
+                     RUN_FAILED)
 
 PACK = "chat"
 DOWN, UP = "down", "up"
@@ -42,7 +43,7 @@ COST_WORDS = {acq_costs.STATE_LOSS: "亏钱", acq_costs.STATE_NO_ROOM: "利润�
 
 def pack():
     return acq_costs.need(acq_costs.load_yaml(PACK), PACK,
-                          ("rules", "topics", "places", "words", "verdicts"))
+                          ("rules", "topics", "places", "pages", "names", "words", "verdicts"))
 
 
 def validate_pack():
@@ -607,6 +608,26 @@ def finance_page(source, run_id=""):
     return f"/cross-border/{tab}" + (f"/{run_id}" if run_id else "")
 
 
+def _held(page):
+    """Closures that wait for the seller's word, because so many at once look wrong."""
+    held = sum(len(b["items"]) for b in page["needs_look"]["held"])
+    return f"有 {held} 个问题在新文件里没有了，请在「今日」确认是不是真的解决了。" if held else ""
+
+
+def _folder(company_id):
+    """What 自动收取文件 cannot settle alone. Counts only: a file's name never reaches a model."""
+    seen = file_pickup.payload(company_id)
+    if not seen["enabled"]:
+        return ""
+    failed = [r for r in seen["recent"][:1] if r["status"] == RUN_FAILED]
+    wrong = [text for text, there in (
+        ("文件夹打不开", seen["folder_error"]),
+        (f"{len(seen['waiting'])} 项核对还在等文件", seen["waiting"]),
+        (f"{len(seen['problems'])} 个文件没有使用", seen["problems"]),
+        ("最近一次核对没有完成", failed)) if there]
+    return f"自动收取文件：{'，'.join(wrong)}。请到「设置」里看原因。" if wrong else ""
+
+
 def _finance_checks(company_id, about):
     page = operator_today.build(company_id)
     open_ = page["act_on"] + [it for group in page["everything_else"] for it in group["items"]
@@ -620,9 +641,7 @@ def _finance_checks(company_id, about):
     basis = [f"{s['source_label']}：最近上传 {str(s['latest_upload'])[:10]}" for s in used.values()
              if s["latest_upload"]]
     old = [s["source_label"] for s in used.values() if s["stale"]]
-    held = sum(len(b["items"]) for b in page["needs_look"]["held"])
-    notes = [f"这些数据较旧，请上传最新文件：{'、'.join(old)}。" if old else "",
-             f"有 {held} 个问题在新文件里没有了，请在「今日」确认是不是真的解决了。" if held else ""]
+    notes = [f"这些数据较旧，请上传最新文件：{'、'.join(old)}。" if old else "", _held(page)]
     if about:
         found = _search(open_, about, lambda it: (it["ref"], it["source_label"]),
                         lambda it: (it["cause"],))
@@ -662,7 +681,9 @@ def _today(company_id, _about):
     due, products = acq_outreach.due(company_id), acq_costs.list_products(company_id)
     if not (page["has_data"] or weekly["has_data"] or due):
         return _report("today", "还没有数据，所以还没有建议。", found=False, notes=[
-            "先上传广告、流量或订单报告。" if products else "先填写「产品成本表」，再上传广告、流量或订单报告。"])
+            "把 Amazon 或 TikTok Shop 的报告，或者对账要用的文件，直接拖进来就可以开始。",
+            "" if products else "要知道每单能赚多少、广告最多花多少，请先填写「产品成本表」。",
+            _folder(company_id)])
     # What has a deadline first, then the most valuable sales work, then the rest of the money.
     soon = [_finance(it) for it in page["act_on"] if it["tier"] == 1]
     later = [_finance(it) for it in page["act_on"] if it["tier"] != 1]
@@ -675,7 +696,8 @@ def _today(company_id, _about):
     count = len(items) + weekly["more"] + waiting
     old = [s["source_label"] for s in page["sources"] if s["stale"]]
     notes = [f"这些数据较旧，请上传最新文件：{'、'.join(old)}。" if old else "",
-             "获客的报告太旧，所以没有给销售方面的建议。请上传新的报告。" if weekly["stale"] else ""]
+             "获客的报告太旧，所以没有给销售方面的建议。请上传新的报告。" if weekly["stale"] else "",
+             _held(page), _folder(company_id)]
     basis = [f"{s['source_label']}：最近上传 {str(s['latest_upload'])[:10]}" for s in page["sources"]
              if s["latest_upload"]]
     if weekly["has_data"]:
@@ -693,6 +715,12 @@ TOPICS = {"today": _today, "ads": _ads, "buyers": _buyers, "creators": _creators
 def look(company_id, topic, about=""):
     """What the app knows about one topic, or only about the thing the seller named."""
     return TOPICS[topic](company_id, " ".join(str(about or "").split()))
+
+
+def failed(topic):
+    """In the place of a report that could not be made."""
+    return cut(_report(topic, "今天的要点暂时算不出来，请稍后刷新页面。", found=False, notes=[
+        "其他功能不受影响：可以继续提问，也可以在「全部页面」里打开别的页面。"]), [])
 
 
 def changes(before, after, notes=False):

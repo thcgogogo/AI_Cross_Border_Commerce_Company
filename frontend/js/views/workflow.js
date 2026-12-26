@@ -14,6 +14,7 @@ import * as reportNew from "./report_new.js";
 import * as reports from "./reports.js";
 import * as schedule from "./schedule.js";
 import * as brain from "./brain.js";
+import { closeOnboarding, maybeAutoOpenOnboarding } from "./onboarding.js";
 import { esc } from "../components.js";
 
 // key ↔ canonical path ↔ the existing view module that renders that section.
@@ -67,6 +68,10 @@ export async function mount(el, ctx) {
       </div></div>`;
   }
 
-  // Teardown: stop the active section's timers/polls when the workflow page unmounts.
-  return () => { if (typeof subCleanup === "function") { try { subCleanup(); } catch (e) { /* teardown */ } } };
+  // The first visit opens the wizard, until it is done or closed.
+  maybeAutoOpenOnboarding(() => content.isConnected);
+
+  // Teardown: stop the active section's timers/polls when the workflow page unmounts. The wizard
+  // goes with its page, or the browser's back button would leave it lying over the chat.
+  return () => { closeOnboarding(); if (typeof subCleanup === "function") { try { subCleanup(); } catch (e) { /* teardown */ } } };
 }

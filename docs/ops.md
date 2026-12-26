@@ -76,7 +76,7 @@ a `443` server block + certs to `nginx.conf`.
 
 ### 自动收取文件 in Docker (optional)
 
-The folder shown on the 今日 page is inside the container. To drop exports into a folder
+The folder shown on the 设置 page is inside the container. To drop exports into a folder
 on the host instead, mount one into **both** `app` and `scheduler`. Create
 `docker-compose.override.yml`:
 
@@ -95,7 +95,7 @@ mkdir -p pickup && sudo chown 10001 pickup   # the containers run as uid 10001
 docker compose up -d
 ```
 
-Turn it on on the 今日 page, then put files in `pickup/<the number shown there>/`. The app
+Turn it on on the 设置 page, then put files in `pickup/<the number shown there>/`. The app
 only reads them; it needs write access just once, to create that numbered folder. The files
 must be readable by uid 10001.
 

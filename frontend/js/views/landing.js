@@ -34,13 +34,6 @@ function extLink(href, label, cls = "") {
   return `<a${cls ? ` class="${cls}"` : ""} href="${esc(href)}" target="_blank" rel="noopener">${label}</a>`;
 }
 
-function navActions() {
-  // Logged-in members skip 登录 — they get a direct way into the workspace.
-  if (state.account) return `<a class="lp-pill" href="/today" data-nav>进入工作台&nbsp;→</a>`;
-  return `<button type="button" class="lp-login" id="lpLogin">登录</button>
-        <a class="lp-pill" href="/fusion" data-nav>开始使用</a>`;
-}
-
 function html() {
   return `<div class="lp" id="lpRoot">
 
@@ -54,7 +47,8 @@ function html() {
         <a href="#tech">技术</a>
         <a href="#open-source">开源</a>
       </div>
-      <div class="lp-nav-actions">${navActions()}</div>
+      <div class="lp-nav-actions"><button type="button" class="lp-login" id="lpLogin">登录</button>
+        <a class="lp-pill" href="/chat" data-nav>开始使用</a></div>
     </nav>
   </header>
 
@@ -66,7 +60,7 @@ function html() {
       <h1 class="lp-hero-title">一个人，也能运营一家跨境电商公司。</h1>
       <p class="lp-hero-sub">面向 Amazon 与 TikTok 卖家的开源框架：选品情报、平台对账、退税、回款与经营周报，由确定性引擎计算、多个模型协作解释 —— 每个数字都可溯源。</p>
       <div class="lp-hero-cta">
-        <a class="lp-btn lp-btn-primary" href="/agents" data-nav>开始使用</a>
+        <a class="lp-btn lp-btn-primary" href="/chat" data-nav>开始使用</a>
         ${extLink(repoUrl(), "查看源代码&nbsp;→", "lp-btn lp-btn-ghost")}
       </div>
       <p class="lp-hero-note">MIT 开源 · 自托管 · 自带模型密钥</p>
@@ -337,7 +331,7 @@ function html() {
           <h2>把你最棘手的问题交给它。</h2>
           <p>开源、自托管：接入你自己的模型密钥和数据，在自己的电脑或服务器上就能跑起来。</p>
           <div class="lp-cta-actions">
-            <a class="lp-btn lp-btn-light" href="/agents" data-nav>开始使用</a>
+            <a class="lp-btn lp-btn-light" href="/chat" data-nav>开始使用</a>
             ${extLink(repoUrl(), "查看源代码&nbsp;→", "lp-btn lp-btn-dghost")}
           </div>
         </div>

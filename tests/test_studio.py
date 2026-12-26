@@ -105,9 +105,7 @@ def test_it_is_a_section_of_its_own(client):
     for path in ("/studio", "/studio/pictures"):
         assert client.get(path).status_code == 200
         assert app.app.test_client().get(path).status_code == 302
-    main = _source("main.js")
-    assert main.count('{ path: "/studio", label: "商品素材" }') == 2            # top bar and sheet
-    assert "studio" not in main.split("const AGENTS_PATHS = [", 1)[1].split("]", 1)[0]
+    assert 'view: () => studio,' in _source("main.js")
 
 
 def test_acquisition_only_links_to_it():

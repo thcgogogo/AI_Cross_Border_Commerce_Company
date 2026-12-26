@@ -1,5 +1,6 @@
 // ===========================================================================
-// chat.js — 聊天 (/chat, /chat/<id>): one box to ask about the shop, short reports as answers.
+// chat.js — 聊天 (/chat, /chat/<id>): the first page after signing in. One box to ask about the
+// shop, short reports as answers; beside it the chats from before and every other page of the app.
 //
 // A ready-made question is answered by the app itself: no model, no key. A typed one is answered
 // in the background by a model on the seller's own key, and the page asks for the chat again
@@ -43,11 +44,17 @@ const me = () => (state.account ? state.account.email : null);
 
 const link = (l) => `<a class="acq-link" href="${esc(l.href)}" data-nav>${esc(l.label)}</a>`;
 
+// A sentence of the app that names one of its pages in 「」 gets a link to it.
+let names = {};
+const linked = (text) => esc(text).replace(/「([^」]+)」/g, (all, name) => (Object.hasOwn(names, name)
+  ? `「<a href="${esc(names[name])}" data-nav>${name}</a>」` : all));
+
 // ---------------------------------------------------------------------------
 // The work behind a button: kind -> the card, as {el, refresh}. Those with a product of their own
 // also have product(), unsaved() and open(id).
 // ---------------------------------------------------------------------------
 const LOSE = "还有没保存的修改，换商品会丢掉。继续吗？";
+const LEAVE = "还有没保存的修改，离开这个聊天会丢掉。继续吗？";
 
 function newProducts() {
   const discover = discoverCard({ onChange: () => ideas.refresh() });
@@ -111,7 +118,7 @@ function saidHTML(answer) {
 function topicHTML(topic, answered, under) {
   return `<div class="chat-topic"><p class="chat-head">${esc(topic.headline)}</p>${under}
       ${topic.items.length ? `<ol class="acq-todos">${topic.items.map((i) => itemHTML(i, answered)).join("")}</ol>` : ""}
-      ${topic.notes.length ? `<ul class="acq-notes">${topic.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+      ${topic.notes.length ? `<ul class="acq-notes">${topic.notes.map((n) => `<li>${linked(n)}</li>`).join("")}</ul>` : ""}
       <div class="muted acq-id chat-foot">${basisHTML(topic.basis)}${
   topic.more ? `还有 ${esc(topic.more)} 条没有列出。` : ""}${link(topic.link)}</div>
       ${topic.work ? `<div class="chat-work-row">${workHTML(topic.work)}</div>` : ""}</div>`;
@@ -121,7 +128,7 @@ function topicHTML(topic, answered, under) {
 function filesHTML(a) {
   return `<p class="chat-head">${a.read.length ? "文件读好了。" : "这次没有读入文件。"}</p>
     <ul class="acq-notes">${a.read.map((r) => `<li><b>${esc(r.label)}</b>（${esc(r.names.join("、"))}）：${esc(r.text)}${r.link ? ` ${link(r.link)}` : ""}</li>`).join("")}
-      ${a.others.map((o) => `<li>${esc(o.name)}：${esc(o.text)}${o.link ? ` ${link(o.link)}` : ""}</li>`).join("")}</ul>
+      ${a.others.map((o) => `<li>${esc(o.name)}：${linked(o.text)}${o.link ? ` ${link(o.link)}` : ""}</li>`).join("")}</ul>
     ${a.changes.length ? `<p class="chat-change"><b>和上传前比</b></p>
       <ul class="acq-notes">${a.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}`;
 }
@@ -159,7 +166,7 @@ function turnHTML(turn, chat) {
 // ---------------------------------------------------------------------------
 function boxHTML(home) {
   const { ready, reason, local } = home.key;
-  const note = !ready ? `${esc(reason)} <a href="/model-keys" data-nav>去填写密钥</a>`
+  const note = !ready ? `${esc(reason)} <a href="/settings" data-nav>去填写密钥</a>`
     : local ? "由这台电脑上的模型回答，不会发到外面。"
       : "打字提问时，问题和回答它需要的店铺数据会发给阿里云（千问），费用由你的密钥支付。";
   return `<form class="chat-box" novalidate>
@@ -193,12 +200,15 @@ const readyHTML = (home) => `<div class="chat-ready"><p class="muted acq-id">现
       ${home.questions.filter((q) => q.group === group).map((q) =>
     `<button type="button" class="ghost-btn" data-topic="${esc(q.topic)}">${esc(q.ask)}</button>`).join("")}</div>`).join("")}</div>`;
 
-function pastHTML(home) {
-  return `<section class="chat-past">${home.chats.length ? `<h2 class="acq-h">以前的聊天</h2>
-      <ul>${home.chats.map((c) => `<li><a href="/chat/${esc(c.id)}" data-nav>${esc(c.title)}</a>
-        <span class="muted acq-id">${esc(day(c.date.slice(0, 10)))}</span>
+// Beside the chat, or under it on a phone: the chats from before and the pages behind the reports.
+function sideHTML(home, chat) {
+  return `${home.chats.length ? `<h2 class="acq-h">以前的聊天</h2>
+      <ul class="chat-past">${home.chats.map((c) => `<li><a href="/chat/${esc(c.id)}" data-nav ${chat && c.id === chat.id ? 'aria-current="page"' : ""}>${esc(c.title)}</a>
+        <span class="muted acq-id">${esc(day(c.date))}</span>
         <button type="button" class="link-btn acq-del" data-delete="${esc(c.id)}">删除</button></li>`).join("")}</ul>` : ""}
-      <p class="muted acq-id">店铺以外的问题，可以用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p></section>`;
+      <details class="chat-pages"><summary>全部页面</summary><ul>${home.pages.map(([href, label, what]) =>
+    `<li><a href="${esc(href)}" data-nav>${esc(label)}</a><span class="muted acq-id">${esc(what)}</span></li>`).join("")}</ul></details>
+      <p class="muted acq-id">店铺以外的问题，可以用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -212,16 +222,18 @@ export async function mount(el, ctx) {
   const works = {};                   // the cards opened so far, with what was typed in them
   const first = ctx.params.chatId;
 
-  el.innerHTML = `<div class="page page-narrow acq chat"><div data-part="head"></div>
+  el.innerHTML = `<div class="page acq chat"><div class="chat-main"><div data-part="head"></div>
     <div data-part="turns">${skeletonCard()}</div><div class="acq-msg" role="alert"></div>
-    <div data-part="file"></div><div data-part="work"></div><div data-part="ask"></div><div data-part="rest"></div></div>`;
+    <div data-part="file"></div><div data-part="work"></div><div data-part="ask"></div><div data-part="rest"></div></div>
+    <aside class="chat-side" data-part="side" aria-label="以前的聊天和全部页面"></aside></div>`;
   const page = el.firstElementChild;
-  const part = (name) => page.querySelector(`:scope > [data-part="${name}"]`);   // cards have parts too
+  const part = (name) => page.querySelector(`:scope > .chat-main > [data-part="${name}"]`);   // cards have parts too
+  const side = page.querySelector(":scope > .chat-side");
   const text = () => page.querySelector("#chatText");
 
   function say(message, ok = false) {
     const msg = page.querySelector(".acq-msg");
-    if (message instanceof Error) msg.innerHTML = errorHTML(message); else msg.textContent = message;
+    msg.innerHTML = message instanceof Error ? errorHTML(message, linked) : linked(message);
     msg.className = `acq-msg ${ok ? "form-ok" : "form-error"}`;
   }
 
@@ -239,8 +251,15 @@ export async function mount(el, ctx) {
       : pageHead("问问你的店铺", "用一句话问，或者把文件拖进来。数和判断都由程序算好，不会替你改店铺里的任何东西。");
     part("turns").innerHTML = chat ? chat.turns.map((t) => turnHTML(t, chat)).join("") : "";
     part("rest").innerHTML = chat ? "" : `<section class="card chat-today">
-      ${answerHTML(home.opening, {}, home.opening.date)}</section>${pastHTML(home)}`;
+      ${answerHTML(home.opening, {}, home.opening.date)}</section>`;
     lock();
+  }
+
+  // 全部页面 stays as the seller left it.
+  function drawSide() {
+    const open = !!side.querySelector("details[open]");
+    side.innerHTML = sideHTML(home, chat);
+    side.querySelector("details").open = open;
   }
 
   function watch() {
@@ -290,7 +309,10 @@ export async function mount(el, ctx) {
     if (!next || !page.isConnected) return;
     if (!chat) history.pushState({}, "", `/chat/${next.id}`);
     chat = next;
+    home.chats = [{ id: chat.id, title: chat.turns[0].question.slice(0, 60), date: chat.today,
+      ...home.chats.find((c) => c.id === chat.id) }, ...home.chats.filter((c) => c.id !== chat.id)];
     draw();
+    drawSide();
     watch();
     const last = page.querySelector(".chat-turn:last-child");
     if (last) last.scrollIntoView({ block: "start" });
@@ -369,10 +391,12 @@ export async function mount(el, ctx) {
       return;
     }
     if (!page.isConnected) return;
+    names = home.names;
     const both = [boxHTML(home), readyHTML(home)];     // without a key the box waits
     part("ask").innerHTML = (home.key.ready ? both : both.reverse()).join("");
     if (unsent.who === me()) text().value = unsent.text;
     draw();
+    drawSide();
     watch();
     if (chat) page.querySelector(".chat-turn:last-child").scrollIntoView({ block: "start" });
   };
@@ -401,6 +425,15 @@ export async function mount(el, ctx) {
     e.preventDefault();
     e.target.form.requestSubmit();
   });
+
+  // A link away from here, also one in the top bar, and signing out take the open work with them.
+  // Heard on the way down, before the router.
+  const leaving = (e) => {
+    const newTab = e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+    const away = e.target.closest(newTab ? "[data-logout]" : "a[data-nav], [data-logout]");
+    if (away && Object.values(works).some((card) => card.unsaved && card.unsaved())
+        && !window.confirm(LEAVE)) { e.preventDefault(); e.stopPropagation(); }
+  };
 
   page.addEventListener("click", async (e) => {
     const button = e.target.closest("button");
@@ -434,12 +467,14 @@ export async function mount(el, ctx) {
       if (!fresh || !page.isConnected) return;
       if (chat) chat = fresh; else home = fresh;
       draw();
-      say("已记下。想改回来，请到「获客」的对应页面撤销。", true);
+      say("已记下。想改回来，请到「Amazon 推广」或「TikTok Shop 推广」撤销。", true);
     } else if (button.dataset.delete
         && window.confirm("删除这个聊天？问题和回答会一起删除，不能恢复。你点过的「已做」会保留。")) {
-      if (!await send(() => api.deleteChat(button.dataset.delete))) return;
-      const fresh = await send(api.getChatHome);
-      if (fresh && page.isConnected) { home = fresh; draw(); }
+      const id = Number(button.dataset.delete);
+      if (!await send(() => api.deleteChat(id)) || !page.isConnected) return;
+      if (chat && chat.id === id) { ctx.navigate("/chat", { replace: true }); return; }
+      home.chats = home.chats.filter((c) => c.id !== id);
+      drawSide();
     }
   });
 
@@ -467,8 +502,10 @@ export async function mount(el, ctx) {
   await load();
   if (!page.isConnected) return undefined;      // the seller has left: nobody would remove them
   Object.entries(drags).forEach(([name, act]) => document.addEventListener(name, act));
+  document.addEventListener("click", leaving, true);
   return () => {
     clearTimeout(timer);
+    document.removeEventListener("click", leaving, true);
     Object.entries(drags).forEach(([name, act]) => document.removeEventListener(name, act));
   };
 }

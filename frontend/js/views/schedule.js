@@ -206,7 +206,7 @@ async function renderEditors(body, ctx) {
     const chans = (j.delivery_channels || []).map(channelLabel).join(" + ") || "未设置渠道";
     const next = j.next_run_at ? `<span class="sch-job-next">下次：${esc(fmtNextRun(j.next_run_at))}</span>` : `<span class="muted">已暂停</span>`;
     const sub = isPickup(j)
-      ? `每 5 分钟看一次文件夹 · 只算数字，不发送 · ${j.active ? `<a href="/today" data-nav>在今日页查看</a>` : next}`
+      ? `每 5 分钟看一次文件夹 · 只算数字，不发送 · ${j.active ? `<a href="/settings" data-nav>在「设置」里查看</a>` : next}`
       : `${esc(cronLabel(j.cron_expr))} · ${esc(jobTypeLabel(j))} · ${esc(chans)} · ${next}`;
     return `<div class="sch-job" data-id="${esc(j.id)}">
         <div class="sch-job-main">

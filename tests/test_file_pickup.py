@@ -954,8 +954,10 @@ def test_a_folder_that_cannot_be_opened_is_said_on_the_page(shop, tmp_path):
     assert shop.client().post("/api/today/pickup", json={"enabled": True}).status_code == 500
 
 
-def test_signing_in_opens_the_today_page():
+def test_signing_in_opens_the_chat():
     with open(os.path.join(ROOT, "frontend/js/main.js"), encoding="utf-8") as fh:
-        assert 'if (fromPublic) navigate("/today", { replace: true });' in fh.read()
+        source = fh.read()
+    assert 'const HOME = "/chat";' in source
+    assert 'if (path === "/" && state.account) {' in source
     with open(os.path.join(ROOT, "frontend/js/views/landing.js"), encoding="utf-8") as fh:
-        assert 'href="/today" data-nav>进入工作台' in fh.read()
+        assert 'href="/chat" data-nav>开始使用' in fh.read()
