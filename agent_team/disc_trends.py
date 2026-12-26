@@ -76,6 +76,17 @@ def _header(lines, rules):
     raise ProductError("认不出这份文件。请上传 Google Trends 里「热度随时间变化的趋势」那张图的文件。")
 
 
+def recognise(lines, filename):
+    """Whether these first lines of a file are a search word's demand over time: the file name
+    or a column has to say which country it is for."""
+    try:
+        header = lines[_header(lines, pack())]
+    except ProductError:
+        return False
+    return bool(_NAMED.search(filename or "")
+                or any(_HEADING.fullmatch(as_text(c)) for c in header[1:]))
+
+
 def _words(header, named, rules):
     """{position: word}. Every word must be for our country."""
     ours, found = {_tidy(n) for n in rules["country_names"]}, {}

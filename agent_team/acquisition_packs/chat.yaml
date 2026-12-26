@@ -17,6 +17,9 @@ rules:
   history: 3              # earlier questions of the same chat the model sees
   turns: 50               # questions in one chat
   chats: 30               # chats in the list
+  files: 10               # files in one drop
+  file_changes: 8         # saved costs a new cost sheet would change, shown before it does
+  file_names: 5           # names in one line about what a file changed
 
 # What can be answered. `ask` is the ready-made question; it uses no model.
 # `about` tells the model what is in it.

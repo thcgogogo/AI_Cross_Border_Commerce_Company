@@ -61,6 +61,7 @@ from agent_team import (  # noqa: E402
     cash_templates,
     chat,
     chat_facts,
+    chat_files,
     commerce_workflows,
     config,
     crossborder_orchestrator,
@@ -4145,6 +4146,40 @@ def chat_ask():
     threading.Thread(target=_write_draft, kwargs={"module": chat, "keys": keys, "job": job},
                      daemon=True).start()
     return jsonify(chat.read(company_id, job["chat_id"])), 202
+
+
+@app.route("/api/chat/files", methods=["POST"])
+def chat_upload():
+    """Files dropped into the chat (`files`, with `saved_on` for each; `chat`; `answers`, a JSON
+    object). Answers with the chat, or with {ask}: something only the seller knows. Then nothing
+    was stored, and the page sends the same files again with the answer. No model is called;
+    the files are read in memory and only their rows are kept."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    uploads = [f for f in request.files.getlist("files") if f and f.filename]
+    if not uploads:
+        return jsonify({"error": "请选择文件。"}), 400
+    try:
+        chat_id = int(request.form["chat"]) if request.form.get("chat") else None
+        answers = json.loads(request.form.get("answers") or "{}")
+        if not isinstance(answers, dict) or not all(isinstance(v, str) for v in answers.values()):
+            raise ValueError
+    except ValueError:
+        return jsonify({"error": "请求格式不对，请刷新页面。"}), 400
+    try:
+        workflow_chassis.screen_uploads([("files", "文件", f) for f in uploads],
+                                        config.MAX_UPLOAD_BYTES_PER_FILE)
+        saved = _saved_on(len(uploads)) or [None] * len(uploads)
+        chat_id = chat.files(company_id, [(f.filename, f.read(), day) for f, day in
+                                          zip(uploads, saved)], answers, chat_id)
+    except chat_files.Question as q:
+        return jsonify({"ask": q.data})
+    except workflow_chassis.UploadError as e:
+        return jsonify({"error": e.message}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    return jsonify(chat.read(company_id, chat_id))
 
 
 @app.route("/api/chat/<int:conversation_id>", methods=["GET", "DELETE"])
