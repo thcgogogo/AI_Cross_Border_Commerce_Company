@@ -133,6 +133,10 @@ class WriterError(Exception):
     """The model gave no usable answer. The message is shown to the seller."""
 
 
+class Unreadable(WriterError):
+    """There is an answer, but it is not what was asked for: asking again may help."""
+
+
 def model():
     """The model that writes, or None when no key is configured: the chosen one, else any
     other model the seller has a key for. An account with its own keys (模型密钥) writes with a
@@ -148,10 +152,10 @@ def model():
     return next(iter(fusion_runtime.workflow_models()), None)
 
 
-def _ask(llm, name, system, content):
+def ask_json(llm, name, system, content, max_tokens=MAX_TOKENS):
     """One call, read as a JSON object."""
     try:
-        text = llm.complete(system, content, model=name, effort=EFFORT, max_tokens=MAX_TOKENS)
+        text = llm.complete(system, content, model=name, effort=EFFORT, max_tokens=max_tokens)
     except Exception as e:  # noqa: BLE001 — every provider fails in its own way
         raise WriterError(f"模型没有回答：{providers.hide_keys(str(e))[:200]}") from e
     at = (text or "").find("{")
@@ -160,7 +164,7 @@ def _ask(llm, name, system, content):
     except ValueError:
         found = None
     if not isinstance(found, dict):
-        raise WriterError("模型的回答读不出来，请再试一次。")
+        raise Unreadable("模型的回答读不出来，请再试一次。")
     return found
 
 
@@ -190,7 +194,7 @@ def read_reviews(llm, name, reviews, terms, pack):
     quotes; `invented` counts the ones left out because they had none."""
     lines = [json.dumps({"编号": n, "星级": r["stars"], "评论": r["text"]}, ensure_ascii=False)
              for n, r in enumerate(reviews, start=1)]
-    found = _ask(llm, name, READER, "\n".join([
+    found = ask_json(llm, name, READER, "\n".join([
         f"评论（{len(reviews)} 条，每行一条）：", *lines, "", "搜索词：",
         json.dumps([t["term"] for t in terms], ensure_ascii=False)]))
     praise, made_up = engine.check_points(_points(found.get("praise"), False), reviews, pack)
@@ -209,7 +213,7 @@ def _said(points):
 def read_supplier(llm, name, text):
     """What a model takes for product facts in a supplier's text: [{fact, quote}], not checked
     yet (acq_listing_engine.check_facts)."""
-    found = _ask(llm, name, SUPPLIER, "供应商资料：\n" + json.dumps(text, ensure_ascii=False))
+    found = ask_json(llm, name, SUPPLIER, "供应商资料：\n" + json.dumps(text, ensure_ascii=False))
     rows = [{"fact": _text(row.get("fact")), "quote": _text(row.get("quote"))}
             for row in _list(found.get("facts"))[:60] if isinstance(row, dict)]
     if not isinstance(found.get("facts"), list):
@@ -303,7 +307,7 @@ def write_listing(llm, name, listing, facts, terms, said, pack, *, others=(), ow
     brief = _brief(listing, facts, terms, said, leads, product)
 
     def ask(content):
-        draft = _draft(_ask(llm, name, system, content), leads, len(facts))
+        draft = _draft(ask_json(llm, name, system, content), leads, len(facts))
         checked = engine.check_titles(draft["titles"], facts, pack, others=others, own=own)
         written = [(t, [p["text"] for p in problems if p["level"] == engine.MUST] + off)
                    for t, (problems, off) in zip(draft["titles"], checked) if t["text"]]
@@ -366,7 +370,7 @@ def write_message(llm, name, kind, *, handle, product, offer, material, known, l
         *(["上一条消息：", json.dumps(last, ensure_ascii=False)] if last else [])])
 
     def ask(content):
-        found = _ask(llm, name, system, content)
+        found = ask_json(llm, name, system, content)
         out = {"text": _lines_of(found.get("message")), "chinese": _lines_of(found.get("chinese"))}
         if not out["text"]:
             raise WriterError("模型没有写出消息，请再试一次。")
@@ -388,7 +392,7 @@ def write_message(llm, name, kind, *, handle, product, offer, material, known, l
 
 def sort_words(llm, name, words):
     """What each search is: ({word: kind}, how many words the model made up)."""
-    found = _ask(llm, name, SORTER, "\n".join([
+    found = ask_json(llm, name, SORTER, "\n".join([
         f"搜索词（{len(words)} 个，每行一个）：", *(json.dumps(w, ensure_ascii=False) for w in words)]))
     kinds, made_up = ideas.check_kinds(
         [{k: _text(row.get(k)) for k in ("word", "kind", "name")}

@@ -10,7 +10,7 @@ computer or server and brings their own model API keys. There are no plans, pric
 balances or quotas anywhere: every feature is on for every account, and model costs
 are paid directly by the seller's keys (each run records its cost at catalog prices).
 
-Four surfaces, all sign-in required:
+Five surfaces, all sign-in required:
 
 - **Fusion** (`/fusion`) — a multi-turn, multi-model chat: one question fans out to
   several models and one fused answer is reconciled from them. Conversations are
@@ -34,6 +34,9 @@ Four surfaces, all sign-in required:
 - **商品素材** (`/studio`) — writing a product's listing text and making its pictures, one tab each:
   **Listing 改进** (Amazon) and **商品图片** (Amazon, TikTok Shop, Shopify). A section of its own, not a
   part of 获客, which only links to it (see "商品素材").
+
+- **聊天** (`/chat`) — one box to ask about the shop; short reports from the same engines the pages
+  use. Meant to become the front door later (see "聊天").
 
 `/` is the project's landing page; signing in opens **今日** (`/today`). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
@@ -76,7 +79,7 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
   the `/api/*` JSON API (auth, runs + `/api/status`, `/api/company-brain/*`,
   `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
   `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`,
-  `/api/acquisition*`, `/api/model-keys*`), the help pages and
+  `/api/acquisition*`, `/api/chat*`, `/api/model-keys*`), the help pages and
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
@@ -143,8 +146,9 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
   `os.environ` (`load_env` overrides it and every account shares it), in the database or in
   `profile_json` (which goes to the browser). `providers.own_keys(model_keys.of(company_id))` makes
   the calls inside it use them; a new thread has to open it again (`app._write_draft`). Only the three
-  writers of 商品素材 and 获客 do so: with an own key they write with a model it pays for (`acq_writer.model`), and
-  one that cannot be read stops them instead of spending the server's.
+  writers of 商品素材 and 获客 and 聊天 do so: with an own key they write with a model it pays for
+  (`acq_writer.model`), and one that cannot be read stops them instead of spending the server's. 聊天 never
+  uses the server's key at all.
 
 ### Data (the company brain)
 `db.py` + `models.py` (SQLAlchemy) + `metrics_store.py`: every metric from every run is
@@ -405,6 +409,26 @@ each request; nothing is uploaded to a store. `studio_outline.js` is the outline
 away, erase, restore, draw around). Limits and store rules, each with its source, are in
 `product_pictures.yaml`; no seller's own product photo has been tried yet.
 
+### 聊天
+`/chat` (`views/chat.js`, `/api/chat*`) answers five topics: today, ads, buyers, creators, costs. It is
+not Fusion and shares no table with it. `chat_facts.py` is pure reading: `look(company_id, topic, about)`
+asks the engines of the pages and puts their answer into one shape (headline, items, figures written out
+as text, notes for what is missing or old, basis); it never judges anything itself. A **ready-made
+question** is that report as it is: no model, no key. A **typed one** goes to `chat_agent.py`: at most 4
+calls and 2 looks within one deadline of 90 seconds, each reply one JSON object (`look` / `answer` / `ask` /
+`open` a page / `cannot`). It has its own small loop because the provider's tool loop ignores a deadline
+and loses the cost of a failed run. The model sees numbered things and figures and writes `{F3}`; Python
+prints the figure. `problems` refuses its own numbers (digits or words), a figure beside the wrong name, a
+verdict, trend or profit turned round, links, promises, "I have done it", and "all is well" while something
+waits or a note says data is missing. One repair, then its words are dropped and the page says so; what was
+looked up is always shown. The app's conclusion stands on top, the model's words under it as AI 说明. It can only
+look: 已做 / 不做 / 稍后 are the seller's clicks on `/api/acquisition/actions`, finance items link to 今日.
+Model: `config.chat_model()` (`CHAT_MODEL`, default `qwen-plus`), only on the account's own key. `chat.py`
+keeps one `acq_drafts` row of kind `chat` per question (`product_id` = ID of the chat = its first row;
+`edited_body` says what is being looked at while a model works); reports keep the figures of their day, the
+seller's answers are read fresh. The `Run` is titled 聊天提问, never the question. Rules and word lists are in
+`chat.yaml`, all ours; no real question or model has been tried yet.
+
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
 after that only emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
@@ -436,9 +460,9 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理, 本周行动, 效果追踪);
-商品素材 (Listing 改进, 商品图片);
+商品素材 (Listing 改进, 商品图片); 聊天 (questions about today, ads, buyers, creators, costs);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
-(own keys for the writers of 商品素材 and 获客). Planned (no code
+(own keys for 聊天 and the writers of 商品素材 and 获客). Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.

@@ -379,6 +379,14 @@ export const onboardingKpiConfirm = (kpiMappings) =>
 export const onboardingGenerate = () => postJSON("/api/onboarding/generate");
 export const onboardingSchedule = (channels) => postJSON("/api/onboarding/schedule", { channels });
 
+// ---- 聊天 -----------------------------------------------------------------------
+// A chat is {id, turns: [{question, state, answer, …}], answered, today, writing}.
+export const getChatHome = () => getJSON("/api/chat");
+export const getChat = (id) => getJSON(`/api/chat/${encodeURIComponent(id)}`);
+export const askChat = (question, chat) => postJSON("/api/chat/ask", { question, chat });
+export const askReady = (topic, chat) => postJSON("/api/chat/ready", { topic, chat });
+export const deleteChat = (id) => delJSON(`/api/chat/${encodeURIComponent(id)}`);
+
 // ---- 模型密钥 (the account's own API keys; they go in and never come back) --------
 const modelKey = (provider, part = "") => `/api/model-keys/${encodeURIComponent(provider)}${part}`;
 export const getModelKeys = () => getJSON("/api/model-keys");
