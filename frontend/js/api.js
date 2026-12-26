@@ -213,6 +213,34 @@ export const deleteAcqListing = (id) => delJSON(acqListing(id));
 export const draftAcqListing = (id) => postJSON(acqListing(id, "/draft"));
 export const saveAcqListingText = (id, text) => postJSON(acqListing(id, "/text"), text);
 export const putAcqListingLive = (id) => postJSON(acqListing(id, "/live"));
+
+const acqPictures = (p, tail = "") =>
+  `/api/acquisition/pictures/${encodeURIComponent(p.platform)}/${encodeURIComponent(p.product_id)}${tail}`;
+const acqPicturesGet = (what, p, more = {}) =>
+  `/api/acquisition/pictures/${what}?${new URLSearchParams({ platform: p.platform, product_id: p.product_id, ...more })}`;
+const acqPhoto = (p, id, tail = "") => acqPictures(p, `/photos/${encodeURIComponent(id)}${tail}`);
+const oneFile = (name, file, filename) => { const f = new FormData(); f.append(name, file, filename); return f; };
+export const getAcqPictureProducts = (platform) => getJSON(`/api/acquisition/pictures?platform=${encodeURIComponent(platform)}`);
+export const getAcqPictures = (platform, id) => getJSON(acqPicturesGet("product", { platform, product_id: id }));
+export const deleteAcqPictures = (p) => delJSON(acqPictures(p));
+export const addAcqPhoto = (p, file) => postForm(acqPictures(p, "/photos"), oneFile("photo", file, file.name));
+export const setAcqPhoto = (p, id, change) => postJSON(acqPhoto(p, id), change);
+export const deleteAcqPhoto = (p, id) => delJSON(acqPhoto(p, id));
+export const saveAcqOutline = (p, id, blob) => postForm(acqPhoto(p, id, "/outline"), oneFile("mask", blob, "outline.png"));
+export const confirmAcqOutline = (p, id, ok) => postJSON(acqPhoto(p, id, "/outline"), { ok });
+export const suggestAcqOutline = (p, id) => delJSON(acqPhoto(p, id, "/outline"));
+export const saveAcqPictureDetails = (p, details) => postJSON(acqPictures(p, "/details"), details);
+// Addresses for <img>. `stamp` changes with the picture, so a browser may keep an old one.
+export const acqPhotoURL = (p, id, what, stamp = "") => acqPicturesGet("photo", p, { photo_id: id, what, v: stamp });
+export const acqPictureURL = (p, store, at, stamp) => acqPicturesGet("picture", p, { store, at, v: stamp });
+export async function getAcqPictureSet(p, store) {
+  const res = await fetch(acqPicturesGet("package", p, { store }));
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError((data && data.error) || `请求失败（${res.status}）`, res.status, data);
+  }
+  return { blob: await res.blob(), name: `${p.product_id}-${store}.zip` };
+}
 export const getAcqCreators = () => getJSON("/api/acquisition/creators");
 export const importAcqCreators = (formData) => postForm("/api/acquisition/creators", formData);
 export const clearAcqCreators = () => delJSON("/api/acquisition/creators");

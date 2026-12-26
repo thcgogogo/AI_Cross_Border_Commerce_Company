@@ -1542,6 +1542,29 @@ code { background: var(--inset); border: 1px solid var(--line); padding: 1px 6px
 .acq-listing textarea { resize: vertical; line-height: 1.5; }
 .acq-listing .acq-inline input[type="file"] { max-width: 230px; }
 .acq-outreach { scroll-margin-top: 80px; }
+.acq-pictures { scroll-margin-top: 80px; }
+.acq-pictures[aria-busy] [data-part] { opacity: .6; pointer-events: none; }
+.acq-pictures [hidden] { display: none !important; }   /* must beat display:flex */
+.acq-pictures .tabs { flex-wrap: wrap; }
+.acq-pictures .acq-inline { flex-wrap: wrap; max-width: 100%; }
+.acq-pictures .acq-inline input[type="file"] { max-width: 100%; }
+.acq-photos { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+.acq-photo { min-width: 0; padding: 10px; border: 1px solid var(--line-2); border-radius: 12px; font-size: 13px; }
+.acq-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; }
+.acq-photo p { margin: 6px 0 0; }
+.acq-photo .field-label { display: block; margin-top: 8px; font-size: 12.5px; }
+.acq-photo .field-input { margin-top: 3px; padding: 6px 8px; font-size: 13px; }
+.acq-photo .link-btn { font-size: 13px; margin-right: 10px; }
+.acq-photo input[type="range"] { min-width: 0; width: 100%; }
+.acq-photo-name { margin-top: 8px; overflow-wrap: anywhere; }
+.acq-photo-acts { padding-top: 6px; border-top: 1px solid var(--line); }
+.acq-text { display: grid; grid-template-columns: 2fr 1fr; gap: 0 18px; }
+.acq-text .acq-problems { grid-column: 1 / -1; }
+.acq-outline { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--line-2); border-radius: 12px; scroll-margin-top: 80px; }
+.acq-outline .tab { padding: 6px 14px; font-size: 13px; }
+.acq-outline .acq-sub { margin-top: 0; }
+.acq-stage { max-height: 72vh; overflow: auto; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; }
+.acq-stage canvas { display: block; width: 100%; }
 .acq-discover { scroll-margin-top: 80px; }
 .acq-ideas { margin-bottom: 18px; }
 .acq-rules { list-style: none; margin: 8px 0 0; padding: 0; }

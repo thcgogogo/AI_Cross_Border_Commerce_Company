@@ -327,6 +327,12 @@ def acq_message_rate_limit():
     return _env("ACQ_MESSAGE_RATE_LIMIT") or "120 per hour"
 
 
+def acq_photo_rate_limit():
+    """Per-account limit on adding product photos and on packing a set of pictures (获客:
+    商品图片). A product has up to 20 photos, sent one by one."""
+    return _env("ACQ_PHOTO_RATE_LIMIT") or "60 per minute"
+
+
 def upload_rate_limit():
     """Per-account limit on 数据收件箱 writes (/api/uploads) — generous enough
     for drag-drop bursts, tight enough that the inbox can't be hammered (it was

@@ -22,6 +22,7 @@ import { discoverCard } from "./acquisition_discover.js";
 import { ideasCard } from "./acquisition_ideas.js";
 import { listingCard } from "./acquisition_listing.js";
 import { outreachCard } from "./acquisition_outreach.js";
+import { picturesCard } from "./acquisition_pictures.js";
 import { trafficHTML } from "./acquisition_traffic.js";
 
 const DISCOVER = { key: "discover", label: "发现新品" };
@@ -249,6 +250,7 @@ export async function mount(el, ctx) {
   // Listing 改进 keeps its own element, so redrawing the tab never loses typed text.
   const listing = tab === "amazon"
     ? listingCard({ product: new URLSearchParams(location.search).get("listing"), onLive: () => load() }) : null;
+  const pictures = tab === "amazon" || tab === "tiktok" ? picturesCard({ platform: tab }) : null;
   const outreach = tab === "tiktok" ? outreachCard({ onSamples: () => load() }) : null;
   const discover = tab === DISCOVER.key ? discoverCard({ onChange: () => ideas.refresh() }) : null;
   const ideas = discover && ideasCard({ onAdded: () => discover.refresh() });
@@ -273,6 +275,7 @@ export async function mount(el, ctx) {
     draw();
     if (listing && listing.el.isConnected) listing.refresh();
     if (outreach && outreach.el.isConnected) outreach.refresh(creators.creators);
+    if (pictures && pictures.el.isConnected) pictures.refresh();
     if (discover) { ideas.refresh(); discover.refresh(); }
     return true;
   };
@@ -302,12 +305,12 @@ export async function mount(el, ctx) {
       }
       body.innerHTML = creatorsHTML(creators, products, data.currencies)
         + tiktokHTML(products, platform.id_label, products.find((p) => p.id === picked), creators.shares[picked]);
-      body.firstElementChild.after(outreach.el);
+      body.firstElementChild.after(outreach.el, pictures.el);
     } else {
       const first = ads.verdicts.find((v) => ads.counts[v.key]) || ads.verdicts[0];
       body.innerHTML = trafficHTML(traffic, products) + adsHTML(ads, data.currencies, shown || first.key)
         + amazonHTML(products, platform.id_label);
-      body.firstElementChild.after(listing.el);
+      body.firstElementChild.after(listing.el, pictures.el);
     }
   }
 

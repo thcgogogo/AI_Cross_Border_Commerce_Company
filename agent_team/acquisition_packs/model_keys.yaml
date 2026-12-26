@@ -15,7 +15,7 @@ timeout_seconds: 15       # ours
 providers:
   qwen:
     label: 阿里云百炼（千问）
-    uses: 现在用来写 Listing 文案、写达人消息、给「找点子」的词分类。以后的商品图和视频也会用它。
+    uses: 现在用来写 Listing 文案、写达人消息、给「找点子」的词分类。以后的 AI 场景图和视频也会用它。「商品图片」不用密钥。
     # Keys of one region do not work in another, and those of the two plans only work in AI
     # coding tools:  https://help.aliyun.com/zh/model-studio/base-url
     refused: 每个地区的密钥不能混用。Coding Plan 和 Token Plan 的密钥不能用在这里。
@@ -37,7 +37,7 @@ providers:
 
   bytedance:
     label: 火山方舟（字节跳动）
-    uses: 现在还没有功能用到它。商品图和视频做好以后会用，可以先不填。
+    uses: 现在还没有功能用到它。AI 场景图和视频做好以后会用，可以先不填。「商品图片」不用密钥。
     # https://docs.volcengine.com/docs/ark/api-key?lang=zh (a key can be limited to some IPs)
     refused: 中国内地和海外（BytePlus）是两个平台，密钥不能混用。
     # The most one model may use in total.

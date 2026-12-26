@@ -156,7 +156,7 @@ BACKUP_REMOTE=oss:my-bucket/tangent
 Each run then also `rclone copy`s the dump to that bucket.
 
 The database dump does not include files: back up the `appdata` volume too (uploads,
-report PDFs, Fusion attachments). If you set `FERNET_KEYS`, keep the keys somewhere
+report PDFs, Fusion attachments, and the product photos of 获客 in `pictures/`). If you set `FERNET_KEYS`, keep the keys somewhere
 safe — encrypted files cannot be read without them.
 
 Keys entered on the 模型密钥 page are in neither: they live in the `memory` volume, in
