@@ -18,7 +18,7 @@ the corresponding DeepSeek and DashScope keys.
 
 ```dotenv
 FUSION_WORKFLOWS=settlement
-FUSION_WORKFLOW_MODELS=deepseek-v4-flash,qwen-plus
+FUSION_WORKFLOW_MODELS=deepseek-v4-flash,qwen3.7-plus
 EVOLVER_ENABLED=0
 ```
 

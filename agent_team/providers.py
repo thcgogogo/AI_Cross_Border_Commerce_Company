@@ -159,6 +159,16 @@ def _missing_key_message(model_id):
 # ---------------------------------------------------------------------------
 # OpenAI-compatible adapter (OpenAI, Google, xAI, DeepSeek, Qwen, MiniMax, Moonshot)
 # ---------------------------------------------------------------------------
+def _qwen_options(model_id, web_search):
+    """What Alibaba takes beyond the OpenAI parameters: its web search, and answering at once."""
+    body = {}
+    if web_search and config.provider_for(model_id) == "qwen":
+        body["enable_search"] = True
+    if model_id in config.MODELS_TOLD_NOT_TO_THINK:
+        body["enable_thinking"] = False
+    return {"extra_body": body} if body else {}
+
+
 def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False):
     """Call a non-Anthropic, OpenAI-compatible provider and return a result dict.
 
@@ -185,9 +195,8 @@ def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False
         base_url=_base_url(pid),
         **(_request_options() or {"timeout": 120.0, "max_retries": max_retries}),
     )
-    kwargs = {"model": model_id, "messages": messages, "max_tokens": max_tokens}
-    if web_search and pid == "qwen":
-        kwargs["extra_body"] = {"enable_search": True}   # DashScope's web-browse switch
+    kwargs = {"model": model_id, "messages": messages, "max_tokens": max_tokens,
+              **_qwen_options(model_id, web_search)}
     try:
         resp = client.chat.completions.create(**kwargs)
     except openai.BadRequestError as e:
@@ -369,7 +378,7 @@ def _openai_chat_with_tools(model_id, messages, tool_specs, executor, max_tokens
     client = openai.OpenAI(api_key=key, base_url=_base_url(pid),
                            timeout=120.0, max_retries=max_retries)
     tools = _anthropic_to_openai_tools(tool_specs)
-    extra = {"extra_body": {"enable_search": True}} if (web_search and pid == "qwen") else {}
+    extra = _qwen_options(model_id, web_search)
     msgs, texts, in_tok, out_tok = list(messages), [], 0, 0
     for _ in range(max_iterations):
         try:
