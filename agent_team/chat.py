@@ -153,7 +153,8 @@ def begin(company_id, question, chat_id=None):
     if name is None:
         raise acq_drafts.NoModel(NO_KEY)
     with session_scope() as session:
-        history = [{"question": _asked(_facts(r)), "answer": chat_agent.plain(answer)}
+        history = [{"question": _asked(_facts(r)), "answer": chat_agent.plain(answer),
+                    "listed": chat_agent.listed(answer)}
                    for r in _open(session, company_id, chat_id, rules)
                    if (answer := acq_drafts.read(r.body))]
     # The run says nothing about the question: its title is not encrypted.
@@ -251,6 +252,7 @@ def home(company_id):
     return {"key": _key(company_id), "chats": chats, "opening": _start(company_id),
             "question_chars": rules["rules"]["question_chars"], "pages": rules["pages"],
             "names": {**{label: href for href, label, _what in rules["pages"]}, **rules["names"]},
+            "outside": model_keys.pages(),
             "questions": [{"topic": key, "ask": t["ask"], "group": t["group"]}
                           for key, t in rules["topics"].items()]}
 

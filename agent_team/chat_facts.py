@@ -21,6 +21,7 @@ One topic:
     state      {thing: (its name, its verdict)} of everything that waits, to compare two reports;
                never shown and never stored
 """
+import logging
 import re
 from decimal import Decimal
 
@@ -33,18 +34,22 @@ from . import acq_traffic_engine as traffic
 from .models import (ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING,
                      RUN_FAILED)
 
+log = logging.getLogger(__name__)
 PACK = "chat"
 DOWN, UP = "down", "up"
 LISTING, PICTURES, VIDEOS = "listing", "pictures", "videos"         # kinds of work
 OUTREACH, IDEAS = "outreach", "ideas"
 MAX_NAME = 80
+EVEN = "不算广告费的保本价"
+SPELLING = "请确认名字和报告里写的一样。"
 COST_WORDS = {acq_costs.STATE_LOSS: "亏钱", acq_costs.STATE_NO_ROOM: "利润不够",
               acq_costs.STATE_MISSING: "缺成本", acq_costs.STATE_OK: "可以投广告"}
 
 
 def pack():
     return acq_costs.need(acq_costs.load_yaml(PACK), PACK,
-                          ("rules", "topics", "places", "pages", "names", "words", "verdicts"))
+                          ("rules", "topics", "places", "buttons", "pages", "names", "words",
+                           "verdicts"))
 
 
 def validate_pack():
@@ -57,8 +62,10 @@ def validate_pack():
     if data["rules"]["seconds"] >= data["rules"]["stuck_minutes"] * 60:
         raise acq_costs.PackError(f"{PACK}.yaml: stuck_minutes must be longer than seconds")
     acq_costs.need(data["topics"], PACK, TOPICS)
-    acq_costs.need(data["words"], PACK, ("plain", "figures", "links", "acted", "promises", "fine",
-                                         "up", "down", "earns", "loses"))
+    acq_costs.need(data["buttons"], PACK, (LISTING, PICTURES, VIDEOS, OUTREACH, IDEAS))
+    acq_costs.need(data["words"], PACK, (
+        "plain", "figures", "links", "acted", "sends", "alone", "rest", "unsure", "top", "over", "limits",
+        "even", "promises", "fine", "up", "down", "earns", "loses"))
     for topic in data["topics"].values():
         acq_costs.need(topic, PACK, ("title", "group", "ask", "about", "link"))
 
@@ -195,6 +202,14 @@ def operator_today_page():
     return pack()["topics"]["today"]["link"][0]
 
 
+def _even_price(p):
+    """The price below which an order loses money before any ad, or None when a cost is missing.
+    `p` is a row of the 产品成本表, whose floats hold two decimals."""
+    whole = p["currency"] in acq_costs.sheet_pack()["whole_currencies"]
+    return acq_costs.even_price({f: None if p[f] is None else str(p[f]) for f in (
+        *acq_costs.COST_FIELDS, "refund_pct")}, 1 if whole else acq_costs.CENT)
+
+
 def _cost(p):
     """One product of the 产品成本表: what is left of an order, and the most it may cost to win."""
     now, name = p["limit"], p["name"] or p["product_id"]
@@ -213,6 +228,8 @@ def _cost(p):
     top = (p.get("tiktok") or {}).get("max_commission_pct")
     if top is not None:
         figures.append(_figure("佣金最高", f"{top}%"))
+    if (even := _even_price(p)) is not None:
+        figures.append(_figure(EVEN, money(even, p["currency"])))
     if p["costs_stale"]:
         why += f"成本已经 {p['costs_age_days']} 天没更新。"
     return _item(name, COST_WORDS[now["state"]], figures=figures, why=why,
@@ -223,23 +240,72 @@ def _cost(p):
 # Finding what the seller named
 # ---------------------------------------------------------------------------
 def _search(rows, about, names, more):
-    """The rows `about` speaks of: those whose name is exactly that, else those where each of
-    its words begins a word of the name or of `more`. `names` and `more` take a row."""
+    """(rows, "") for the rows `about` speaks of: those whose name is exactly that, else those
+    where each of its words begins a word of the name or of `more`. `names` and `more` take a
+    row. When there is none, (rows, name) for the rows with the closest name."""
     about = about.casefold().lstrip("@").strip()
     same = [r for r in rows if about in [str(n or "").casefold() for n in names(r)]]
     if same:
-        return same
+        return same, ""
     words = [re.compile(rf"(?<![a-z0-9]){re.escape(w)}" if w[0].isascii() else re.escape(w))
              for w in about.split()]
     known = lambda r: " ".join(str(t or "") for t in (*names(r), *more(r))).casefold()
-    return [r for r in rows if words and all(w.search(known(r)) for w in words)]
+    found = [r for r in rows if words and all(w.search(known(r)) for w in words)]
+    return (found, "") if found else _closest(rows, about, names)
+
+
+def _slips(a, b, most):
+    """How many letters were left out, added, mixed up or changed between two words, or more
+    than `most`."""
+    if abs(len(a) - len(b)) > most or len(set(a) ^ set(b)) > 2 * most:
+        return most + 1
+    before, last = None, list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        now = [i]
+        for j, y in enumerate(b, 1):
+            now.append(min(last[j] + 1, now[-1] + 1, last[j - 1] + (x != y)))
+            if before and j > 1 and x == b[j - 2] and a[i - 2] == y:
+                now[-1] = min(now[-1], before[j - 2] + 1)
+        before, last = last, now
+    return last[-1]
+
+
+def _closest(rows, about, names):
+    """(rows, name) of the name that differs least from a misspelt one, else ([], ""). Only for
+    words in Latin letters: one other Chinese character is another product, not a slip. A name
+    with another number in it is another thing too."""
+    if not about.isascii() or len(about) < 4 or not re.search("[a-z]", about):
+        return [], ""
+    most, size = 1 if len(about) < 8 else 2, len(about.split())
+    digits, best, found, name = re.findall(r"\d+", about), most + 1, [], ""
+    for r in rows:
+        for full in names(r):
+            words = str(full or "").split()
+            for i in range(max(1, len(words) - size + 1)):
+                part = " ".join(words[i:i + size])
+                if re.findall(r"\d+", part) != digits:
+                    continue
+                slips = _slips(about, part.casefold(), most)
+                if slips < best:
+                    best, found, name = slips, [], part
+                if slips == best <= most and part.casefold() == name.casefold() and (
+                        not found or found[-1] is not r):
+                    found.append(r)
+    return found, name
 
 
 def _named(topic, about, what, found, of, waiting, notes, basis):
-    """The answer about something the seller named."""
+    """The answer about something the seller named. `found` is what _search returned."""
+    found, close = found
+    if close:
+        head = (f"：{of(found[0])['verdict']}。" if len(found) == 1 else
+                f"，有关的{what}有 {len(found)} 个，{waiting} 个需要处理。")
+        return {**_report(topic, f"没有找到「{about}」，名字最接近的是「{_clip(close)}」{head}", found,
+                          of, count=waiting, basis=basis, about=about, notes=[
+                              f"请确认「{_clip(close)}」是不是你要问的。", *notes]), "close": True}
     if not found:
         return _report(topic, f"没有找到和「{about}」有关的{what}。", found=False, about=about,
-                       basis=basis, notes=["请确认名字和报告里写的一样。"])
+                       basis=basis, notes=[SPELLING])
     if len(found) == 1:
         one = of(found[0])
         head = f"「{one['name']}」：{one['verdict']}" + (
@@ -303,7 +369,7 @@ def _ads(company_id, about):
         found = _search(page["terms"], about, lambda t: (t["term"],), lambda t: (
             t["campaign"], t["ad_group"], *(t["product"][k] for k in ("name", "product_id", "sku"))))
         return _named("ads", about, "搜索词", found, item, sum(
-            t["verdict"] != ads_engine.WATCH and not t["answer"] for t in found), notes, basis)
+            t["verdict"] != ads_engine.WATCH and not t["answer"] for t in found[0]), notes, basis)
     open_, held = [], 0
     for t in page["terms"]:
         if t["verdict"] == ads_engine.WATCH or t["answer"]:
@@ -349,7 +415,7 @@ def _buyers(company_id, about):
         found = _search(page["products"], about, lambda p: (p["title"], p["product_id"]),
                         lambda p: ())
         return _named("buyers", about, "商品", found, item, sum(
-            p["fix"] and not p["answer"] for p in found), notes, basis)
+            p["fix"] and not p["answer"] for p in found[0]), notes, basis)
     open_ = [p for p in page["products"] if p["fix"] and not p["answer"]]
     unsure = [p for p in page["products"] if p["verdict"] == traffic.NO_DATA]
     if unsure:
@@ -381,7 +447,7 @@ def _creators(company_id, about):
         found = _search(everyone, about, lambda c: (c["creator"],), lambda c: (
             c["product"]["name"], c["product"]["product_id"]))
         return _named("creators", about, "达人", found, item, sum(
-            c["fix"] and not c["answer"] for c in found), notes, basis)
+            c["fix"] and not c["answer"] for c in found[0]), notes, basis)
     open_ = [c for c in everyone if c["fix"] and not c["answer"]]
     costless = [c for c in everyone if c["reason"]]
     if costless:
@@ -415,7 +481,7 @@ def _costs(company_id, about):
     if about:
         found = _search(worry + ok, about, lambda r: (r["name"], r["product_id"]),
                         lambda r: (r["sku"],))
-        return _named("costs", about, "商品", found, _cost, sum(r in worry for r in found), notes,
+        return _named("costs", about, "商品", found, _cost, sum(r in worry for r in found[0]), notes,
                       basis)
     head = f"{len(ok)} 个商品算出了每单上限" + "".join(
         f"，{len(states[s])} 个{words}" for s, words in (
@@ -472,7 +538,7 @@ def _titles(company_id, about):
     if about:
         found = _search(rows, about, lambda p: (p["name"], p["product_id"]), lambda p: ())
         return _named("titles", about, "Amazon 商品", found, item,
-                      sum(p in open_ for p in found), (), basis)
+                      sum(p in open_ for p in found[0]), (), basis)
     drafts = sum(place(p) == 0 for p in open_)
     head = "，".join(filter(None, (f"{drafts} 个商品有新文案等你选" if drafts else "",
                                   f"{len(open_) - drafts} 个商品建议改标题或文案" if len(open_) > drafts else "")))
@@ -505,7 +571,7 @@ def _pictures(company_id, about):
     basis = [f"商品素材：{len(rows)} 个商品"]
     if about:
         found = _search(rows, about, lambda p: (p["name"], p["product_id"]), lambda p: (p["label"],))
-        return _named("pictures", about, "商品", found, item, sum(not p["photos"] for p in found),
+        return _named("pictures", about, "商品", found, item, sum(not p["photos"] for p in found[0]),
                       (), basis)
     return _report("pictures", f"{bare} 个商品还没有照片，{len(rows) - bare} 个有。" if bare else
                    "每个商品都有照片了。", rows, item, count=bare, basis=basis)
@@ -542,7 +608,7 @@ def _videos(company_id, about):
     notes = [] if config.video_tools() else ["这台服务器还没有安装做视频的工具，「商品视频」页面上写了怎么装。"]
     if about:
         found = _search(rows, about, lambda p: (p["name"], p["product_id"]), lambda p: (p["label"],))
-        return _named("videos", about, "商品", found, item, sum(not p["videos"] for p in found),
+        return _named("videos", about, "商品", found, item, sum(not p["videos"] for p in found[0]),
                       notes, basis)
     return _report("videos", f"{done} 个商品有视频，{ready} 个有素材但还没有视频。" if ready else
                    f"{done} 个商品有视频，其他商品还没有照片。" if done < len(rows) else
@@ -573,7 +639,7 @@ def _messages(company_id, about):
     if about:
         found = _search(everyone, about, lambda c: (c["creator"],), lambda c: (
             c["product"], c["product_id"]))
-        return {**_named("messages", about, "达人", found, item, sum(bool(c["step"]) for c in found),
+        return {**_named("messages", about, "达人", found, item, sum(bool(c["step"]) for c in found[0]),
                          notes, basis), "work": work}
     due = page["today_count"]
     head = f"今天要联系 {due} 位达人：{_tally([{'label': c['step_label']} for c in page['today']])}。" if (
@@ -609,7 +675,7 @@ def _ideas(company_id, about):
     notes = [f"这些商品的成本已经很久没更新：{_names(old)}。" if old else ""]
     if about:
         found = _search(rows, about, lambda c: (c["name"],), lambda c: c["words"])
-        return {**_named("ideas", about, "候选商品", found, item, waiting(found), notes, basis),
+        return {**_named("ideas", about, "候选商品", found, item, waiting(found[0]), notes, basis),
                 "work": work}
     return _report("ideas", f"候选清单里有 {len(rows)} 个商品："
                    f"{_tally([{'label': c['verdict']['label']} for c in rows])}。", rows, item,
@@ -684,7 +750,7 @@ def _finance_checks(company_id, about):
     if about:
         found = _search(open_, about, lambda it: (it["ref"], it["source_label"]),
                         lambda it: (it["cause"],))
-        return _named("finance", about, "没处理的问题", found, _finance, len(found), notes, basis)
+        return _named("finance", about, "没处理的问题", found, _finance, len(found[0]), notes, basis)
 
     def item(source):
         verdict = "要处理" if waits.get(source) else "没有要处理的"
@@ -751,9 +817,41 @@ TOPICS = {"today": _today, "ads": _ads, "buyers": _buyers, "creators": _creators
           "finance": _finance_checks, "ideas": _ideas}
 
 
+# Where a name is looked for when it is not in the topic asked: "stop bigdeals" can mean a search
+# or a creator. A name that is nowhere else in the list is found in the first few.
+_KNOWN_IN = ("creators", "ads", "finance", "ideas", "messages", "costs", "buyers", "titles",
+             "pictures", "videos")
+
+
 def look(company_id, topic, about=""):
-    """What the app knows about one topic, or only about the thing the seller named."""
-    return TOPICS[topic](company_id, " ".join(str(about or "").split()))
+    """What the app knows about one topic, or only about the thing the seller named. When that
+    is not in it, `elsewhere` names the topics that do have it, and a note says so."""
+    about = " ".join(str(about or "").split())
+    report = TOPICS[topic](company_id, about)
+    if about and topic in _KNOWN_IN and (not report["found"] or report.get("close")):
+        report["elsewhere"] = _elsewhere(company_id, topic, about)
+        if report["elsewhere"]:
+            titles = "和".join(f"「{pack()['topics'][t]['title']}」" for t in report["elsewhere"])
+            report["notes"] = [f"「{_clip(about, 40)}」在{titles}里有。",
+                               *(n for n in report["notes"] if n != SPELLING)]
+    return report
+
+
+def _elsewhere(company_id, topic, about, most=2):
+    """The topics with something of exactly this name or number."""
+    named, out = about.casefold().lstrip("@").strip(), []
+    for other in _KNOWN_IN:
+        if other == topic or len(out) >= most:
+            continue
+        try:
+            items = TOPICS[other](company_id, about)["items"]
+        except Exception:  # noqa: BLE001 — a hint must not cost the seller the answer
+            log.exception("looking for a name in %s failed", other)
+            continue
+        if any(named in (i["name"].casefold().lstrip("@"),
+                         *i["where"].casefold().split(" · ")) for i in items):
+            out.append(other)
+    return out
 
 
 def failed(topic):
@@ -788,7 +886,7 @@ def changes(before, after, notes=False):
 
 def cut(report, items):
     """A topic as it is stored and shown: these things, and how many more there are."""
-    shown = {k: v for k, v in report.items() if k != "state"}
+    shown = {k: v for k, v in report.items() if k not in ("state", "close", "elsewhere")}
     return {**shown, "items": list(items), "more": report["total"] - len(items)}
 
 

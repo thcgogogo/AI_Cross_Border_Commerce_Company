@@ -1,7 +1,7 @@
 # 聊天 (/chat) — what the seller can ask, where the rest is done, and the rules for the sentences
 # a model writes. Content, not code. Every number and word list here is ours; no platform
-# publishes one. They were set on 2026-12-26, before any real question was asked: check them
-# against the first forty real ones.
+# publishes one. They were set on 2026-12-26 and corrected on 2026-12-27 after forty questions of
+# our own to one real model, on a made-up shop. No seller's question has been through them yet.
 rules:
   shown: 3                # things a report shows of one topic; the rest is on the full page
   look_items: 12          # things of one topic the model sees: 2,000 to 3,000 tokens
@@ -23,7 +23,8 @@ rules:
 
 # What can be answered. `ask` is the ready-made question; it uses no model. The page puts the
 # questions of one `group` in a row.
-# `about` tells the model what is in it.
+# `about` tells the model what is in it. `tell` goes with the figures, when the model could take
+# them for something they are not.
 topics:
   today:
     title: 今天要做的事
@@ -36,24 +37,28 @@ topics:
     group: 看数据
     ask: 哪些广告在浪费钱？
     about: Amazon 每个搜索词的点击、花费、订单、广告后利润，和程序的判断（停投、降价、加价、单独投放、观察）。
+    tell: 问整体时只列出要处理的词，没有列出的词也可能在亏钱。程序没有算所有词的合计，卖家问合计时要说没有。
     link: [/acquisition/amazon, 打开「广告词清理」]
   buyers:
     title: 流失的买家
     group: 看数据
     ask: 哪些商品在流失买家？
     about: Amazon 每个商品最近四周和之前四周的访客、转化率、销量，销量为什么下降，库存和购买按钮。
+    tell: 问整体时只列出要处理的商品。
     link: [/acquisition/amazon, 打开「流失诊断」]
   creators:
     title: TikTok Shop 达人
     group: 看数据
     ask: 哪些达人值得合作？
     about: TikTok Shop 每个达人带来的订单、退款、佣金和利润，和程序的判断（加大合作、降佣金、查退款、暂停）。
+    tell: 问整体时只列出要处理的达人，没有列出的达人也可能在亏钱。
     link: [/acquisition/tiktok, 打开「达人利润榜」]
   costs:
     title: 成本和每单上限
     group: 看数据
     ask: 每单最多能花多少广告费？
-    about: 每个商品的售价、成本、每单赚多少、每单最多能花多少广告费或佣金，和还没填的成本。
+    about: 每个商品的售价、成本、每单赚多少、要卖多少钱才不亏、每单最多能花多少广告费或佣金，和还没填的成本。
+    tell: 「每单最多花」和「佣金最高」已经留出了卖家想要的利润。超过它，先是赚得比想要的少，不是马上亏钱。「不算广告费的保本价」是不投广告、不付佣金也不亏的最低售价，按现在的成本、平台费率和退款率算。问要卖多少钱才不亏，就说它。
     link: [/acquisition, 打开「产品成本表」]
   titles:
     title: 标题和文案
@@ -100,6 +105,15 @@ places:
   markets: [/markets, 市场情报, 看政策和市场新闻]
   settings: [/settings, 设置, 填写或更换 API 密钥、设置今日晨报和自动收取文件]
 
+# What each button of a report opens, for the model: it may name no other button. The kinds are
+# those of `work` in chat_facts.py.
+buttons:
+  listing: 打开写标题和五点描述的工具。点里面的按钮才会让 AI 写，写好以后由卖家自己复制到 Amazon。
+  pictures: 打开做商品图片的工具，用卖家自己拍的照片，不用 AI。
+  videos: 打开做商品视频的工具，用做好的图片和卖家自己的手机视频，不用 AI。
+  outreach: 打开写消息的工具，可以让 AI 写，也可以自己写。程序不会发送，由卖家自己复制到 TikTok 里发。
+  ideas: 打开候选清单，可以添加想卖的商品，也可以找点子。
+
 # The pages behind the chat, for 全部页面 beside it. There is no other menu, so a page that is
 # not here can only be found by its address.
 pages:
@@ -127,15 +141,37 @@ words:
   figures:
     - "[一二两三四五六七八九十百千万亿几半]+(成|倍)"
     - "[二两三四五六七八九十百千万亿]+(美元|美金|元|块|刀|单|次|天|周|个月|件(?!事)|人)"
-    - "(?<![这那前头])[二两三四五六七八九十百千万亿]+(个|款|条|项|位|名)"      # "these two" is no figure
-    - 百分之|百分点|一半|过半|翻倍|翻番|对半
+    # "these two" and "the second" are no figures
+    - "(?<![这那前头第])[二两三四五六七八九十百千万亿]+(个|款|条|项|位|名|笔|张|份|段|家|封|批|页|种|秒|分钟|小时)"
+    - 百分之|百分点|一半|过半|翻倍|翻番|对半|几乎(全|都)
     - "\\b(one|two|three|four|five|six|seven|eight|nine|ten|dozen|hundred|thousand|million|half|double|twice|percent)\\b"
   links: ["https?:", "www\\.", "\\.(com|cn|net|org)\\b"]
   acted:                  # the chat changes nothing, so it may not say it did
     - "已经?(帮|替|为)(你|您)"
     - "我(已经?)?(帮|替|为)(你|您)(停|改|发|写|做|提交|上传|调整|设置|处理)"
     - "我(已经?)?(停掉|暂停|改好|写好|做好|发送|提交|上传|调整|设置)"
-  promises: [保证, "(一定|肯定|必然)(会|能|可以)", 稳赚, 不会亏]
+  # The app sends, publishes and changes nothing, and has no button that does.
+  sends:
+    - "(点击?|按下?)(这里|下[面方]的?|一下)?(发送|群发|发出|发布)"
+    - "(发送|群发|发布)[^，。；]{0,6}按钮"
+    - "程序(会|能|可以)(自动|直接|帮你|替你|为你)*(发送|发给|发出|发布|修改|停掉|改掉)"
+  # A button lets the AI write these, so the seller need not do it alone.
+  alone: ["(标题|文案|消息|邀请)[^，。；]{0,4}(需要|只能|得|要)(由)?(你|您|卖家)?(自己|亲自)(来)?写"]
+  # Not of "the others": the list holds only what waits for the seller.
+  rest:
+    - 赚|亏|盈利|有利润|浪费
+    - 上升|上涨|增加|增长|下降|下跌|减少|下滑
+    - "正常|没有?(什么)?(大)?问题|不用(处理|管|担心)"
+  # A warning about them is true: the app gives it itself, in `tell`.
+  unsure: ["可能(也|还)?(会|在)?(亏|浪费)", "不能保证|不一定|看不(全|到)|不知道"]
+  # Only of what stands first in the app's own order.
+  top: ["最(值钱|急|紧急|要紧|重要|关键|该)", 首要|头等大事]
+  # Above the limit an order earns less than the seller wants to keep; that is not yet a loss.
+  over: ["(超过|高于|超出|再高|再多)[^。；不]{0,12}(亏|赔)"]
+  limits: [每单最多花, 佣金最高]           # the figures `over` is about
+  # "Below it an order loses money" is about a price, not about what the product does now.
+  even: [不算广告费的保本价]
+  promises: ["(?<!不)(?<!不能)(?<!无法)(?<!没法)保证", "(一定|肯定|必然)(会|能|可以)", 稳赚, 不会亏]
   fine:                   # not while there is something to do, or data is missing
     - "没有?(什么)?(大)?问题"
     - 一切正常|都很?正常|都很?好|很健康|不用(处理|担心|管)
@@ -145,10 +181,14 @@ words:
   down: [下降, 下跌, 跌了, 减少, 变少, 降低了, 下滑, 更低了]
 
 # How a verdict of the app is said. A sentence about one thing may not use the words of
-# another verdict of the same group.
+# another verdict of the same group. One without words is here for that reason only: the app has
+# decided nothing yet, so the model may not either.
 verdicts:
-  - {停投: [停投, 停掉, 关掉, 否定], 降价: [降价, 降低出价, 调低出价], 加价: [加价, 提高出价, 调高出价], 单独投放: [单独投放]}
-  - {加大合作: [加大合作, 多合作, 继续合作], 降佣金: [降佣金, 降低佣金], 查退款: [查退款], 暂停: [暂停, 停止合作]}
+  - {停投: [停投, 停掉, 关掉, 否定], 降价: [降价, 降低出价, 调低出价], 加价: [加价, 提高出价, 调高出价], 单独投放: [单独投放],
+     观察: []}
+  - {加大合作: [加大合作, 多合作, 继续合作], 降佣金: [降佣金, 降低佣金], 查退款: [查退款],
+     暂停: [暂停, 停止合作, 停掉, 别继续, 别再合作, 别合作, 不要继续, 不要再合作, 不要合作, 不再合作, 不继续, 不合作, 不建议继续],
+     观察: [], 数据不足: [], 没有判断: []}
   - {可以试卖: [可以试卖, 可以卖, 值得做, 值得卖], 可以继续查: [可以继续查], 还不知道: [还不知道], 先办证: [先办证],
      先别卖: [先别卖, 别卖], 赚不到: [赚不到], 需求在降: [需求在降], 突然爆发: [突然爆发], 到货时已过季: [过季],
      太挤: [太挤], 补货: [补货], 试卖中: [试卖中], 继续: [继续试卖], 停: [停止试卖, 停掉]}

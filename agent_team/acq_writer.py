@@ -22,7 +22,7 @@ import json
 from . import acq_listing_engine as engine
 from . import acq_outreach_engine as outreach
 from . import disc_ideas_engine as ideas
-from . import config, fusion_runtime, providers
+from . import acq_costs, config, fusion_runtime, providers
 from .providers import ModelRouter
 
 EFFORT, MAX_TOKENS = "low", 12000
@@ -152,12 +152,21 @@ def model():
     return next(iter(fusion_runtime.workflow_models()), None)
 
 
+def _refusal(name, text):
+    """Why the provider of a model refused, in the seller's words, or None when it is unknown.
+    The reasons are beside the provider's other rules, in model_keys.yaml."""
+    known = acq_costs.load_yaml("model_keys")["providers"].get(config.provider_for(name), {})
+    return next((one["tell"] for one in known.get("refusals", ())
+                 if any(says.casefold() in text.casefold() for says in one["says"])), None)
+
+
 def ask_json(llm, name, system, content, max_tokens=MAX_TOKENS):
     """One call, read as a JSON object."""
     try:
         text = llm.complete(system, content, model=name, effort=EFFORT, max_tokens=max_tokens)
     except Exception as e:  # noqa: BLE001 — every provider fails in its own way
-        raise WriterError(f"模型没有回答：{providers.hide_keys(str(e))[:200]}") from e
+        raise WriterError("模型没有回答：" + (
+            _refusal(name, str(e)) or providers.hide_keys(str(e))[:200])) from e
     at = (text or "").find("{")
     try:
         found = json.JSONDecoder().raw_decode(text[at:])[0] if at >= 0 else None
