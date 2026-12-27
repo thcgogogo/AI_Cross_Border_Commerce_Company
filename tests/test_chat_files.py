@@ -264,7 +264,8 @@ def test_traffic_reports_ask_for_their_dates_one_after_the_other(new):
 @pytest.mark.parametrize("period, why", [
     ("2026-12-01", "请填写报告的开始日期和结束日期"), ("x/y", "请填写报告的开始日期和结束日期"),
     (f"{TODAY}/{TODAY - timedelta(days=30)}", "结束日期早于开始日期"),
-    (f"{TODAY - timedelta(days=27)}/{TODAY}", "还没过完"), ("2026-01-01/2026-01-02", "天")])
+    (f"{TODAY - timedelta(days=27)}/{TODAY}", "还没过完"), ("2026-01-01/2026-01-02", "天")],
+    ids=["one-day-only", "no-dates", "ends-before-it-starts", "not-over-yet", "too-short"])
 def test_dates_that_cannot_be_right_are_refused(new, period, why):
     assert why in _drop(new, _visits(9, 1), answers={"period:0": period}, status=400)["error"]
     assert _stored() == NOTHING

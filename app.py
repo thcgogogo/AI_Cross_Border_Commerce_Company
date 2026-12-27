@@ -6127,8 +6127,9 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
 @app.route("/api/fusion/models", methods=["GET"])
 def fusion_models():
     """The Fusion picker's model list — names only, NO ¥ pricing. Text models only (the
-    only kind that can be fused), plus the per-turn council cap. Sign-in required: the
-    `available` flags reveal which provider keys this server has."""
+    only kind that can be fused), without those their provider no longer lists, plus the
+    per-turn council cap. Sign-in required: the `available` flags reveal which provider
+    keys this server has."""
     if not _current_customer():
         return jsonify({"error": "请先登录后再使用 Fusion。", "login_required": True}), 401
     config.load_env()  # pick up any provider keys added since startup
@@ -6143,7 +6144,8 @@ def fusion_models():
             "vision": config.model_has_vision(m["id"]),
             # Whether the "live web search" toggle reaches a real search for this model.
             "search": config.model_supports_web_search(m["id"])}
-           for m in config.MODEL_CHOICES if m.get("kind", "text") == "text"]
+           for m in config.MODEL_CHOICES
+           if m.get("kind", "text") == "text" and m.get("listed", True)]
     return jsonify({"models": out, "model_cap": config.fusion_model_cap()})
 
 
@@ -6350,7 +6352,7 @@ def _fusion_chat_member(customer):
                                for a in atts if a.get("kind") == "image") if p]
     if image_parts and not any(config.model_has_vision(m) for m in picked):
         return jsonify({"error": "已附加图片，但所选模型都不支持图片。请在自定义中选择支持"
-                                 "视觉的模型（如 Qwen VL Max）。"}), 400
+                                 "视觉的模型（如 Qwen4 Max）。"}), 400
     actx = fusion_attachments.build_attachment_context(docs)
     user_for_models = f"{actx}\n\n{text}" if actx else text
 

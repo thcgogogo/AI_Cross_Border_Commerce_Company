@@ -88,11 +88,16 @@ class ProductError(ValueError):
 # ---------------------------------------------------------------------------
 # Settings files
 # ---------------------------------------------------------------------------
+# The safe reader in C where PyYAML has it (its wheels do): the same result in a seventh of the
+# time, and these files are read on every request.
+_READER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def load_yaml(name):
     path = os.path.join(PACKS_DIR, name + ".yaml")
     try:
         with open(path, encoding="utf-8") as fh:
-            data = yaml.safe_load(fh)
+            data = yaml.load(fh, Loader=_READER)
     except (OSError, yaml.YAMLError) as e:
         raise PackError(f"{path}: {e}") from e
     if not isinstance(data, dict):

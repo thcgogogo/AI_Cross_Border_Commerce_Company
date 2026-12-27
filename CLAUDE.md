@@ -138,9 +138,10 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
 - `LOCAL_MODEL_MODE=1` routes every agent to a local Ollama model (degraded, offline).
 - The OpenAI-compatible adapter strips a leading `<think>…</think>` block, and tells the Alibaba models that would think
   first to answer at once (`config.MODELS_TOLD_NOT_TO_THINK`: their thinking counts towards `max_tokens`).
-- `retires` in the catalogue is the day the provider switches a model off; nothing reads it yet. Still on old Alibaba models,
-  because baseline v8 or a pinned test holds them: the search model of the domestic preset (`qwen-plus`, off on 2027-03-01), the
-  writers on an own key (`qwen3.7-max`, no longer listed), Fusion's preset lists, and its picker, which still offers `qwen-vl-max`.
+- `listed: False` in the catalogue is a model its provider no longer lists: Fusion's picker leaves it out, and the row stays for
+  the names and costs of older chats and runs. `retires` is the day it is switched off; nothing reads it. The first model of a
+  provider is the one picked by its key (the writers on an own key, the workflows), so keep a listed one there. Only the Alibaba
+  models were checked (2026-12-27).
 - **模型密钥** (on `/settings`; `/model-keys` still opens it; `model_keys.py`): an account's own keys for Alibaba (`qwen`) and
   ByteDance (`bytedance`, no feature uses it yet). A key is tested by asking for the provider's list
   of models, which runs none, and stored only when accepted; no clear answer is a 502, never "wrong
@@ -535,6 +536,10 @@ invoicing, the "Experience Architecture", a setup wizard for keys, an action led
   delivery/deployment env vars, points `DATA_DIR`/`UPLOAD_DIR`/`OUTPUT_DIR`/`MEMORY_DIR`
   at a temp root, and fails the run if the checkout's `data/`, `memory_store/`,
   `uploads/` or `outputs/` change. Never write a test that needs network or a real key.
+- **A test has the same name every day.** The evaluator pins the names, and a parametrised test without `ids` is named after its
+  values: give it `ids` when a value comes from today's date (`tests/test_fixed_test_names.py` checks). Five that did not made
+  baseline v8 measurable on one day only.
+- GitHub runs the test files in four parts at once (`regression.yml`); a new test file needs nothing, but may not depend on another.
 - **Never make real model calls while developing**: the local `.env` may hold paid keys.
   Smoke runs use `SKIP_DOTENV=1` and no keys.
 - Keep `APP_ENV=production` out of a local `.env` — an empty `SECRET_KEY` refuses to boot.
