@@ -276,6 +276,19 @@ def per_order(product):
     return state, x.get("kept"), x.get("spend")
 
 
+def even_price(product, step=CENT):
+    """The lowest price, a multiple of `step`, at which an order without ads or commission loses
+    nothing, with the costs, the fee and the refund rate of now. None when a cost is missing, or
+    when fee and refunds take the whole price."""
+    if any(product.get(f) is None for f in NEEDED if f not in ("price", "keep_profit")):
+        return None
+    left = 1 - (Decimal(product.get("refund_pct") or 0) + Decimal(product["fee_pct"])) / _HUNDRED
+    if left <= 0:
+        return None
+    step = Decimal(step)
+    return (other_costs(product, Decimal(0)) / left / step).to_integral_value(ROUND_CEILING) * step
+
+
 def _down(value, step="0.1"):
     return float(value.quantize(Decimal(step), ROUND_FLOOR))
 

@@ -9,6 +9,10 @@ test_chat_words.py — 聊天 (/chat): what forty questions to a real model show
   - An order number the seller typed may be repeated, and the app's own reason is printed word for
     word. A refused answer hears about every figure at once.
   - A label is not said twice, and two things with one name each say which they are.
+  - A true answer stays: the app's own sentence ends by itself, and stands with its name when the
+    words before it are about something else.
+  - Advice goes no further than the app's. A name that is not where the model looked is looked for
+    in the other places. The price at which a product stops losing money is worked out.
   - Alibaba's refusals are explained in the seller's words, for every feature that writes.
 
 Network-free, no real model. Run from the project root:
@@ -311,7 +315,170 @@ def test_words_that_only_look_like_a_count(client, text):
     assert _wrong(text, _seen()) == []
 
 
-# ---- 7. what the provider says when it refuses ----------------------------------------------
+# ---- 7. true answers that were removed, and what sixty questions showed ----------------------
+def _two(client, topic="ads"):
+    """What is in front of the model, and the reason and advice of the first two things."""
+    seen = _seen(topic)
+    code = {(f["of"], c[0]): c for c, f in seen.figures.items() if c[0] in "RH"}
+    return seen, code[("N1", "R")], code[("N1", "H")], code[("N2", "R")], code[("N2", "H")]
+
+
+@pytest.mark.parametrize("text", [
+    "先看{N1}。{R1}另外{N2}也要看，先别急。{R2}",
+    "先看{N1}。{R1}{H1}另外还缺一份报告，要补上。",
+    "先看{N1}和{N2}。{N1}的{F2}，{R1}{H1} {N2}的{F7}，{R2}{H2}",
+    "{N1}要看，{R1}{H1} {N2}要看，{R2}{H2} 没列出的词也可能在亏钱。",
+    "先看{N1}。{R1}，{H1}。{N2}先等一等。"])
+def test_the_apps_sentence_ends_by_itself(client, text):
+    seen, r1, h1, r2, h2 = _two(client)
+    spend = [next(c for c, f in seen.figures.items() if f["of"] == n and f["label"] == "花费")
+             for n in ("N1", "N2")]
+    for name, code in (("{R1}", r1), ("{H1}", h1), ("{R2}", r2), ("{H2}", h2),
+                       ("{F2}", spend[0]), ("{F7}", spend[1])):
+        text = text.replace(name, "{@%s}" % code)
+    text = text.replace("@", "")
+    assert chat_agent.problems(text, seen, RULES) == []
+    assert "。。" not in "".join(w for _k, w in chat_agent.parts(text, seen))
+
+
+def test_the_apps_sentence_says_whom_it_is_about(client):
+    seen, r1, h1, r2, h2 = _two(client)
+    one, two = (seen.items[n][1]["name"] for n in ("N1", "N2"))
+    say = lambda text: "".join(w for _k, w in chat_agent.parts(text, seen))
+    why = lambda code: seen.figures[code]["value"]
+    text = "要看{N1}和{N2}。{%s}{%s}{%s}{%s}" % (r1, h1, r2, h2)
+    assert chat_agent.problems(text, seen, RULES) == []
+    assert say(text) == f"要看{one}和{two}。{one}：{why(r1)}{why(h1)}{two}：{why(r2)}{why(h2)}"
+    assert say("先看{N1}。{%s}{%s}" % (r1, h1)) == f"先看{one}。{why(r1)}{why(h1)}"       # clear already
+    assert say("先看{N1}。{%s}" % r2) == f"先看{one}。{two}：{why(r2)}"
+    assert say("{%s}" % r1) == f"{one}：{why(r1)}"
+
+
+def test_after_the_apps_sentence_the_words_are_about_its_thing(client):
+    seen = _seen()
+    of = {i["name"]: c for c, (_r, i) in seen.items.items()}
+    why = next(c for c, f in seen.figures.items() if c[0] == "R" and f["of"] == of["good mat"])
+    assert chat_agent.problems("先看{%s}。{%s}它在赚钱。" % (of["yoga mat"], why), seen, RULES) == []
+    assert any("相反" in w for w in chat_agent.problems(
+        "先看{%s}。{%s}它在亏钱。" % (of["yoga mat"], why), seen, RULES))
+
+
+def test_a_refusal_says_whose_figure_it_is(client):
+    seen, r1, _h1, r2, _h2 = _two(client)
+    (wrong,) = chat_agent.problems("先看{N1}，{%s}" % r2, seen, RULES)
+    assert "{%s} 属于 {N2}" % r2 in wrong
+
+
+@pytest.mark.parametrize("text, fine", [
+    ("没列出的词也可能在亏钱。", True), ("其余的词不能保证都赚钱。", True),
+    ("没有列出的词都在赚钱。", False), ("没列出的词都很正常。", False),
+    ("没列出的词可能在赚钱。", False), ("保证能赚回来。", False), ("不能保证能赚回来。", True)])
+def test_a_warning_about_the_others_is_true(client, text, fine):
+    assert (_wrong("先看{N1}。" + text, _seen()) == []) is fine
+
+
+@pytest.mark.parametrize("text, fine", [
+    ("{@mia}先别继续，先查退款。", False), ("{@mia}先停掉。", False), ("{@mia}不要再合作了。", False),
+    ("{@mia}不建议继续合作。", False), ("{@mia}先查退款。", True), ("先查{@mia}的退款，再决定要不要继续合作。", True),
+    ("{@mia}该不该停掉，要看退款的原因。", True), ("{@mia}不用停掉，先查退款。", True)])
+def test_the_advice_goes_no_further_than_the_apps(client, text, fine):
+    seen = _seen()
+    for name, verdict in (("@mia", "查退款"), ("@new", "数据不足")):
+        seen.items[name] = (seen.reports[0], chat_facts._item(name, verdict))
+    text = text.replace("{@mia}", "{N1}")
+    seen.items["N1"] = seen.items["@mia"]
+    assert (chat_agent.problems(text, seen, RULES) == []) is fine
+    seen.items["N1"] = seen.items["@new"]
+    assert any("不一样" in w for w in chat_agent.problems("{N1}可以暂停了。", seen, RULES))
+
+
+def test_what_the_app_leaves_alone_is_not_to_be_stopped(client):
+    seen = _seen("ads", "rare mat")
+    assert seen.items["N1"][1]["verdict"] == "观察"
+    assert any("不一样" in w for w in chat_agent.problems("{N1}可以停掉了。", seen, RULES))
+    assert chat_agent.problems("{N1}不用停掉，先观察。", seen, RULES) == []
+
+
+# ---- a name in another place
+def test_a_name_is_looked_for_everywhere(client, use, monkeypatch):
+    found = {**chat_facts._report("creators", "「@bigdeals」：查退款。", about="bigdeals"), "items": [
+        chat_facts._item("@bigdeals", "查退款", where="瑜伽垫")]}
+    monkeypatch.setitem(chat_facts.TOPICS, "creators", lambda _c, about: dict(
+        found, notes=[]) if about == "bigdeals" else chat_facts._report("creators", "", found=False))
+    report = chat_facts.look(_company(), "ads", "bigdeals")
+    assert report["elsewhere"] == ["creators"] and report["found"] is False
+    assert report["notes"] == ["「bigdeals」在「TikTok Shop 达人」里有。"]
+    assert "elsewhere" not in chat_facts.short(report, 3)
+    fake = use({"do": "look", "topic": "ads", "about": "bigdeals"},
+               {"do": "look", "topic": "creators", "about": "bigdeals"}, _say("{N1}先查退款。", "N1"))
+    answer = _last(_ask(client, "bigdeals 是不是该停了"))["answer"]
+    assert "请先看 creators，about 不变" in fake.asked[1][1]
+    assert [(t["topic"], len(t["items"])) for t in answer["topics"]] == [("creators", 1), ("ads", 0)]
+    assert "没有找到" in answer["topics"][1]["headline"]
+    assert _text(answer) == "@bigdeals先查退款。"
+
+
+def test_a_name_that_is_nowhere_has_no_hint(client, use):
+    fake = use({"do": "look", "topic": "creators", "about": "雨伞"}, _say("没有找到它。"))
+    answer = _last(_ask(client, "雨伞怎么样"))["answer"]
+    assert "请先看" not in fake.asked[1][1] and answer["topics"][0]["found"] is False
+    assert "elsewhere" in chat_facts.look(_company(), "ads", "雨伞") and not chat_facts.look(
+        _company(), "ads", "雨伞")["elsewhere"]
+
+
+def test_a_product_without_ads_is_known_to_the_cost_sheet(client):
+    _shop(client, name="水杯")
+    report = chat_facts.look(_company(), "ads", "水杯")
+    assert report["found"] is False and "costs" in report["elsewhere"]
+    assert "elsewhere" not in chat_facts.look(_company(), "costs", "水杯")
+
+
+def test_a_broken_place_does_not_cost_the_answer(client, monkeypatch):
+    def broken(_company_id, _about):
+        raise RuntimeError("no")
+
+    monkeypatch.setitem(chat_facts.TOPICS, "creators", broken)
+    assert chat_facts.look(_company(), "ads", "雨伞")["elsewhere"] == []
+
+
+# ---- the price at which it stops losing money
+def _product(**changes):
+    return {"product_cost": "5.00", "shipping_cost": "4.00", "fee_pct": "15", "refund_pct": "5", **changes}
+
+
+def test_the_lowest_price_that_loses_nothing():
+    even = acq_costs.even_price(_product())
+    assert str(even) == "11.25"                                          # 9 / (1 - 15% - 5%)
+    for cost in ("0.01", "3.33", "7.77", "19.99"):
+        p = _product(product_cost=cost, keep_profit="0")
+        even = acq_costs.even_price(p)
+        assert acq_costs._exact({**p, "price": even})[1]["kept"] >= 0
+        assert acq_costs._exact({**p, "price": even - acq_costs.CENT})[1]["kept"] < 0
+    assert acq_costs.even_price(_product(product_cost="1000"), 1) == 1255        # a whole currency
+    assert str(acq_costs.even_price(_product(refund_pct=None))) == "10.59"
+    assert acq_costs.even_price(_product(shipping_cost=None)) is None
+    assert acq_costs.even_price(_product(fee_pct="95")) is None                  # nothing is left
+
+
+def test_the_chat_can_say_it(client, use):
+    _shop(client, name="手机支架", price="9", product_cost="5", shipping_cost="4")
+    item = next(i for i in chat_facts.look(_company(), "costs", "手机支架")["items"])
+    assert item["verdict"] == "亏钱" and item["figures"][-1]["label"] == chat_facts.EVEN
+    use({"do": "look", "topic": "costs", "about": "手机支架"},
+        _say("{N1}至少要卖到{F4}才不亏，这还没有算广告费。", "N1"))
+    answer = _last(_ask(client, "手机支架要卖多少钱才不亏"))["answer"]
+    assert _text(answer) == "手机支架至少要卖到不算广告费的保本价 US$10.59才不亏，这还没有算广告费。"
+    assert chat_facts.EVEN in RULES["topics"]["costs"]["tell"] and [chat_facts.EVEN] == RULES["words"]["even"]
+
+
+def test_a_price_is_a_condition_and_not_the_state_of_today(client):
+    seen = _seen("costs")                                                # this product earns money
+    assert _wrong("{瑜伽垫}低于{瑜伽垫:不算广告费的保本价}就会亏钱。", seen) == []
+    assert any("相反" in w for w in _wrong("{瑜伽垫}现在亏钱。", seen))
+    assert any("相反" in w for w in _wrong("{瑜伽垫}的{瑜伽垫:不算广告费的保本价}，现在就在亏钱。", seen))
+
+
+# ---- 8. what the provider says when it refuses ----------------------------------------------
 FREE = ("Error code: 403 - {'error': {'message': 'Free quota exhausted. To continue accessing the model "
         "on a paid basis, please add funds or disable the \"use free tier only\" mode in the management "
         "console.', 'type': 'insufficient_quota'}}")

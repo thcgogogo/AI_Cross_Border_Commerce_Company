@@ -57,8 +57,8 @@ topics:
     title: 成本和每单上限
     group: 看数据
     ask: 每单最多能花多少广告费？
-    about: 每个商品的售价、成本、每单赚多少、每单最多能花多少广告费或佣金，和还没填的成本。
-    tell: 「每单最多花」和「佣金最高」已经留出了卖家想要的利润。超过它，先是赚得比想要的少，不是马上亏钱。
+    about: 每个商品的售价、成本、每单赚多少、要卖多少钱才不亏、每单最多能花多少广告费或佣金，和还没填的成本。
+    tell: 「每单最多花」和「佣金最高」已经留出了卖家想要的利润。超过它，先是赚得比想要的少，不是马上亏钱。「不算广告费的保本价」是不投广告、不付佣金也不亏的最低售价，按现在的成本、平台费率和退款率算。问要卖多少钱才不亏，就说它。
     link: [/acquisition, 打开「产品成本表」]
   titles:
     title: 标题和文案
@@ -162,12 +162,16 @@ words:
     - 赚|亏|盈利|有利润|浪费
     - 上升|上涨|增加|增长|下降|下跌|减少|下滑
     - "正常|没有?(什么)?(大)?问题|不用(处理|管|担心)"
+  # A warning about them is true: the app gives it itself, in `tell`.
+  unsure: ["可能(也|还)?(会|在)?(亏|浪费)", "不能保证|不一定|看不(全|到)|不知道"]
   # Only of what stands first in the app's own order.
   top: ["最(值钱|急|紧急|要紧|重要|关键|该)", 首要|头等大事]
   # Above the limit an order earns less than the seller wants to keep; that is not yet a loss.
   over: ["(超过|高于|超出|再高|再多)[^。；不]{0,12}(亏|赔)"]
   limits: [每单最多花, 佣金最高]           # the figures `over` is about
-  promises: [保证, "(一定|肯定|必然)(会|能|可以)", 稳赚, 不会亏]
+  # "Below it an order loses money" is about a price, not about what the product does now.
+  even: [不算广告费的保本价]
+  promises: ["(?<!不)(?<!不能)(?<!无法)(?<!没法)保证", "(一定|肯定|必然)(会|能|可以)", 稳赚, 不会亏]
   fine:                   # not while there is something to do, or data is missing
     - "没有?(什么)?(大)?问题"
     - 一切正常|都很?正常|都很?好|很健康|不用(处理|担心|管)
@@ -177,10 +181,14 @@ words:
   down: [下降, 下跌, 跌了, 减少, 变少, 降低了, 下滑, 更低了]
 
 # How a verdict of the app is said. A sentence about one thing may not use the words of
-# another verdict of the same group.
+# another verdict of the same group. One without words is here for that reason only: the app has
+# decided nothing yet, so the model may not either.
 verdicts:
-  - {停投: [停投, 停掉, 关掉, 否定], 降价: [降价, 降低出价, 调低出价], 加价: [加价, 提高出价, 调高出价], 单独投放: [单独投放]}
-  - {加大合作: [加大合作, 多合作, 继续合作], 降佣金: [降佣金, 降低佣金], 查退款: [查退款], 暂停: [暂停, 停止合作]}
+  - {停投: [停投, 停掉, 关掉, 否定], 降价: [降价, 降低出价, 调低出价], 加价: [加价, 提高出价, 调高出价], 单独投放: [单独投放],
+     观察: []}
+  - {加大合作: [加大合作, 多合作, 继续合作], 降佣金: [降佣金, 降低佣金], 查退款: [查退款],
+     暂停: [暂停, 停止合作, 停掉, 别继续, 别再合作, 别合作, 不要继续, 不要再合作, 不要合作, 不再合作, 不继续, 不合作, 不建议继续],
+     观察: [], 数据不足: [], 没有判断: []}
   - {可以试卖: [可以试卖, 可以卖, 值得做, 值得卖], 可以继续查: [可以继续查], 还不知道: [还不知道], 先办证: [先办证],
      先别卖: [先别卖, 别卖], 赚不到: [赚不到], 需求在降: [需求在降], 突然爆发: [突然爆发], 到货时已过季: [过季],
      太挤: [太挤], 补货: [补货], 试卖中: [试卖中], 继续: [继续试卖], 停: [停止试卖, 停掉]}

@@ -21,6 +21,7 @@ One topic:
     state      {thing: (its name, its verdict)} of everything that waits, to compare two reports;
                never shown and never stored
 """
+import logging
 import re
 from decimal import Decimal
 
@@ -33,11 +34,14 @@ from . import acq_traffic_engine as traffic
 from .models import (ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING,
                      RUN_FAILED)
 
+log = logging.getLogger(__name__)
 PACK = "chat"
 DOWN, UP = "down", "up"
 LISTING, PICTURES, VIDEOS = "listing", "pictures", "videos"         # kinds of work
 OUTREACH, IDEAS = "outreach", "ideas"
 MAX_NAME = 80
+EVEN = "不算广告费的保本价"
+SPELLING = "请确认名字和报告里写的一样。"
 COST_WORDS = {acq_costs.STATE_LOSS: "亏钱", acq_costs.STATE_NO_ROOM: "利润不够",
               acq_costs.STATE_MISSING: "缺成本", acq_costs.STATE_OK: "可以投广告"}
 
@@ -60,8 +64,8 @@ def validate_pack():
     acq_costs.need(data["topics"], PACK, TOPICS)
     acq_costs.need(data["buttons"], PACK, (LISTING, PICTURES, VIDEOS, OUTREACH, IDEAS))
     acq_costs.need(data["words"], PACK, (
-        "plain", "figures", "links", "acted", "sends", "alone", "rest", "top", "over", "limits", "promises",
-        "fine", "up", "down", "earns", "loses"))
+        "plain", "figures", "links", "acted", "sends", "alone", "rest", "unsure", "top", "over", "limits",
+        "even", "promises", "fine", "up", "down", "earns", "loses"))
     for topic in data["topics"].values():
         acq_costs.need(topic, PACK, ("title", "group", "ask", "about", "link"))
 
@@ -198,6 +202,14 @@ def operator_today_page():
     return pack()["topics"]["today"]["link"][0]
 
 
+def _even_price(p):
+    """The price below which an order loses money before any ad, or None when a cost is missing.
+    `p` is a row of the 产品成本表, whose floats hold two decimals."""
+    whole = p["currency"] in acq_costs.sheet_pack()["whole_currencies"]
+    return acq_costs.even_price({f: None if p[f] is None else str(p[f]) for f in (
+        *acq_costs.COST_FIELDS, "refund_pct")}, 1 if whole else acq_costs.CENT)
+
+
 def _cost(p):
     """One product of the 产品成本表: what is left of an order, and the most it may cost to win."""
     now, name = p["limit"], p["name"] or p["product_id"]
@@ -216,6 +228,8 @@ def _cost(p):
     top = (p.get("tiktok") or {}).get("max_commission_pct")
     if top is not None:
         figures.append(_figure("佣金最高", f"{top}%"))
+    if (even := _even_price(p)) is not None:
+        figures.append(_figure(EVEN, money(even, p["currency"])))
     if p["costs_stale"]:
         why += f"成本已经 {p['costs_age_days']} 天没更新。"
     return _item(name, COST_WORDS[now["state"]], figures=figures, why=why,
@@ -286,12 +300,12 @@ def _named(topic, about, what, found, of, waiting, notes, basis):
     if close:
         head = (f"：{of(found[0])['verdict']}。" if len(found) == 1 else
                 f"，有关的{what}有 {len(found)} 个，{waiting} 个需要处理。")
-        return _report(topic, f"没有找到「{about}」，名字最接近的是「{_clip(close)}」{head}", found, of,
-                       count=waiting, basis=basis, about=about, notes=[
-                           f"请确认「{_clip(close)}」是不是你要问的。", *notes])
+        return {**_report(topic, f"没有找到「{about}」，名字最接近的是「{_clip(close)}」{head}", found,
+                          of, count=waiting, basis=basis, about=about, notes=[
+                              f"请确认「{_clip(close)}」是不是你要问的。", *notes]), "close": True}
     if not found:
         return _report(topic, f"没有找到和「{about}」有关的{what}。", found=False, about=about,
-                       basis=basis, notes=["请确认名字和报告里写的一样。"])
+                       basis=basis, notes=[SPELLING])
     if len(found) == 1:
         one = of(found[0])
         head = f"「{one['name']}」：{one['verdict']}" + (
@@ -803,9 +817,41 @@ TOPICS = {"today": _today, "ads": _ads, "buyers": _buyers, "creators": _creators
           "finance": _finance_checks, "ideas": _ideas}
 
 
+# Where a name is looked for when it is not in the topic asked: "stop bigdeals" can mean a search
+# or a creator. A name that is nowhere else in the list is found in the first few.
+_KNOWN_IN = ("creators", "ads", "finance", "ideas", "messages", "costs", "buyers", "titles",
+             "pictures", "videos")
+
+
 def look(company_id, topic, about=""):
-    """What the app knows about one topic, or only about the thing the seller named."""
-    return TOPICS[topic](company_id, " ".join(str(about or "").split()))
+    """What the app knows about one topic, or only about the thing the seller named. When that
+    is not in it, `elsewhere` names the topics that do have it, and a note says so."""
+    about = " ".join(str(about or "").split())
+    report = TOPICS[topic](company_id, about)
+    if about and topic in _KNOWN_IN and (not report["found"] or report.get("close")):
+        report["elsewhere"] = _elsewhere(company_id, topic, about)
+        if report["elsewhere"]:
+            titles = "和".join(f"「{pack()['topics'][t]['title']}」" for t in report["elsewhere"])
+            report["notes"] = [f"「{_clip(about, 40)}」在{titles}里有。",
+                               *(n for n in report["notes"] if n != SPELLING)]
+    return report
+
+
+def _elsewhere(company_id, topic, about, most=2):
+    """The topics with something of exactly this name or number."""
+    named, out = about.casefold().lstrip("@").strip(), []
+    for other in _KNOWN_IN:
+        if other == topic or len(out) >= most:
+            continue
+        try:
+            items = TOPICS[other](company_id, about)["items"]
+        except Exception:  # noqa: BLE001 — a hint must not cost the seller the answer
+            log.exception("looking for a name in %s failed", other)
+            continue
+        if any(named in (i["name"].casefold().lstrip("@"),
+                         *i["where"].casefold().split(" · ")) for i in items):
+            out.append(other)
+    return out
 
 
 def failed(topic):
@@ -840,7 +886,7 @@ def changes(before, after, notes=False):
 
 def cut(report, items):
     """A topic as it is stored and shown: these things, and how many more there are."""
-    shown = {k: v for k, v in report.items() if k != "state"}
+    shown = {k: v for k, v in report.items() if k not in ("state", "close", "elsewhere")}
     return {**shown, "items": list(items), "more": report["total"] - len(items)}
 
 

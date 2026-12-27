@@ -37,9 +37,13 @@ TEXT, NAME, FIGURE, QUOTE = "text", "name", "figure", "quote"
 MARK = re.compile(r"[{｛]?(?<![A-Za-z0-9])([NFRH]\d{1,3})(?![A-Za-z0-9])[}｝]?")
 CLAUSE = re.compile(r"[，,、]")
 SENTENCE = re.compile(r"[。；！？;!?\n]")
-OTHERS = re.compile(r"其他|其它|别的|另外|其余")
-REST = re.compile(r"其他|其它|别的|其余")            # "另外" goes on about something, it is not the rest
+OTHERS = re.compile(r"其他|其它|别的|另外|其余|没有?列出")
+REST = re.compile(r"其他|其它|别的|其余|没有?列出")   # "另外" goes on about something, it is not the rest
+# "Below that price it loses money" says nothing about today.
+GIVEN = re.compile(r"(?<!现在)(?<!目前)(?:就会?|会|才|高于|低于|超过|以上|以下)")
 STOPS = re.compile(r"\s*[。；！？，、：;!?,.:]")
+# The app's own sentences, {R1}{H1}. Each ends with a full stop of its own, whatever comes next.
+QUOTED = re.compile(r"(?:[{｛]?(?<![A-Za-z0-9])[RH]\d{1,3}(?![A-Za-z0-9])[}｝]?\s*)+")
 DIGITS = r"\d{4}-\d\d-\d\d|[\d０-９]+[.,%％\d０-９]*"
 # An order number, SO-10288 or 113-1234567-7654321: neither an amount nor a date.
 CODE = re.compile(r"(?<![A-Za-z0-9])(?!(?:USD|CNY|RMB|EUR|GBP|JPY|HKD)\d)"
@@ -50,7 +54,8 @@ NTH = re.compile(r"(?:第([一二三四五六七八九1-9])|最后一)(?:个|条
 # What may stand between a label the model wrote and its figure: "佣金分别是", "每单最多能花到".
 LINK = re.compile(r"(?:分别|都|只|大约|还|已经)*(?:能|可以|可)?(?:给|花|卖|赚|退|亏)?"
                   r"(?:提|降|升|加|调)?(?:是|为|有|到|达|出|掉|了|：|:|\s)*$")
-NEGATED = re.compile(r"(不要?|别|先别|无需|不用|不必|不能|不该|没有?|而不是|不是)[^，。；]{0,3}$")
+NEGATED = re.compile(r"(不要?|别|先别|无需|不用|不必|不能|不该|没有?|而不是|不是|是否)[^，。；]{0,3}$")
+WHETHER = re.compile(r"([要该能可])不\1")             # "whether to go on" is neither yes nor no
 LATE = "等了太久，模型还没有答完。请再试一次。"
 DROPPED = "模型写的说明没有通过检查，已经去掉。下面是程序自己的结论。"
 VAGUE = "请说得再具体一点：你想看广告、买家、达人、成本、标题、图片、财务，还是新品？"
@@ -74,7 +79,7 @@ SYSTEM = """你是跨境电商卖家的店铺助手。卖家提问，你决定�
 - 用简体中文，两到四句，不超过 {answer_chars} 个字。第一句直接回答问题。
 - 不要写任何数字、日期，也不要写“一半”“三成”“两倍”“两笔”。要说一个数，就写它的编号，例如 {F3}，程序会换成“花费 US$64.00”这样带名称的数，所以前后不用再写名称。要说一个商品、搜索词或达人，写 {N1}。数要紧跟在它所属的那一条后面，例如“{N1}的{F3}”。卖家问到的订单号可以照抄。
 - 原因和做法里的数不能单独写。要说，就单独成一句写它的编号，例如“{N1}要先停。{R1}{H1}”，程序会换成原话。
-- 只说数据里有的。判断以程序给的为准，不要反过来说，也不要自己猜原因。
+- 只说数据里有的。判断以程序给的为准，不要反过来说，也不要多走一步：程序说查退款，就不要说先别合作。不要自己猜原因。
 - 只说点了编号的条目。不要用“其余”“其他”概括哪些赚、哪些亏、哪些没问题。
 - 条目已经按要紧程度排好。只有排在最前面的，才能说它最急、最值钱、最重要。
 - 数据缺了什么，如果会影响答案，要说出来。没有找到就说没有找到。名字打错了，程序会列出最接近的：先说清楚你说的是哪一个。
@@ -210,6 +215,7 @@ def _once(values):
 
 def _said(meanings, clause):
     """The keys of {key: words} that the clause says and does not deny, in its order."""
+    clause = WHETHER.sub("是否", clause)
     hits = [(hit.start(), key) for key, words in meanings.items() for word in words
             for hit in re.finditer(re.escape(word), clause)
             if not NEGATED.search(clause[:hit.start()])]
@@ -218,11 +224,16 @@ def _said(meanings, clause):
 
 def _clauses(text, seen):
     """(clause, the things it is about, its figures, whether it is about "the others"). A clause
-    without a name is about those named last; before the first name, about the first one."""
+    without a name is about those named last; before the first name, about the first one. A
+    sentence of the app that stands alone says nothing of the model's: `parts` puts the name of
+    its thing before it."""
     out, first = [], next((c for c in MARK.findall(text) if c in seen.items), None)
     names, figures, rest = [first] if first else [], [], False
-    for sentence in SENTENCE.split(text):
+    for sentence in SENTENCE.split(QUOTED.sub(r"\g<0>。", text)):
         figures, rest = [], False
+        if QUOTED.fullmatch(sentence.strip(" ，,、")):
+            names = [seen.figures[c]["of"] for c in MARK.findall(sentence)][-1:]
+            continue
         for clause in CLAUSE.split(sentence):
             codes = MARK.findall(clause)
             own = [c for c in codes if c in seen.items]
@@ -245,13 +256,15 @@ def _first(names, seen):
 def _against(clause, names, figures, rest, seen, rules):
     """What a clause says against the things it is about."""
     said, words, items = MARK.sub("", clause), rules["words"], [seen.items[n][1] for n in names]
-    if rest and (hit := _found(words["rest"], said)):
+    if rest and not _found(words["unsure"], said) and (hit := _found(words["rest"], said)):
         return f"没有点名的条目你看不全，不能说它们「{hit}」。要说就写编号，不然就不要说。"
     if names and (hit := _found(words["top"], said)) and not _first(names, seen):
         return f"只有排在最前面的条目，才能说「{hit}」。"
     owners = _once(seen.figures[c]["of"] for c in figures if seen.figures[c]["of"])
     if owners != [n for n in _once(names) if n in owners]:
-        return "数和名称对不上：每个数前面要写它所属的那一条的编号，顺序也要一样。"
+        whose = "，".join(f"{{{c}}} 属于 {{{seen.figures[c]['of']}}}" for c in _once(figures)
+                         if seen.figures[c]["of"])
+        return f"数和名称对不上：每个数前面要写它所属的那一条的编号，顺序也要一样。{whose}。"
     for group in rules["verdicts"]:
         mine = _once(i["verdict"] for i in items if i["verdict"] in group)
         told = _said(group, said) if mine else []
@@ -265,7 +278,8 @@ def _against(clause, names, figures, rest, seen, rules):
         about = known if field == "trend" else [f for i in items for f in i["figures"]]
         mine = _once(right[f[field]] for f in about if f[field] in right)
         told = _said({yes: words[yes], no: words[no]}, said) if mine else []
-        if told and told != mine:
+        if told and told != mine and not (field == "earns" and GIVEN.search(said) and any(
+                seen.figures[c]["label"] in words["even"] for c in figures)):
             hit = next(w for key in told for w in words[key] if w in said)
             return f"「{hit}」和数据的方向相反，或者没有说清楚是哪一个数。"
     return ""
@@ -339,6 +353,13 @@ def _names(items):
     return out
 
 
+def _called(code, seen):
+    """The name of a thing the way the page shows it."""
+    report, item = seen.items[code]
+    return next((n for i, n in zip(report["items"], _names(report["items"])) if i is item),
+                item["name"])
+
+
 def _shared(a, b):
     """How many letters at the end of `a` are also the start of `b`."""
     return next((n for n in range(min(len(a), len(b)), 0, -1) if a.endswith(b[:n])), 0)
@@ -373,17 +394,25 @@ def _printed(figure, before, after, last):
 
 
 def parts(text, seen):
-    """The sentence in pieces [kind, words], with every number it named printed by Python."""
-    out, at, last = [], 0, ""
+    """The sentence in pieces [kind, words], with every number it named printed by Python. The
+    app's own sentence gets the name of its thing, when the words before it are not about that
+    thing alone."""
+    out, at, last, quoted = [], 0, "", None
     for hit in MARK.finditer(text):
         before, after, code = text[at:hit.start()], text[hit.end():], hit.group(1)
         at = hit.end()
         if before:
             out.append([TEXT, before])
+        if code[0] not in "RH":
+            quoted = None
+        elif (of := seen.figures[code]["of"]) in seen.items:
+            about = [quoted] if quoted and not before.strip(" 。，,、") else next(
+                (names for _c, names, _f, _r in _clauses(text[:hit.start()], seen)[-1:]), [])
+            if _once(about) != [of]:
+                out += [[NAME, _called(of, seen)], [TEXT, "："]]
+            quoted = of
         if code in seen.items:
-            report, item = seen.items[code]
-            name = next((n for i, n in zip(report["items"], _names(report["items"])) if i is item),
-                        item["name"])
+            item, name = seen.items[code][1], _called(code, seen)
             apart = name[len(item["name"]) + 1:-1]
             if apart and apart in before[-len(apart) - 4:] + "\n" + after[:len(apart) + 4]:
                 name = item["name"]                                 # the sentence says it itself
@@ -416,7 +445,8 @@ def _finished(seen, rules, show=(), said=None, note=""):
     """The report: the topics that were looked at, each with the things the answer is about."""
     most, topics = rules["rules"]["shown"], []
     chosen = [seen.items[c] for c in _once(show) if c in seen.items]
-    for report in seen.reports:
+    # A name looked for in one place and found in another: the place that has it comes first.
+    for report in sorted(seen.reports, key=lambda r: not r["found"]):
         mine = [item for of, item in chosen if of is report][:most]
         # Without a choice of the model's the app shows its own; a topic it looked at and did
         # not use keeps its conclusion only.
@@ -462,8 +492,12 @@ def _answer(llm, name, question, look, rules, late, *, history=(), products=(),
             else:
                 doing(topic)
                 asked.add((topic, about.casefold()))
-                seen.add(look(topic, about))
-                said = ["请回答，或者再看一份数据。" if len(asked) < limits["looks"] else "请回答。"]
+                report = look(topic, about)
+                seen.add(report)
+                there = [t for t in report.get("elsewhere", ()) if (t, about.casefold()) not in asked]
+                said = ["请回答。" if len(asked) >= limits["looks"] else
+                        f"{topic} 里没有这个名字，{'、'.join(there)} 里有。请先看 {there[0]}，about 不变。"
+                        if there else "请回答，或者再看一份数据。"]
         elif do == "answer":
             text, show = _text(reply.get("text")), reply.get("show")
             show = [c for c in show if isinstance(c, str)] if isinstance(show, list) else []
