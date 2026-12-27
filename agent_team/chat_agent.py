@@ -7,7 +7,8 @@ look at, or what to tell the seller. Python does the looking (chat_facts) and ha
   - The model never writes a figure. It names one, {F3}, and Python prints the figure with its
     label. A digit, "half" or "three times" in its own words is refused; only an order number the
     seller asked about may be repeated. The app's own reason, {R1}, and advice, {H1}, are printed
-    word for word, with the figures in them.
+    word for word, with the figures in them. How many there are, {C1}, is said only with the
+    words that say what the app counted.
   - A figure has to stand with the thing it belongs to, and what is said of a thing has to be its
     verdict, its trend, its profit or loss. Claims to have done something, promises, links and
     "all is well" while something waits or is missing are refused. So are a button that is not
@@ -34,11 +35,12 @@ from .acq_writer import Unreadable, WriterError
 
 REPORT, ASK, OPEN, CANNOT = "report", "ask", "open", "cannot"
 TEXT, NAME, FIGURE, QUOTE = "text", "name", "figure", "quote"
-MARK = re.compile(r"[{｛]?(?<![A-Za-z0-9])([NFRH]\d{1,3})(?![A-Za-z0-9])[}｝]?")
+# {N1} a thing, {F1} a figure, {R1} {H1} a sentence of the app, {C1} a count of its conclusion.
+MARK = re.compile(r"[{｛]?(?<![A-Za-z0-9])([NFRH]\d{1,3}|(?<=[{｛])C\d{1,3})(?![A-Za-z0-9])[}｝]?")
 CLAUSE = re.compile(r"[，,、]")
 SENTENCE = re.compile(r"[。；！？;!?\n]")
-OTHERS = re.compile(r"其他|其它|别的|另外|其余|没有?列出")
-REST = re.compile(r"其他|其它|别的|其余|没有?列出")   # "另外" goes on about something, it is not the rest
+REST = re.compile(r"其他|其它|别的|其余|(?:没有?|未)被?(?:列|显示)")
+OTHERS = re.compile(REST.pattern + "|另外")          # which goes on about something, it is not the rest
 # "Below that price it loses money" says nothing about today.
 GIVEN = re.compile(r"(?<!现在)(?<!目前)(?:就会?|会|才|高于|低于|超过|以上|以下)")
 STOPS = re.compile(r"\s*[。；！？，、：;!?,.:]")
@@ -56,6 +58,8 @@ LINK = re.compile(r"(?:分别|都|只|大约|还|已经)*(?:能|可以|可)?(?:�
                   r"(?:提|降|升|加|调)?(?:是|为|有|到|达|出|掉|了|：|:|\s)*$")
 NEGATED = re.compile(r"(不要?|别|先别|无需|不用|不必|不能|不该|没有?|而不是|不是|是否)[^，。；]{0,3}$")
 WHETHER = re.compile(r"([要该能可])不\1")             # "whether to go on" is neither yes nor no
+UNITS = "个位件条张项"
+COUNT = re.compile(rf"(?<![\d.,])(\d+) ([{UNITS}])")
 LATE = "等了太久，模型还没有答完。请再试一次。"
 DROPPED = "模型写的说明没有通过检查，已经去掉。下面是程序自己的结论。"
 VAGUE = "请说得再具体一点：你想看广告、买家、达人、成本、标题、图片、财务，还是新品？"
@@ -78,6 +82,7 @@ SYSTEM = """你是跨境电商卖家的店铺助手。卖家提问，你决定�
 写 text 的规则：
 - 用简体中文，两到四句，不超过 {answer_chars} 个字。第一句直接回答问题。
 - 不要写任何数字、日期，也不要写“一半”“三成”“两倍”“两笔”。要说一个数，就写它的编号，例如 {F3}，程序会换成“花费 US$64.00”这样带名称的数，所以前后不用再写名称。要说一个商品、搜索词或达人，写 {N1}。数要紧跟在它所属的那一条后面，例如“{N1}的{F3}”。卖家问到的订单号可以照抄。
+- 要说有几个，也写编号，并且照抄程序给的写法，例如“有 {C1} 个达人需要处理”。它数的是什么就说什么，不能换成别的意思。程序没有给的个数，就不说有几个。
 - 原因和做法里的数不能单独写。要说，就单独成一句写它的编号，例如“{N1}要先停。{R1}{H1}”，程序会换成原话。
 - 只说数据里有的。判断以程序给的为准，不要反过来说，也不要多走一步：程序说查退款，就不要说先别合作。不要自己猜原因。
 - 只说点了编号的条目。不要用“其余”“其他”概括哪些赚、哪些亏、哪些没问题。
@@ -114,6 +119,7 @@ class Seen:
         rules, opens = chat_facts.pack(), {}
         self.reports.append(report)
         out = [f"【{report['topic']}】程序的结论：{report['headline']}"]
+        out += self._counts(report["headline"])
         out += [f"数据范围：{{{self._figure('', b)}}} {b}" for b in report["basis"]]
         out += filter(None, [rules["topics"][report["topic"]].get("tell")])
         for item in report["items"]:
@@ -141,6 +147,19 @@ class Seen:
         out += [f"按钮「{label}」：{rules['buttons'][kind]}" for label, kind in opens.items()]
         self.blocks.append("\n".join(out))
 
+    def _counts(self, headline):
+        """A code for each count in a conclusion of the app, inside the words that say what it
+        counts: "加大合作 {C2} 个". A name in 「」 is the seller's, and no part of these words."""
+        said = []
+        for piece in re.split(r"[：，。；]", re.sub("「.*」", "。", headline)):
+            counts = _plain(COUNT.sub("", piece)).removesuffix("有")
+            if len(COUNT.findall(piece)) == 1 and len(counts) > 1:
+                number, unit = COUNT.search(piece).groups()
+                code = self._figure("", f"{number} {unit}", kind="C")
+                said.append(COUNT.sub(f"{{{code}}} {unit}", piece))
+                self.figures[code].update(counts=counts, said=said[-1])
+        return ["个数这样写：" + "".join(f"「{one}」" for one in said)] if said else []
+
     def _button(self, opens, *links):
         """The names of buttons, for the model to use. `opens` learns what those of a piece of
         work open."""
@@ -159,6 +178,12 @@ class Seen:
 
 def _sentence(text):
     return text if STOPS.match(text[-1]) else text + "。"
+
+
+def _plain(text):
+    """Words without what does not change what they count: "还没有照片" is "没照片"."""
+    return re.sub(r"还|都|已经|了|现在|目前|今天|你|\s", "", text).replace("需要", "要").replace(
+        "待", "要").replace("没有", "没")
 
 
 def _system(rules):
@@ -237,6 +262,11 @@ def _clauses(text, seen):
         for clause in CLAUSE.split(sentence):
             codes = MARK.findall(clause)
             own = [c for c in codes if c in seen.items]
+            counted = any(c[0] == "C" for c in codes)
+            codes = [c for c in codes if c[0] != "C"]
+            if counted and not codes:           # about how many there are, not about those named
+                out.append((clause, [], [], False))
+                continue
             if own:
                 names, figures, rest = own, [], False
             elif OTHERS.search(clause):
@@ -282,6 +312,38 @@ def _against(clause, names, figures, rest, seen, rules):
                 seen.figures[c]["label"] in words["even"] for c in figures)):
             hit = next(w for key in told for w in words[key] if w in said)
             return f"「{hit}」和数据的方向相反，或者没有说清楚是哪一个数。"
+    return ""
+
+
+def _turned(counts):
+    """The ways to say what a count counts: "达人要处理" is also "要处理的达人"."""
+    hit = re.fullmatch("(达人|商品|搜索词|事)(.+)|(要.+?)(达人|商品|搜索词|事)", counts)
+    if not hit:
+        return [counts]
+    what, does = (hit[1], hit[2]) if hit[1] else (hit[4], hit[3])
+    return [what + does, f"{does}的{what}", *([does + what] if hit[3] else [])]
+
+
+def _miscounted(clause, seen, words):
+    """The counts of the app that a clause uses for something they do not count."""
+    known = {c: f for c, f in seen.figures.items() if c[0] == "C"}
+    means = {way: f["counts"] for f in known.values() for way in _turned(f["counts"])}
+    # "4 creators need attention" is not "need attention for their refunds".
+    ways = re.compile("|".join(re.escape(w) + (r"(?![^\W的])" if w.endswith("处理") else "")
+                               for w in sorted(means, key=len, reverse=True)))
+    for piece in re.split("[：:]", re.sub(r"[：:]\s*(?=[{｛]C\d)", "", clause)):
+        codes = [c for c in MARK.findall(piece) if c in known]
+        if not codes:
+            continue
+        text = _plain(MARK.sub("", re.sub(rf"([{{｛]C\d+[}}｝])\s*[{UNITS}]", r"\1", piece)))
+        said = [means[m.group(0)] for m in ways.finditer(text) if not NEGATED.search(text[:m.start()])]
+        other = _found([*words["rest"], *words["top"]], ways.sub("", text)) or REST.search(text)
+        if any(f["counts"] == known[c]["counts"] and f["value"] != known[c]["value"]
+               for c in codes for f in known.values()):
+            return "两份数据都数了同一件事，结果不同，看不出你说的是哪一份。不要写个数。"
+        if said != [known[c]["counts"] for c in codes] or other:
+            return "个数只能照抄程序的写法，不能换成别的意思：" + "".join(
+                f"「{known[c]['said']}」" for c in _once(codes)) + "。不然就不要写个数。"
     return ""
 
 
@@ -336,7 +398,8 @@ def problems(text, seen, rules):
         if hit:
             out.append(f"还有事情要处理，或者数据不全，不能说「{hit}」。")
     if not unknown:
-        out += filter(None, (_against(*c, seen, rules) for c in _clauses(text, seen)))
+        for clause in _clauses(text, seen):
+            out += filter(None, (_miscounted(clause[0], seen, words), _against(*clause, seen, rules)))
     if len(said) > rules["rules"]["answer_chars"]:
         out.append(f"太长了，不超过 {rules['rules']['answer_chars']} 个字。")
     return _once(out)
@@ -422,13 +485,15 @@ def parts(text, seen):
             continue
         f = seen.figures[code]
         said = _printed(f, before, after, last)
+        if code[0] == "C" and after.lstrip()[:1] in tuple(UNITS):   # the sentence has its own unit
+            said = said.split()[0]
         last = f["label"]
         again = _shared(said, after.lstrip())                       # "64 次" and then "次点击"
         if again:
             at += len(after) - len(after.lstrip()) + again
         elif code[0] in "RH" and STOPS.match(after):
             said = said[:-1]                                        # its own full stop
-        out.append([FIGURE if f["label"] else QUOTE, said])
+        out.append([FIGURE if f["label"] or code[0] == "C" else QUOTE, said])
     if text[at:]:
         out.append([TEXT, text[at:]])
     return out

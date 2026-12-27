@@ -13,6 +13,7 @@ test_chat_words.py — 聊天 (/chat): what forty questions to a real model show
     words before it are about something else.
   - Advice goes no further than the app's. A name that is not where the model looked is looked for
     in the other places. The price at which a product stops losing money is worked out.
+  - The app's own count of things has a number too, and may only be used for what it counts.
   - Alibaba's refusals are explained in the seller's words, for every feature that writes.
 
 Network-free, no real model. Run from the project root:
@@ -478,7 +479,99 @@ def test_a_price_is_a_condition_and_not_the_state_of_today(client):
     assert any("相反" in w for w in _wrong("{瑜伽垫}的{瑜伽垫:不算广告费的保本价}，现在就在亏钱。", seen))
 
 
-# ---- 8. what the provider says when it refuses ----------------------------------------------
+# ---- 8. how many there are ------------------------------------------------------------------
+CREATORS = "4 个达人需要处理：加大合作 1 个，查退款 2 个，降佣金 1 个。"
+FOUR = (("@jane.fit", "加大合作"), ("@bigdeals", "查退款"), ("@mia", "查退款"), ("@lily.home", "降佣金"))
+
+
+def _head(*headlines, things=()):
+    """What the model sees of reports with these conclusions."""
+    seen = chat_agent.Seen()
+    for headline in headlines:
+        report = chat_facts._report("creators", headline, count=1)
+        seen.add({**report, "items": [chat_facts._item(name, verdict) for name, verdict in things]})
+    return seen
+
+
+def test_the_apps_counts_come_with_their_own_words():
+    seen = _head(CREATORS)
+    assert ("个数这样写：「{C1} 个达人需要处理」「加大合作 {C2} 个」「查退款 {C3} 个」「降佣金 {C4} 个」"
+            in seen.blocks[0].split("\n"))
+    assert [f["value"] for c, f in seen.figures.items() if c[0] == "C"] == ["4 个", "1 个", "2 个", "1 个"]
+
+
+@pytest.mark.parametrize("text, reads", [
+    ("有{C1}个达人需要处理。{N1}建议加大合作。{N2}和{N3}要先查退款原因。{N4}建议降佣金。",
+     "有4个达人需要处理。@jane.fit建议加大合作。@bigdeals和@mia要先查退款原因。@lily.home建议降佣金。"),
+    ("需要处理的达人有 {C1} 个。", "需要处理的达人有 4 个。"),
+    ("有{C1}位达人要处理，其中{C3}个查退款，{C2}个加大合作。", "有4位达人要处理，其中2个查退款，1个加大合作。"),
+    ("{N2}和{N3}这{C3}个达人都要查退款。", "@bigdeals和@mia这2个达人都要查退款。"),
+    ("加大合作 {C2} 个和查退款 {C3} 个。", "加大合作 1 个和查退款 2 个。"),
+    ("查退款的达人：{C3}。", "查退款的达人：2 个。")])
+def test_a_count_can_be_said(text, reads):
+    seen = _head(CREATORS, things=FOUR)
+    assert chat_agent.problems(text, seen, RULES) == []
+    assert "".join(words for _kind, words in chat_agent.parts(text, seen)) == reads
+
+
+@pytest.mark.parametrize("text", [
+    "有{C1}个达人在亏钱。", "有{C1}个达人要查退款。", "{C3}个达人需要处理。", "有{C1}个。",
+    "{C1}个达人需要处理退款。", "没有{C1}个达人需要处理。", "{C2}个达人不用加大合作。",
+    "其他{C1}个达人需要处理。", "{C3}个达人亏钱要查退款。", "最急的{C2}个达人要加大合作。",
+    "加大合作的有{C3}个，查退款的有{C2}个。", "加大合作和查退款的有{C3}个。", "{N1}和{N4}这{C3}个达人要查退款。",
+    "有{C9}个达人需要处理。", "有C1个达人需要处理。", "有4个达人需要处理。"])
+def test_a_count_says_only_what_it_counts(text):
+    assert chat_agent.problems(text, _head(CREATORS, things=FOUR), RULES)
+
+
+@pytest.mark.parametrize("headline, right, wrong", [
+    ("4 个商品算出了每单上限，1 个每单都亏，1 个还缺成本。", "有{C2}个商品每单都亏，还有{C3}个商品缺成本。", "有{C1}个商品每单都亏。"),
+    ("3 个商品还没有照片，6 个有。", "没有照片的商品有{C1}个。", "有照片的商品有{C1}个。"),
+    ("3 个商品有视频，2 个有素材但还没有视频。", "{C1}个商品有视频。", "{C1}个商品还没有视频。"),
+    ("今天要联系 2 位达人：发邀请 2 个。", "今天有{C1}位达人待联系，{C2}位要发邀请。", "已经联系了{C1}位达人。"),
+    ("5 件事要处理：对账 3 件，应收 2 件。", "有{C1}件事需要处理，应收{C3}件。", "对账有{C3}件。"),
+    ("和「保温杯，3 个」有关的搜索词有 5 个，2 个需要处理。", "有关的搜索词有{C1}个，{C2}个需要处理。", "{C1}个有关的搜索词需要处理。")])
+def test_counts_of_other_conclusions(headline, right, wrong):
+    seen = _head(headline)
+    assert chat_agent.problems(right, seen, RULES) == []
+    assert "个数只能照抄" in chat_agent.problems(wrong, seen, RULES)[0]
+
+
+def test_two_reports_that_count_the_same():
+    seen = _head("和「A」有关的达人有 5 个，3 个需要处理。", "和「B」有关的达人有 2 个，1 个需要处理。")
+    assert "看不出你说的是哪一份" in chat_agent.problems("{C2}个需要处理。", seen, RULES)[0]
+
+
+def test_every_count_the_app_offers_can_be_used_as_it_is_offered(client):
+    offered = 0
+    for topic in chat_facts.TOPICS:
+        for about in ("", "瑜伽垫", "yoga"):
+            seen = _seen(topic, about)
+            for figure in [f for c, f in seen.figures.items() if c[0] == "C"]:
+                offered += 1
+                assert not [p for p in chat_agent.problems(figure["said"] + "。", seen, RULES)
+                            if "个数" in p], (topic, figure)
+    assert offered > 5
+
+
+def test_the_count_reaches_the_page(client, use):
+    fake = use(LOOK, _say("有3个搜索词需要处理。"), _say("有{C1}个搜索词需要处理。"))
+    answer = _last(_ask(client))["answer"]
+    head = answer["topics"][0]["headline"]
+    assert "（在 {C1}" in fake.asked[2][1] and "照抄程序给的写法" in fake.asked[0][0]
+    assert re.search(r"\d+", _text(answer)).group(0) == re.match(r"\d+", head).group(0)
+
+
+@pytest.mark.parametrize("others", ["未列出的", "没列出的", "没有列出的", "没有显示的", "未被列出的"])
+def test_those_not_listed_are_not_the_last_one_named(others):
+    seen = _head(CREATORS, things=FOUR)
+    seen.items["N4"][1]["figures"].append(chat_facts._figure("利润（未含广告费）", "US$90.00", earns=True))
+    text = "有{C1}个达人需要处理。{N4}佣金过高，建议降佣金。注意：" + others + "达人%s，利润没有扣广告费。"
+    assert chat_agent.problems(text % "也可能在亏钱", seen, RULES) == []
+    assert "你看不全" in chat_agent.problems(text % "都在赚钱", seen, RULES)[0]
+
+
+# ---- 9. what the provider says when it refuses ----------------------------------------------
 FREE = ("Error code: 403 - {'error': {'message': 'Free quota exhausted. To continue accessing the model "
         "on a paid basis, please add funds or disable the \"use free tier only\" mode in the management "
         "console.', 'type': 'insufficient_quota'}}")

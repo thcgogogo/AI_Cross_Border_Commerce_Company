@@ -439,7 +439,8 @@ calls and 2 looks within one deadline of 90 seconds, each reply one JSON object 
 and loses the cost of a failed run. The model sees numbered things and figures and writes `{F3}`; Python
 prints the figure, without its label where the sentence says it already (`_printed`); `{R1}` / `{H1}` print the app's own
 reason and advice word for word. Each of these ends its sentence, whatever the model writes next, and gets the name of its
-thing in front when the words before it are about something else (`QUOTED`, `parts`). `problems` refuses its own numbers (digits or words; an order number the seller typed
+thing in front when the words before it are about something else (`QUOTED`, `parts`). Each count in a conclusion is a `{C1}`,
+offered inside its own words ("{C1} 个达人需要处理") and refused with any others (`Seen._counts`, `_miscounted`). `problems` refuses its own numbers (digits or words; an order number the seller typed
 may be repeated), a figure beside the wrong name, a
 verdict, trend or profit turned round, advice that goes further than the verdict (查退款 is not "stop working with them"; 观察 is
 not "stop it"), links, promises, "I have done it", "all is well" while something
@@ -478,8 +479,8 @@ keeps one `acq_drafts` row of kind `chat` per question (`product_id` = ID of the
 `edited_body` says what is being looked at while a model works); reports keep the figures of their day, the
 seller's answers are read fresh. The `Run` is titled 聊天提问, never the question. Rules and word lists are in
 `chat.yaml`, all ours. Forty questions of our own, and then sixty, were put to one real model (`qwen4-max`, a made-up shop) on
-2026-12-27 and the faults corrected each time; what was corrected after the sixty has only been run against their saved
-answers. `qwen-plus` and a seller's own questions have not been tried. When Alibaba refuses a call,
+2026-12-27 and the faults corrected each time, then ten of them again (nine right). The counts `{C1}` came after that and have
+only been run against the saved answers. `qwen-plus` and a seller's own questions have not been tried. When Alibaba refuses a call,
 `acq_writer._refusal` says why in plain Chinese for every feature that writes (`refusals` in `model_keys.yaml`, each
 code with its source); its links go to the page as `outside`, never into `names`, which holds pages of the app only.
 
