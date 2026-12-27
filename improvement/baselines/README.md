@@ -5,27 +5,38 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 8 (active)
+## Version 9 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v8` |
-| Commit | `a66e37f6e066dbb43cbb1cf33f4cdb8fc7d81f1f` |
-| Regression tests | 2311 |
-| Approval | Bruce Tang, 2026-12-27 |
+| Version | `v9` |
+| Commit | `45aeb28f0a504d6df7a7e79b85a71506e2b0e79b` |
+| Regression tests | 2553 |
+| Approval | Bruce Tang, 2026-12-28 |
 
-Version 8 promotes everything merged since v7: readers checked against real export
-headers (PR #28), own model keys (#29), 商品素材 (#30, #31) and 聊天, which is now the
-front page (#32 to #35). The pinned inventory adds 527 tests in 9 new modules. Two
-existing tests required the old menu and 今日 as the first page; they now require the
-chat: `test_the_page_is_its_own_section`, and `test_signing_in_opens_the_today_page`,
-renamed to `test_signing_in_opens_the_chat`. A third,
-`test_an_unchanged_receivables_list_saved_on_a_later_day_shows_what_fell_due`, failed
-from 00:00 to 01:00 Shanghai time in v5 to v7 and is corrected. No test was removed or
-skipped, and there is no new migration. The protected architecture is unchanged.
+Version 9 promotes everything merged since v8: feedback saved for the right report (PR
+#37), 商品视频 (#38), the corrections from the chat trials (#39, #40) and the current
+Alibaba models (#41, #42). The pinned inventory adds 242 tests in 5 new modules.
 
-That test still needs its files to be two minutes old on the same day, so do not start
-a measurement just before 00:00 Shanghai time (16:00 UTC).
+Five parametrised tests were named after the day they ran, in
+`tests/test_chat_files.py` and `tests/test_real_export_headers.py`, so v8 could be
+measured on 2026-12-27 only. All ten cases of those two tests have fixed names now, and
+`tests/test_fixed_test_names.py` compares all names on two dates. Four assertions, in
+`tests/test_model_keys.py` and `tests/test_research_agent.py`, name the current models.
+No test was removed or skipped, and there is no new migration. In the protected
+architecture only three things of Fusion changed: which models its list offers, its two
+presets and the model named in its hint about images.
+
+Do not measure across 00:00 Shanghai time (16:00 UTC): some tests read the date once, and
+one needs its files to be two minutes old on the same day. The suite takes about 13
+minutes of the 15 that `runner.child` allows it.
+
+## Version 8 (archived)
+
+`archive/v8.json` records the export readers (PR #28), own model keys (#29), 商品素材
+(#30, #31) and 聊天 as the front page (#32 to #35). It can no longer be measured, because
+five of its test names hold the date 2026-12-27. Its source commit is
+`a66e37f6e066dbb43cbb1cf33f4cdb8fc7d81f1f` (2311 tests).
 
 ## Version 7 (archived)
 
@@ -82,7 +93,8 @@ requires review and Bruce's explicit approval before it becomes active.
 1. Confirm all existing controls pass on the proposed commit and that the
    protected architecture (`runner.CORE` and named handlers) is unchanged.
 2. Record the new revision, the full regression-test inventory hash and its
-   count. Never update the count by dropping or skipping tests.
+   count. Never update the count by dropping or skipping tests. The hash must
+   not depend on the day (`tests/test_fixed_test_names.py`).
 3. Review `benchmark.py`, the test inventory, protected paths, the positive and
    negative controls and the calibration record together.
 4. Archive the previous manifest under `baselines/archive/<version>.json`, then
