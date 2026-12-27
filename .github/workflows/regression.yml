@@ -28,8 +28,24 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
       # Hermetic: no network, no real model calls, no repository data directory.
+      # One long run came too close to the time limit. No test file depends on another, so
+      # four parts run at the same time: largest file first, dealt out in turn.
       - name: Run the application test suite
-        run: python -m pytest -q
+        run: |
+          parts=$(mktemp -d)
+          find tests -name 'test_*.py' -o -name '*_test.py' | xargs ls -S |
+            awk -v dir="$parts" '{ print > (dir "/" NR % 4) }'
+          pids=()
+          for n in 0 1 2 3; do
+            xargs python -m pytest -q --durations=5 < "$parts/$n" > "$parts/$n.log" 2>&1 &
+            pids+=($!)
+          done
+          failed=0
+          for n in 0 1 2 3; do
+            wait "${pids[$n]}" || failed=1
+            cat "$parts/$n.log"
+          done
+          exit $failed
       - name: Check frontend module syntax
         run: |
           for f in frontend/js/*.js frontend/js/views/*.js; do
