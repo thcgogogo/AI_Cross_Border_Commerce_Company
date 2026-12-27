@@ -136,7 +136,11 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
   Anthropic key is needed. Per-agent overrides (`memory_store/model_overrides.json`,
   `config.effective_model`) win over the preset.
 - `LOCAL_MODEL_MODE=1` routes every agent to a local Ollama model (degraded, offline).
-- The OpenAI-compatible adapter strips a leading `<think>…</think>` block.
+- The OpenAI-compatible adapter strips a leading `<think>…</think>` block, and tells the Alibaba models that would think
+  first to answer at once (`config.MODELS_TOLD_NOT_TO_THINK`: their thinking counts towards `max_tokens`).
+- `retires` in the catalogue is the day the provider switches a model off; nothing reads it yet. Still on old Alibaba models,
+  because baseline v8 or a pinned test holds them: the search model of the domestic preset (`qwen-plus`, off on 2027-03-01), the
+  writers on an own key (`qwen3.7-max`, no longer listed), Fusion's preset lists, and its picker, which still offers `qwen-vl-max`.
 - **模型密钥** (on `/settings`; `/model-keys` still opens it; `model_keys.py`): an account's own keys for Alibaba (`qwen`) and
   ByteDance (`bytedance`, no feature uses it yet). A key is tested by asking for the provider's list
   of models, which runs none, and stored only when accepted; no clear answer is a 502, never "wrong
@@ -474,13 +478,13 @@ made (`chat._start`) or a chat that cannot be decrypted (`chat._facts`) leaves t
 seen first, so `chat_facts._today` also says what waits for a word there (`_held`) and what 自动收取文件 cannot
 settle alone (`_folder`, counts only). A page the app names in 「」 becomes a link through `pages` and `names` in
 `chat.yaml` (a test checks that they are there).
-Model: `config.chat_model()` (`CHAT_MODEL`, default `qwen-plus`), only on the account's own key. `chat.py`
+Model: `config.chat_model()` (`CHAT_MODEL`, default `qwen4-max`), only on the account's own key. `chat.py`
 keeps one `acq_drafts` row of kind `chat` per question (`product_id` = ID of the chat = its first row;
 `edited_body` says what is being looked at while a model works); reports keep the figures of their day, the
 seller's answers are read fresh. The `Run` is titled 聊天提问, never the question. Rules and word lists are in
 `chat.yaml`, all ours. Forty questions of our own, and then sixty, were put to one real model (`qwen4-max`, a made-up shop) on
 2026-12-27 and the faults corrected each time, then ten of them again (nine right). The counts `{C1}` came after that and have
-only been run against the saved answers. `qwen-plus` and a seller's own questions have not been tried. When Alibaba refuses a call,
+only been run against the saved answers. No other model and no seller's own questions have been tried. When Alibaba refuses a call,
 `acq_writer._refusal` says why in plain Chinese for every feature that writes (`refusals` in `model_keys.yaml`, each
 code with its source); its links go to the page as `outside`, never into `names`, which holds pages of the app only.
 

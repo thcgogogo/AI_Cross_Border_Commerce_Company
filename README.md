@@ -33,7 +33,7 @@ limited to `FUSION_ACCOUNT_RATE_LIMIT` turns (default 500 a day).
 
 ✅ **Fusion 2.0** (2026-06-21) makes the chat multimodal and agentic, reusing the report engine:
 attach **documents** (PDF/Excel/CSV/Word — every model reads them) or **images** (vision-capable
-models see them; `qwen-vl-max` gives a domestic vision path); **organize** with pin / title-search
+models see them; `qwen4-max` gives a domestic vision path); **organize** with pin / title-search
 / Markdown-export; toggle **🌐 live web search** (Qwen `enable_search` + Claude's native tool); and
 **🛠 Agent mode**, where the selected workflow **generates real files** (Excel / PDF / PPT
 / Word / SVG) you can download. Attachments are account/conversation-scoped (encrypted at

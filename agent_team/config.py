@@ -45,6 +45,11 @@ DOMESTIC_WEB_SEARCH_MODEL = "qwen-plus"
 MODELS_WITH_ADAPTIVE_THINKING = {OPUS, SONNET, "claude-opus-4-6"}
 MODELS_WITH_EFFORT = {OPUS, SONNET, "claude-opus-4-6", "claude-opus-4-5"}
 
+# Alibaba models that think before they answer unless told not to. Of qwen4-max the thinking counts
+# towards max_tokens, so a short answer can come back empty; we ask these for the answer only.
+# https://help.aliyun.com/zh/model-studio/deep-thinking (read on 2026-12-27)
+MODELS_TOLD_NOT_TO_THINK = {"qwen4-max", "qwen3.7-plus", "qwen3.8-flash"}
+
 # ---------------------------------------------------------------------------
 # PROVIDERS — where each model actually runs
 # ---------------------------------------------------------------------------
@@ -620,21 +625,36 @@ MODEL_CHOICES = [
      "blurb": "DeepSeek's most capable model — for hard reasoning, coding, and agent workflows."},
 
     # ---- Alibaba Qwen ----
+    # The first one is used where a model is picked by its provider's key: by the writers, on an
+    # account's own key. Alibaba still has a price for it, but no longer lists it. Names, prices (¥ per
+    # million tokens in Beijing, at USD_TO_CNY; not those of qwen-plus and qwen-vl-max, which are older)
+    # and the days models are switched off (`retires`) were read on 2026-12-27:
+    # https://help.aliyun.com/zh/model-studio/models , /model-pricing , /model-depreciation
     {"id": "qwen3.7-max", "label": "Qwen 3.7 Max", "provider": "qwen", "tier": "Flagship",
-     "input_per_mtok": 1.20, "output_per_mtok": 6.00, "context": "256K tokens", "approx": True,
-     "blurb": "Alibaba's current flagship Qwen — top-tier Chinese writing, long context, "
+     "input_per_mtok": 1.667, "output_per_mtok": 5.00, "context": "1M tokens", "approx": True,
+     "blurb": "Alibaba's flagship before Qwen4 — top-tier Chinese writing, long context, "
               "and strong instruction-following."},
+    {"id": "qwen4-max", "label": "Qwen4 Max", "provider": "qwen", "tier": "Flagship",
+     "input_per_mtok": 1.389, "output_per_mtok": 4.167, "context": "1M tokens", "approx": True,
+     "blurb": "Alibaba's current flagship (¥10 in, ¥30 out). Reads images too."},
+    {"id": "qwen3.7-plus", "label": "Qwen 3.7 Plus", "provider": "qwen", "tier": "Balanced",
+     "input_per_mtok": 0.278, "output_per_mtok": 1.111, "context": "1M tokens", "approx": True,
+     "blurb": "Alibaba's current balanced model (¥2 in, ¥8 out up to 256K). Reads images too."},
+    {"id": "qwen3.8-flash", "label": "Qwen 3.8 Flash", "provider": "qwen", "tier": "Fast",
+     "input_per_mtok": 0.111, "output_per_mtok": 0.375, "context": "1M tokens", "approx": True,
+     "blurb": "Alibaba's current fast, low-cost model (¥0.8 in, ¥2.7 out)."},
     {"id": "qwen-max", "label": "Qwen Max", "provider": "qwen", "tier": "Flagship",
-     "input_per_mtok": 1.60, "output_per_mtok": 6.40, "context": "32K tokens", "approx": True,
-     "blurb": "Alibaba's most capable Qwen — strong multilingual and reasoning performance."},
+     "retires": "2027-03-01",
+     "input_per_mtok": 0.333, "output_per_mtok": 1.333, "context": "32K tokens", "approx": True,
+     "blurb": "An older Qwen flagship."},
     {"id": "qwen-plus", "label": "Qwen Plus", "provider": "qwen", "tier": "Balanced",
+     "retires": "2027-03-01",
      "input_per_mtok": 0.40, "output_per_mtok": 1.20, "context": "131K tokens", "approx": True,
-     "blurb": "A balanced, affordable Qwen for general-purpose work."},
+     "blurb": "An older balanced Qwen."},
     {"id": "qwen-vl-max", "label": "Qwen VL Max", "provider": "qwen", "tier": "Vision",
+     "retires": "2026-10-10",
      "input_per_mtok": 0.41, "output_per_mtok": 1.24, "context": "32K tokens", "approx": True,
-     "blurb": "Alibaba's vision-language Qwen — reads images, charts, and screenshots. Served "
-              "through the SAME DashScope key as the other Qwen models, so it's the easy way "
-              "to add image understanding to a domestic deployment."},
+     "blurb": "An older Qwen for images. Qwen4 Max and Qwen 3.7 Plus read them now."},
 
     # ---- MiniMax ----
     {"id": "MiniMax-M3", "label": "MiniMax M3", "provider": "minimax", "tier": "Flagship",
@@ -776,7 +796,8 @@ VISION_INPUT_MODELS = frozenset({
     "gpt-5.1", "gpt-5-mini", "o3",             # OpenAI
     "gemini-2.5-pro", "gemini-2.5-flash",      # Google
     "grok-4",                                  # xAI
-    "qwen-vl-max",                             # Alibaba VL (same DashScope key as text Qwen)
+    "qwen4-max", "qwen3.7-plus",               # Alibaba (same DashScope key as text Qwen)
+    "qwen-vl-max",                             # ... switched off in 2026-10
 })
 
 
@@ -1340,9 +1361,9 @@ def acq_writer_model():
 
 def chat_model():
     """Model that answers typed questions in 聊天 (CHAT_MODEL env wins). It runs on the seller's
-    own key only, so it has to be a model of a provider on 模型密钥. A question takes several short
-    calls, so the balanced model is the default and not the flagship, at a third of its price."""
-    return _env("CHAT_MODEL") or "qwen-plus"
+    own key only, so it has to be a model of a provider on 模型密钥. The default is the only model
+    the chat has been tried with (110 questions on 2026-12-27, about ¥0.04 each)."""
+    return _env("CHAT_MODEL") or "qwen4-max"
 
 
 def dunning_writer_model():
