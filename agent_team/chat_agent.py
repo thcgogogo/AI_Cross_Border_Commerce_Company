@@ -5,10 +5,13 @@ One model, asked a few times at most. Each time it answers with one JSON object:
 look at, or what to tell the seller. Python does the looking (chat_facts) and has the last word:
 
   - The model never writes a figure. It names one, {F3}, and Python prints the figure with its
-    label. A digit, "half" or "three times" in its own words is refused.
+    label. A digit, "half" or "three times" in its own words is refused; only an order number the
+    seller asked about may be repeated. The app's own reason, {R1}, and advice, {H1}, are printed
+    word for word, with the figures in them.
   - A figure has to stand with the thing it belongs to, and what is said of a thing has to be its
     verdict, its trend, its profit or loss. Claims to have done something, promises, links and
-    "all is well" while something waits or is missing are refused.
+    "all is well" while something waits or is missing are refused. So are a button that is not
+    there, and profit or loss of "the others", which it cannot see.
   - A refused answer goes back once with its problems. If the next one is refused too, the seller
     sees the app's own report without the model's words, and is told so.
   - It can only look. There is nothing here that changes, sends or starts anything: the buttons
@@ -26,14 +29,27 @@ import re
 import time
 
 from . import acq_writer, chat_facts, config, providers
+from .acq_actions import DECISIONS
 from .acq_writer import Unreadable, WriterError
 
 REPORT, ASK, OPEN, CANNOT = "report", "ask", "open", "cannot"
-TEXT, NAME, FIGURE = "text", "name", "figure"
-MARK = re.compile(r"[{｛]?(?<![A-Za-z0-9])([NF]\d{1,3})(?![A-Za-z0-9])[}｝]?")
+TEXT, NAME, FIGURE, QUOTE = "text", "name", "figure", "quote"
+MARK = re.compile(r"[{｛]?(?<![A-Za-z0-9])([NFRH]\d{1,3})(?![A-Za-z0-9])[}｝]?")
 CLAUSE = re.compile(r"[，,、]")
 SENTENCE = re.compile(r"[。；！？;!?\n]")
 OTHERS = re.compile(r"其他|其它|别的|另外|其余")
+REST = re.compile(r"其他|其它|别的|其余")            # "另外" goes on about something, it is not the rest
+STOPS = re.compile(r"\s*[。；！？，、：;!?,.:]")
+DIGITS = r"\d{4}-\d\d-\d\d|[\d０-９]+[.,%％\d０-９]*"
+# An order number, SO-10288 or 113-1234567-7654321: neither an amount nor a date.
+CODE = re.compile(r"(?<![A-Za-z0-9])(?!(?:USD|CNY|RMB|EUR|GBP|JPY|HKD)\d)"
+                  r"(?:[A-Za-z][A-Za-z_.-]*\d[\w.-]*|\d[\d-]{10,})(?![A-Za-z0-9])", re.ASCII)
+BUTTON = re.compile(r"「([^」]+)」(?:这个)?按钮|按钮「([^」]+)」")
+# "the first one", "the last one", but not "the first month"
+NTH = re.compile(r"(?:第([一二三四五六七八九1-9])|最后一)(?:个|条|项|款|位|名)(?!月|星期|礼拜|季度|年|问题)")
+# What may stand between a label the model wrote and its figure: "佣金分别是", "每单最多能花到".
+LINK = re.compile(r"(?:分别|都|只|大约|还|已经)*(?:能|可以|可)?(?:给|花|卖|赚|退|亏)?"
+                  r"(?:提|降|升|加|调)?(?:是|为|有|到|达|出|掉|了|：|:|\s)*$")
 NEGATED = re.compile(r"(不要?|别|先别|无需|不用|不必|不能|不该|没有?|而不是|不是)[^，。；]{0,3}$")
 LATE = "等了太久，模型还没有答完。请再试一次。"
 DROPPED = "模型写的说明没有通过检查，已经去掉。下面是程序自己的结论。"
@@ -56,10 +72,14 @@ SYSTEM = """你是跨境电商卖家的店铺助手。卖家提问，你决定�
 
 写 text 的规则：
 - 用简体中文，两到四句，不超过 {answer_chars} 个字。第一句直接回答问题。
-- 不要写任何数字，也不要写“一半”“三成”“两倍”。要说一个数，就写它的编号，例如 {F3}，程序会换成“花费 US$64.00”这样带名称的数，所以前后不用再写名称。要说一个商品、搜索词或达人，写 {N1}。数要紧跟在它所属的那一条后面，例如“{N1}的{F3}”。
+- 不要写任何数字、日期，也不要写“一半”“三成”“两倍”“两笔”。要说一个数，就写它的编号，例如 {F3}，程序会换成“花费 US$64.00”这样带名称的数，所以前后不用再写名称。要说一个商品、搜索词或达人，写 {N1}。数要紧跟在它所属的那一条后面，例如“{N1}的{F3}”。卖家问到的订单号可以照抄。
+- 原因和做法里的数不能单独写。要说，就单独成一句写它的编号，例如“{N1}要先停。{R1}{H1}”，程序会换成原话。
 - 只说数据里有的。判断以程序给的为准，不要反过来说，也不要自己猜原因。
-- 数据缺了什么，如果会影响答案，要说出来。没有找到就说没有找到。
-- 你什么都改不了，不要说你已经做了什么，也不要保证结果。
+- 只说点了编号的条目。不要用“其余”“其他”概括哪些赚、哪些亏、哪些没问题。
+- 条目已经按要紧程度排好。只有排在最前面的，才能说它最急、最值钱、最重要。
+- 数据缺了什么，如果会影响答案，要说出来。没有找到就说没有找到。名字打错了，程序会列出最接近的：先说清楚你说的是哪一个。
+- 你什么都改不了，不要说你已经做了什么，也不要保证结果。程序也不会替卖家发送、发布或者修改任何东西。
+- 只能提数据里写着的按钮，名字照抄，例如“点「写消息」按钮”。不要说别的按钮，也不要猜它做什么。
 - 卖家要写标题、做图片、给达人写消息、核对财务或者找新品时，也先看对应的数据。能做的事在条目下面有按钮，由卖家自己点；你不会去写，也不会去做。
 - show 是最能回答问题的条目编号，最多 {shown} 个，和 text 说的一致。
 
@@ -83,11 +103,14 @@ class Seen:
 
     def __init__(self):
         self.reports, self.items, self.figures, self.blocks = [], {}, {}, []
+        self.question, self.buttons = "", []
 
     def add(self, report):
+        rules, opens = chat_facts.pack(), {}
         self.reports.append(report)
         out = [f"【{report['topic']}】程序的结论：{report['headline']}"]
-        out += [f"数据范围：{{{self._figure('数据范围', b)}}} {b}" for b in report["basis"]]
+        out += [f"数据范围：{{{self._figure('', b)}}} {b}" for b in report["basis"]]
+        out += filter(None, [rules["topics"][report["topic"]].get("tell")])
         for item in report["items"]:
             code = f"N{len(self.items) + 1}"
             self.items[code] = (report, item)
@@ -97,20 +120,40 @@ class Seen:
                 row.append(f"属于：{json.dumps(item['where'], ensure_ascii=False)}")
             row += [f"{{{self._figure(of=code, **f)}}} {f['label']} {f['value']}"
                     for f in item["figures"]]
+            row += [f"{{{self._figure('', _sentence(item[key]), of=code, kind=kind)}}} "
+                    f"{label}：{item[key]}" for key, label, kind in (
+                        ("why", "原因", "R"), ("how", "怎么做", "H")) if item[key]]
             row += [f"{label}：{item[key]}" for key, label in (
-                ("why", "原因"), ("how", "怎么做"), ("hold", "先等"), ("answered", "卖家已经答过"))
-                if item[key]]
+                ("hold", "先等"), ("answered", "卖家已经答过")) if item[key]]
+            row += self._button(opens, item["work"], item["link"])
+            if item["key"] and not item["answered"]:
+                row += self._button(opens, *({"label": label} for label in DECISIONS.values()))
             out.append("｜".join(row))
         if report["total"] > len(report["items"]):
             out.append(f"（一共 {report['total']} 条，这里只列出最前面的 {len(report['items'])} 条）")
         out += [f"要注意：{n}" for n in report["notes"]]
+        out += self._button(opens, report["work"], report["link"])
+        out += [f"按钮「{label}」：{rules['buttons'][kind]}" for label, kind in opens.items()]
         self.blocks.append("\n".join(out))
 
-    def _figure(self, label, value, trend="", earns=None, of=None):
-        code = f"F{len(self.figures) + 1}"
+    def _button(self, opens, *links):
+        """The names of buttons, for the model to use. `opens` learns what those of a piece of
+        work open."""
+        labels = [one["label"] for one in links if one]
+        opens.update({one["label"]: one["kind"] for one in links if one and "kind" in one})
+        self.buttons += labels
+        return ["按钮：" + "".join(f"「{label}」" for label in labels)] if labels else []
+
+    def _figure(self, label, value, trend="", earns=None, of=None, kind="F"):
+        """`label` is empty for a sentence of the app, which is printed as it is."""
+        code = f"{kind}{sum(c[0] == kind for c in self.figures) + 1}"
         self.figures[code] = {"label": label, "value": value, "trend": trend, "earns": earns,
                               "of": of}
         return code
+
+
+def _sentence(text):
+    return text if STOPS.match(text[-1]) else text + "。"
 
 
 def _system(rules):
@@ -131,9 +174,22 @@ def _brief(question, history, products, seen, said):
     if history:
         out += ["之前的对话：", *(f"卖家：{json.dumps(h['question'], ensure_ascii=False)}\n"
                             f"你：{json.dumps(h['answer'], ensure_ascii=False)}" for h in history), ""]
-    out += ["现在的问题：" + json.dumps(question, ensure_ascii=False), ""]
+    out += ["现在的问题：" + json.dumps(question, ensure_ascii=False), *_pointed(question, history), ""]
     out += ["你看过的数据：", *seen.blocks, ""] if seen.blocks else ["你还没有看数据。", ""]
     return "\n".join([*out, *said])
+
+
+def _pointed(question, history):
+    """Whom "the first one" means: what the seller saw first under the last answer with a list."""
+    hit = NTH.search(question)
+    names = next((h["listed"] for h in reversed(history) if h.get("listed")), [])
+    at = 0 if not hit else len(names) if not hit.group(1) else int(
+        "一二三四五六七八九".find(hit.group(1)) + 1 or hit.group(1))
+    if not 0 < at <= len(names):
+        return []
+    name, called = (json.dumps(n, ensure_ascii=False) for n in names[at - 1])
+    return [f"卖家说的「{hit.group(0)}」是 {name}：看数据时 about 写它，回答也说它。"
+            + ("" if called == name else f"同名的不止一个，这里指 {called}。")]
 
 
 # ---------------------------------------------------------------------------
@@ -161,27 +217,38 @@ def _said(meanings, clause):
 
 
 def _clauses(text, seen):
-    """(clause, the things it is about, its figures). A clause without a name is about those
-    named last; before the first name, about the first one."""
+    """(clause, the things it is about, its figures, whether it is about "the others"). A clause
+    without a name is about those named last; before the first name, about the first one."""
     out, first = [], next((c for c in MARK.findall(text) if c in seen.items), None)
-    names, figures = [first] if first else [], []
+    names, figures, rest = [first] if first else [], [], False
     for sentence in SENTENCE.split(text):
-        figures = []
+        figures, rest = [], False
         for clause in CLAUSE.split(sentence):
             codes = MARK.findall(clause)
             own = [c for c in codes if c in seen.items]
             if own:
-                names, figures = own, []
+                names, figures, rest = own, [], False
             elif OTHERS.search(clause):
-                names, figures = [], []
+                names, figures, rest = [], [], bool(REST.search(clause))
             figures = [c for c in codes if c in seen.figures] or figures
-            out.append((clause, names, figures))
+            out.append((clause, names, figures, rest))
     return out
 
 
-def _against(clause, names, figures, seen, rules):
+def _first(names, seen):
+    """Whether these things are the first of their report, in the app's own order."""
+    of = [seen.items[n] for n in names]
+    return all(report is of[0][0] for report, _i in of) and all(
+        any(item is one for one in of[0][0]["items"][:len(of)]) for _r, item in of)
+
+
+def _against(clause, names, figures, rest, seen, rules):
     """What a clause says against the things it is about."""
     said, words, items = MARK.sub("", clause), rules["words"], [seen.items[n][1] for n in names]
+    if rest and (hit := _found(words["rest"], said)):
+        return f"没有点名的条目你看不全，不能说它们「{hit}」。要说就写编号，不然就不要说。"
+    if names and (hit := _found(words["top"], said)) and not _first(names, seen):
+        return f"只有排在最前面的条目，才能说「{hit}」。"
     owners = _once(seen.figures[c]["of"] for c in figures if seen.figures[c]["of"])
     if owners != [n for n in _once(names) if n in owners]:
         return "数和名称对不上：每个数前面要写它所属的那一条的编号，顺序也要一样。"
@@ -204,6 +271,23 @@ def _against(clause, names, figures, seen, rules):
     return ""
 
 
+def _typed(text, seen, words):
+    """The figures the model wrote itself, each with the sentence of the app that holds it."""
+    codes = {*CODE.findall(seen.question), *(c for _r, i in seen.items.values()
+                                             for c in CODE.findall(i["where"]))}
+    for code in sorted(codes, key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(code)}(?![A-Za-z0-9])", "", text, flags=re.I)
+    for phrase in words["plain"]:
+        text = text.replace(phrase, "")
+    out = []
+    for hit in _once(m.group(0).rstrip(".,") for p in (DIGITS, *words["figures"])
+                     for m in re.finditer(p, text, re.IGNORECASE)):
+        same = re.compile(rf"(?<![\d.]){re.escape(hit.rstrip('%％'))}(?!\d)")
+        holds = [f"{{{c}}}" for c, f in seen.figures.items() if same.search(f["value"])]
+        out.append(f"「{hit}」" + (f"（在 {'、'.join(holds[:3])} 里）" if holds else ""))
+    return "、".join(out[:8])
+
+
 def problems(text, seen, rules):
     """Everything wrong with a sentence the model wrote, for the model to put right."""
     words, out = rules["words"], []
@@ -211,17 +295,28 @@ def problems(text, seen, rules):
     if unknown:
         out.append(f"没有这些编号：{'、'.join(unknown)}。")
     said = MARK.sub("", text)
-    plain = said
-    for phrase in words["plain"]:
-        plain = plain.replace(phrase, "")
-    number = _found([r"[\d０-９]+[.,%％\d０-９]*", *words["figures"]], plain)
-    if number:
-        out.append(f"不能自己写数：「{number}」。请改成编号，或者不写。")
+    typed = _typed(said, seen, words)
+    if typed:
+        out.append(f"不能自己写数：{typed}。请改成编号，或者不写。")
+    other = [b for pair in BUTTON.findall(said) for b in pair if b and b not in seen.buttons]
+    if other:
+        out.append(f"没有「{other[0]}」这个按钮。")
+    for hit in MARK.finditer(text):             # "before: 820", when 820 is the figure of now
+        code, lead = hit.group(1), text[:hit.start()]
+        label = seen.figures.get(code, {}).get("label")
+        if label and not label.startswith("之前") and re.search(
+                rf"之前的?(?:{re.escape(label)})?$", lead):
+            out.append(f"{{{code}}} 是现在的数，不是之前的。")
     for key, why in (("links", "不能写网址"), ("acted", "你什么都没有做，也做不了"),
-                     ("promises", "不能保证结果")):
+                     ("sends", "程序不会发送、发布或者修改任何东西，也没有这样的按钮"),
+                     ("alone", "点按钮以后，AI 也可以写"), ("promises", "不能保证结果")):
         hit = _found(words[key], said)
         if hit:
             out.append(f"{why}：「{hit}」。")
+    if any(f["label"] in words["limits"] for f in seen.figures.values()):
+        hit = _found(words["over"], said)
+        if hit:
+            out.append(f"上限已经留出了卖家想要的利润，超过它不一定亏，不能说「{hit}」。")
     if any(r["count"] or r["notes"] or not r["found"] for r in seen.reports):
         hit = _found(words["fine"], said)
         if hit:
@@ -233,20 +328,78 @@ def problems(text, seen, rules):
     return _once(out)
 
 
+def _names(items):
+    """What each thing is called. Of those with one name, each also says what sets it apart:
+    its shop, its order."""
+    out = []
+    for item in items:
+        twins = [i["where"].split(" · ") for i in items if i is not item and i["name"] == item["name"]]
+        apart = next((w for w in item["where"].split(" · ") if not any(w in t for t in twins)), "")
+        out.append(f"{item['name']}（{apart}）" if twins and apart else item["name"])
+    return out
+
+
+def _shared(a, b):
+    """How many letters at the end of `a` are also the start of `b`."""
+    return next((n for n in range(min(len(a), len(b)), 0, -1) if a.endswith(b[:n])), 0)
+
+
+def _follows(lead, label):
+    """Whether `lead` ends with the label, in the model's own way of saying it: "每单最多能花"
+    for 每单最多花. Every letter of the label has to be there: input tax is not output tax."""
+    near = iter(lead[-len(label) - 2:])
+    return lead[-1:] == label[-1:] and all(letter in near for letter in label)
+
+
+def _printed(figure, before, after, last):
+    """A figure with its label, or with as much of it as the words around it do not say yet."""
+    label, value, lead = figure["label"], figure["value"], before.rstrip()
+    if not label:                               # "退税：最近上传 …" after "退税数据最近上传于"
+        head, colon, rest = value.partition("：")
+        said = _shared(lead.rstrip("于"), rest)
+        if figure["of"] or not colon or not (head in lead[-20:] or said > 1):
+            return value
+        return rest[said:].lstrip() + ("" if head in lead[-20:] else f"（{head}）")
+    if last == label and re.fullmatch(r"\s*[和、，及与]\s*", before):        # "分别是 A 和 B"
+        return value
+    if label in after[:len(label) + 1] or any(
+            _follows(x, label) for x in (lead.rstrip("：:是为"), LINK.sub("", lead))):
+        return value
+    said = _shared(lead, label)
+    if said > 1:
+        return f"{label[said:]} {value}"
+    same = next((n for n in range(len(label) - 2, 1, -1) if lead.endswith(label[-n:])), 0)
+    return f"（{label[:-same].rstrip('的')}）{value}" if same else f"{label} {value}"
+
+
 def parts(text, seen):
     """The sentence in pieces [kind, words], with every number it named printed by Python."""
-    out, at = [], 0
+    out, at, last = [], 0, ""
     for hit in MARK.finditer(text):
-        before, code = text[at:hit.start()], hit.group(1)
+        before, after, code = text[at:hit.start()], text[hit.end():], hit.group(1)
+        at = hit.end()
         if before:
             out.append([TEXT, before])
         if code in seen.items:
-            out.append([NAME, seen.items[code][1]["name"]])
-        else:
-            f = seen.figures[code]
-            named = before.rstrip(" ：:是为").endswith(f["label"])
-            out.append([FIGURE, f["value"] if named else f"{f['label']} {f['value']}"])
-        at = hit.end()
+            report, item = seen.items[code]
+            name = next((n for i, n in zip(report["items"], _names(report["items"])) if i is item),
+                        item["name"])
+            apart = name[len(item["name"]) + 1:-1]
+            if apart and apart in before[-len(apart) - 4:] + "\n" + after[:len(apart) + 4]:
+                name = item["name"]                                 # the sentence says it itself
+            again = _shared(name, after)
+            at += again if again > 1 else 0
+            out.append([NAME, name])
+            continue
+        f = seen.figures[code]
+        said = _printed(f, before, after, last)
+        last = f["label"]
+        again = _shared(said, after.lstrip())                       # "64 次" and then "次点击"
+        if again:
+            at += len(after) - len(after.lstrip()) + again
+        elif code[0] in "RH" and STOPS.match(after):
+            said = said[:-1]                                        # its own full stop
+        out.append([FIGURE if f["label"] else QUOTE, said])
     if text[at:]:
         out.append([TEXT, text[at:]])
     return out
@@ -283,6 +436,7 @@ def answer(llm, name, question, look, rules, **more):
 def _answer(llm, name, question, look, rules, late, *, history=(), products=(),
             doing=lambda topic: None):
     limits, system, seen = rules["rules"], _system(rules), Seen()
+    seen.question = question
     said, asked, tried = [], set(), False
     for _ in range(limits["calls"]):
         try:
@@ -342,11 +496,17 @@ def _answer(llm, name, question, look, rules, late, *, history=(), products=(),
     raise WriterError("模型没有选出要看的数据。请换一种说法，或者点一个现成的问题。")
 
 
+def listed(result):
+    """[name, what the page calls it] of the things under an answer, as the seller sees them."""
+    return [[item["name"], called] for t in result["topics"]
+            for item, called in zip(t["items"], _names(t["items"]))]
+
+
 def plain(result):
     """What was answered, as one line the model reads when the seller asks on."""
     said = "".join(words for _kind, words in result.get("said") or [])
     read = "、".join(dict.fromkeys(r["label"] for r in result.get("read") or []))
-    names = [item["name"] for t in result["topics"] for item in t["items"]]
+    names = [name for t in result["topics"] for name in _names(t["items"])]
     heads = [t["headline"] for t in result["topics"]]
     return " ".join(filter(None, [f"（读入了：{read}）" if read else "", said or " ".join(heads),
-                                  f"（列出了：{'、'.join(names)}）" if names else ""]))
+                                  f"（下面依次列出了：{'、'.join(names)}）" if names else ""]))

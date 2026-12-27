@@ -51,6 +51,11 @@ def validate_pack():
         acq_costs.need(p, PACK, ("label", "uses", "refused", "limit", "found", "regions"))
         if name not in config.PROVIDERS:
             raise PackError(f"{PACK}.yaml: {name} is not a provider of config.PROVIDERS")
+        for one in p.get("refusals", []):
+            acq_costs.need(one, PACK, ("says", "tell"))
+            if not all(url.startswith("https://") and f"「{label}」" in one["tell"]
+                       for label, url in one.get("link", {}).items()):
+                raise PackError(f"{PACK}.yaml: {name}: a refusal has a wrong link")
         for region in p["regions"].values():
             acq_costs.need(region, PACK, ("label", "base", "check", "get"))
             if not all(url.startswith("https://") for url in
@@ -58,6 +63,12 @@ def validate_pack():
                 raise PackError(f"{PACK}.yaml: {name}: addresses must start with https://")
             if urlsplit(region["base"]).netloc != urlsplit(region["check"]).netloc:
                 raise PackError(f"{PACK}.yaml: {name}: a key is tested where it is used")
+
+
+def pages():
+    """{label: address} of the providers' own pages that a refusal names."""
+    return {label: url for p in pack()["providers"].values() for one in p.get("refusals", [])
+            for label, url in one.get("link", {}).items()}
 
 
 def _provider(name):

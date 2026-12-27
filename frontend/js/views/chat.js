@@ -45,10 +45,12 @@ const me = () => (state.account ? state.account.email : null);
 
 const link = (l) => `<a class="acq-link" href="${esc(l.href)}" data-nav>${esc(l.label)}</a>`;
 
-// A sentence of the app that names one of its pages in 「」 gets a link to it.
-let names = {};
+// A sentence of the app that names one of its pages in 「」, or one of the provider's of the key,
+// gets a link to it.
+let names = {}, outside = {};
 const linked = (text) => esc(text).replace(/「([^」]+)」/g, (all, name) => (Object.hasOwn(names, name)
-  ? `「<a href="${esc(names[name])}" data-nav>${name}</a>」` : all));
+  ? `「<a href="${esc(names[name])}" data-nav>${name}</a>」` : Object.hasOwn(outside, name)
+    ? `「<a href="${esc(outside[name])}" target="_blank" rel="noopener">${name}</a>」` : all));
 
 // ---------------------------------------------------------------------------
 // The work behind a button: kind -> the card, as {el, refresh}. Those with a product of their own
@@ -112,9 +114,9 @@ function itemHTML(item, answered) {
 
 function saidHTML(answer) {
   const words = (answer.said || []).map(([kind, text]) =>
-    (kind === "text" ? esc(text) : `<b>${esc(text)}</b>`)).join("");
+    (kind === "name" || kind === "figure" ? `<b>${esc(text)}</b>` : esc(text))).join("");
   return `${words ? `<p class="chat-ai"><span class="td-badge">AI 说明</span> ${words}</p>` : ""}
-    ${answer.note ? `<p class="acq-why">${esc(answer.note)}</p>` : ""}`;
+    ${answer.note ? `<p class="acq-why">${linked(answer.note)}</p>` : ""}`;
 }
 
 function topicHTML(topic, answered, under) {
@@ -155,7 +157,7 @@ function turnHTML(turn, chat) {
   const body = turn.state === "writing"
     ? `<p class="chat-wait"><span class="spinner" aria-hidden="true"></span>${turn.doing ? `正在看「${esc(turn.doing)}」…` : "正在想…"}</p>`
     : turn.answer ? answerHTML(turn.answer, chat.answered, chat.today)
-      : `<p class="form-error">${esc(turn.error || "没有答完，请再问一次。")}</p>`;
+      : `<p class="form-error">${linked(turn.error || "没有答完，请再问一次。")}</p>`;
   const cost = turn.cost ? `<p class="muted acq-id">这次提问约 ${esc(turn.cost < 0.01 ? "不到 ¥0.01" : cny(turn.cost))}，按目录价估算，由你的密钥支付。</p>` : "";
   const pdf = turn.answer && turn.answer.topics.length
     ? `<p class="acq-id"><a class="acq-link" href="/api/chat/${esc(chat.id)}/pdf?turn=${esc(turn.id)}" download>存成 PDF</a></p>` : "";
@@ -393,7 +395,7 @@ export async function mount(el, ctx) {
       return;
     }
     if (!page.isConnected) return;
-    names = home.names;
+    ({ names, outside } = home);
     const both = [boxHTML(home), readyHTML(home)];     // without a key the box waits
     part("ask").innerHTML = (home.key.ready ? both : both.reverse()).join("");
     if (unsent.who === me()) text().value = unsent.text;

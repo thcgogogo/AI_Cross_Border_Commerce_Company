@@ -239,6 +239,7 @@ your local `data/`.
 | `401` invalid key | An old key/redirect in your shell can shadow `.env`: `unset ANTHROPIC_API_KEY`. No quotes/spaces around the key. |
 | Run needs `DEEPSEEK_API_KEY` | You set `TEAM_MODEL_PRESET=domestic` (China mode) but no DeepSeek key — add `DEEPSEEK_API_KEY` to `.env`. In this mode no Anthropic key is needed. |
 | Kimi/Qwen `401` "invalid authentication" | The key env-var name must match `PROVIDERS[...]["env_key"]` (Qwen reads `DASHSCOPE_API_KEY`), and a mainland-console key needs the `*_BASE_URL` override to its `.cn` endpoint (see above). |
+| 聊天 says 免费额度用完了 | Alibaba's free allowance for that model is used up and "stop when it is used up" is on. Turn that switch off for the model in Alibaba's console (the message links to it), or set `CHAT_MODEL` to another Qwen model. |
 | MiniMax `402 insufficient_balance` | Mainland API billing requires **实名认证** (real-name verification) on the MiniMax console — not just a top-up. |
 | Sign-up says it is closed | The owner account already exists. Add the email to `SIGNUP_ALLOWED_EMAILS` in `.env` and restart. |
 | Forgot a password | On the server: `python scripts/reset_password.py you@example.com` |

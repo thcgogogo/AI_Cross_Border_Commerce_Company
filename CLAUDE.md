@@ -429,14 +429,19 @@ clip of a seller has been tried, and no silent video has been uploaded to Amazon
 `/chat` (`views/chat.js`, `/api/chat*`) answers eleven topics: today, ads, buyers, creators, costs, and
 those with work behind them: titles, pictures, videos, messages, finance, ideas. It is not Fusion and shares no table
 with it. `chat_facts.py` is pure reading: `look(company_id, topic, about)` asks the engines of the pages and puts their answer into one shape (headline, items, figures written out
-as text, notes for what is missing or old, basis); it never judges anything itself. A **ready-made
+as text, notes for what is missing or old, basis); it never judges anything itself. A name that is not there
+gives the closest one in Latin letters (`_closest`: one or two slips, the same digits) and says so. "The first one" is
+resolved by Python from the list under the last answer (`_pointed`). A **ready-made
 question** is that report as it is: no model, no key. A **typed one** goes to `chat_agent.py`: at most 4
 calls and 2 looks within one deadline of 90 seconds, each reply one JSON object (`look` / `answer` / `ask` /
 `open` a page / `cannot`). It has its own small loop because the provider's tool loop ignores a deadline
 and loses the cost of a failed run. The model sees numbered things and figures and writes `{F3}`; Python
-prints the figure. `problems` refuses its own numbers (digits or words), a figure beside the wrong name, a
-verdict, trend or profit turned round, links, promises, "I have done it", and "all is well" while something
-waits or a note says data is missing. One repair, then its words are dropped and the page says so; what was
+prints the figure, without its label where the sentence says it already (`_printed`); `{R1}` / `{H1}` print the app's own
+reason and advice word for word. `problems` refuses its own numbers (digits or words; an order number the seller typed
+may be repeated), a figure beside the wrong name, a
+verdict, trend or profit turned round, links, promises, "I have done it", "all is well" while something
+waits or a note says data is missing, profit or loss of "the others", "the most urgent" of anything but the first item,
+a button that was not shown (what each opens is `buttons` in `chat.yaml`) and that the app sends anything. One repair, then its words are dropped and the page says so; what was
 looked up is always shown. The app's conclusion stands on top, the model's words under it as AI 说明. It can only
 look: 已做 / 不做 / 稍后 are the seller's clicks on `/api/acquisition/actions`, finance items link to 今日.
 **Files** dropped into the chat go to `chat_files.py` (`POST /api/chat/files`), which needs no model and no key.
@@ -469,7 +474,10 @@ Model: `config.chat_model()` (`CHAT_MODEL`, default `qwen-plus`), only on the ac
 keeps one `acq_drafts` row of kind `chat` per question (`product_id` = ID of the chat = its first row;
 `edited_body` says what is being looked at while a model works); reports keep the figures of their day, the
 seller's answers are read fresh. The `Run` is titled 聊天提问, never the question. Rules and word lists are in
-`chat.yaml`, all ours; no real question or model has been tried yet.
+`chat.yaml`, all ours. Forty questions of our own were put to one real model (`qwen4-max`, a made-up shop) on 2026-12-27
+and the faults corrected; `qwen-plus` and a seller's own questions have not been tried. When Alibaba refuses a call,
+`acq_writer._refusal` says why in plain Chinese for every feature that writes (`refusals` in `model_keys.yaml`, each
+code with its source); its links go to the page as `outside`, never into `names`, which holds pages of the app only.
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;

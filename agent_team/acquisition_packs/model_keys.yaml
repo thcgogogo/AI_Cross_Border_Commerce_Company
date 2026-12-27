@@ -23,6 +23,33 @@ providers:
     limit: [可以只给这一个密钥设月度预算，用完就停, "https://help.aliyun.com/zh/model-studio/budget-management"]
     # https://help.aliyun.com/zh/model-studio/list-models
     found: [output, models]
+    # What it means when Alibaba refuses a call, for the seller. The first one whose `says` is in
+    # the error counts. A page of `link` is named in 「」 in `tell`.
+    # Codes: https://help.aliyun.com/zh/model-studio/error-code (read on 2026-12-27). "Free quota
+    # exhausted" is not on that page; it is what a real call got on that day.
+    refusals:
+      # The switch, the half hour and the top-up: https://help.aliyun.com/zh/model-studio/new-free-quota
+      - says: [FreeTierOnly, free quota exhausted, free tier of the model has been exhausted]
+        tell: 这个模型的免费额度用完了，你的阿里云账号又开着“免费额度用完即停”，所以这次没有回答，也没有收费。要继续用，请到阿里云后台的「免费额度」页面，关掉这个模型的开关，大约半小时后生效，以后按用量收费。账号里没有钱时，还要先「充值」。
+        link: {免费额度: "https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota",
+               充值: "https://billing-cost.console.aliyun.com/fortune/fund-management/recharge"}
+      - says: [free allocated quota exceeded]
+        tell: 这个模型的免费额度用完了，而且它不能付费使用。请换一个模型。
+      - says: [Arrearage, BillOverdue, account is in good standing]
+        tell: 你的阿里云账号可能欠费了。请到阿里云后台「充值」，到账后再试。
+        link: {充值: "https://billing-cost.console.aliyun.com/fortune/fund-management/recharge"}
+      - says: [BudgetLimitExceeded]
+        tell: 你在阿里云给密钥设的预算用完了，所以它停了。要继续用，请到阿里云后台调高预算。
+      - says: [InvalidApiKey, invalid_api_key, Incorrect API key, Invalid API-key]
+        tell: 阿里云不认这个密钥，它可能已经删除，或者换过了。请到「设置」重新填写。
+      - says: [ModelNotFound, model_not_found]
+        tell: 你的阿里云账号里没有这个模型，或者密钥所在的地区不提供它。
+      - says: [Model.AccessDenied, AccessDenied, access_denied, access denied]
+        tell: 这个密钥没有使用这个模型的权限。请到阿里云后台，把密钥的权限改成“全部”，或者新建一个密钥。
+      - says: [DataInspectionFailed, data_inspection_failed]
+        tell: 阿里云的内容审查没有通过。请换一种说法再试。
+      - says: [Throttling, limit_requests, limit_burst_rate, insufficient_quota, Too many]
+        tell: 阿里云现在请求太多，暂时不回答。请等一两分钟再试。
     regions:
       cn:
         label: 中国内地（北京）
