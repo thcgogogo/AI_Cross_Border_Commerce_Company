@@ -379,7 +379,7 @@ def test_a_listing_is_written_with_the_accounts_own_key(client, writing, monkeyp
     monkeypatch.setenv("DASHSCOPE_API_KEY", "server-key-111111")
     assert client.get(URL).get_json()["writer"]["own"] is False
     _put(client, region=region)
-    assert client.get(URL).get_json()["writer"] == {"label": "Qwen 3.7 Max", "own": True}
+    assert client.get(URL).get_json()["writer"] == {"label": "Qwen4 Max", "own": True}
     _write(client)
     page = client.get(PAGE_URL).get_json()
     assert page["state"] == "draft" and not page["error"]

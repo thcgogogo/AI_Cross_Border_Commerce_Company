@@ -76,7 +76,8 @@ def _read(header, *rows):
 # ---- the new ad reports ---------------------------------------------------------
 @pytest.mark.parametrize("dates", [
     f"{_day(SETTLED)} - {_day(END)}", f"{SETTLED} - {END}", f"{_day(SETTLED)} – {_day(END)}",
-    "Jan 2026 - May 2026", "May 2026"])
+    "Jan 2026 - May 2026", "May 2026"],
+    ids=["range-in-words", "range-in-digits", "range-with-a-long-dash", "months", "one-month"])
 def test_a_term_report_without_days_says_how_to_get_them(dates):
     with pytest.raises(ProductError) as e:
         _read(TERMS, _term(_one_day(SETTLED)), _term(dates, "mat"))

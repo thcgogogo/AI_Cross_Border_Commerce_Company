@@ -21,8 +21,8 @@ import { openLoginModal, openSignupModal, signupLabel, signupOpen } from "./auth
 
 // Preset councils (filtered to whatever the server actually has keys for, so the
 // first run always works regardless of which providers are configured).
-const QUALITY = ["claude-opus-4-7", "gpt-5.1", "gemini-2.5-pro", "deepseek-v4-pro", "qwen-max"];
-const BUDGET = ["deepseek-v4-flash", "qwen-plus", "gemini-2.5-flash", "gpt-5-mini", "claude-haiku-4-5"];
+const QUALITY = ["claude-opus-4-7", "gpt-5.1", "gemini-2.5-pro", "deepseek-v4-pro", "qwen4-max"];
+const BUDGET = ["deepseek-v4-flash", "qwen3.7-plus", "gemini-2.5-flash", "gpt-5-mini", "claude-haiku-4-5"];
 // Models per turn (FUSION_MODEL_CAP), read from the server. Falls back to 5.
 const maxModels = () => state.fusionModelCap || 5;
 
@@ -640,7 +640,7 @@ function attachChipsHTML() {
   const needsVision = pendingAttachments.some((a) => a.kind === "image")
     && !selected.some((id) => (fusionModelById(id) || {}).vision);
   const hint = needsVision
-    ? `<div class="fusion-attach-hint">⚠ 已添加图片，请在“自定义模型”中加入支持视觉的模型（如 Qwen VL Max）。</div>`
+    ? `<div class="fusion-attach-hint">⚠ 已添加图片，请在“自定义模型”中加入支持视觉的模型（如 Qwen4 Max）。</div>`
     : "";
   return `<div class="fusion-attach-chips">${chips}</div>${hint}`;
 }

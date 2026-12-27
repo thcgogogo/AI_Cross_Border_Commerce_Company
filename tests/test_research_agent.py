@@ -66,7 +66,7 @@ def test_domestic_preset_routes_research_to_a_search_capable_model(monkeypatch):
     # DeepSeek (the domestic default) can't search, so the researcher must NOT clamp to it.
     assert config.model_supports_web_search(config.DOMESTIC_MODEL) is False
     model = config.effective_model("research_agent")
-    assert model == config.domestic_web_search_model() == "qwen-plus"
+    assert model == config.domestic_web_search_model() == "qwen3.7-plus"
     assert model != config.DOMESTIC_MODEL
     assert config.model_supports_web_search(model) is True
     # No regression: a normal agent still clamps to the domestic model under the preset.
@@ -127,7 +127,7 @@ def test_tool_loop_also_forwards_web_search_to_non_anthropic(monkeypatch):
 # --- the domestic search-model override can't silently disable search ------------
 def test_domestic_web_search_model_default(monkeypatch):
     monkeypatch.delenv("DOMESTIC_WEB_SEARCH_MODEL", raising=False)
-    assert config.domestic_web_search_model() == "qwen-plus"
+    assert config.domestic_web_search_model() == "qwen3.7-plus"
 
 
 def test_domestic_web_search_model_honors_valid_override(monkeypatch):
@@ -140,7 +140,7 @@ def test_domestic_web_search_model_rejects_non_searching_override(monkeypatch):
     # A misconfigured override (a model that can't search) must NOT disable the guarantee.
     monkeypatch.setenv("DOMESTIC_WEB_SEARCH_MODEL", "deepseek-v4-flash")
     assert config.model_supports_web_search("deepseek-v4-flash") is False
-    assert config.domestic_web_search_model() == "qwen-plus"  # falls back to a real searcher
+    assert config.domestic_web_search_model() == "qwen3.7-plus"  # falls back to a real searcher
 
 
 # --- 4. freshness: agents are anchored to today's real date ----------------------

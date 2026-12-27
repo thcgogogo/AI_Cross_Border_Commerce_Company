@@ -33,10 +33,10 @@ DOMESTIC_MODEL = "deepseek-v4-flash"
 
 # DeepSeek can't reach the live web, so an agent whose JOB is internet research must
 # not be clamped to DOMESTIC_MODEL under the domestic preset — it would silently stop
-# searching. Qwen Plus is the value pick that CAN search (DashScope enable_search, a
+# searching. Qwen 3.7 Plus is the value pick that CAN search (DashScope enable_search, a
 # funded mainland endpoint). effective_model() routes requires_web_search agents here
 # when the domestic model can't search. Override with DOMESTIC_WEB_SEARCH_MODEL.
-DOMESTIC_WEB_SEARCH_MODEL = "qwen-plus"
+DOMESTIC_WEB_SEARCH_MODEL = "qwen3.7-plus"
 
 # Which models support "adaptive thinking" + the "effort" dial.
 # The LLM wrapper uses this so switching a worker to HAIKU never crashes. These are
@@ -625,15 +625,12 @@ MODEL_CHOICES = [
      "blurb": "DeepSeek's most capable model — for hard reasoning, coding, and agent workflows."},
 
     # ---- Alibaba Qwen ----
-    # The first one is used where a model is picked by its provider's key: by the writers, on an
-    # account's own key. Alibaba still has a price for it, but no longer lists it. Names, prices (¥ per
-    # million tokens in Beijing, at USD_TO_CNY; not those of qwen-plus and qwen-vl-max, which are older)
-    # and the days models are switched off (`retires`) were read on 2026-12-27:
+    # The first one is used where a model is picked by its provider's key: by the writers on an account's
+    # own key, and by the workflows. `listed: False` is a model that Alibaba no longer lists: Fusion does
+    # not offer it, and it stays here for the names and costs of older chats and runs. `retires` is the day
+    # it is switched off; nothing reads it. Names, dates and prices (¥ per million tokens in Beijing, at
+    # USD_TO_CNY; not those of qwen-plus and qwen-vl-max, which are older) were read on 2026-12-27:
     # https://help.aliyun.com/zh/model-studio/models , /model-pricing , /model-depreciation
-    {"id": "qwen3.7-max", "label": "Qwen 3.7 Max", "provider": "qwen", "tier": "Flagship",
-     "input_per_mtok": 1.667, "output_per_mtok": 5.00, "context": "1M tokens", "approx": True,
-     "blurb": "Alibaba's flagship before Qwen4 — top-tier Chinese writing, long context, "
-              "and strong instruction-following."},
     {"id": "qwen4-max", "label": "Qwen4 Max", "provider": "qwen", "tier": "Flagship",
      "input_per_mtok": 1.389, "output_per_mtok": 4.167, "context": "1M tokens", "approx": True,
      "blurb": "Alibaba's current flagship (¥10 in, ¥30 out). Reads images too."},
@@ -643,16 +640,21 @@ MODEL_CHOICES = [
     {"id": "qwen3.8-flash", "label": "Qwen 3.8 Flash", "provider": "qwen", "tier": "Fast",
      "input_per_mtok": 0.111, "output_per_mtok": 0.375, "context": "1M tokens", "approx": True,
      "blurb": "Alibaba's current fast, low-cost model (¥0.8 in, ¥2.7 out)."},
+    {"id": "qwen3.7-max", "label": "Qwen 3.7 Max", "provider": "qwen", "tier": "Flagship",
+     "listed": False,
+     "input_per_mtok": 1.667, "output_per_mtok": 5.00, "context": "1M tokens", "approx": True,
+     "blurb": "Alibaba's flagship before Qwen4 — top-tier Chinese writing, long context, "
+              "and strong instruction-following."},
     {"id": "qwen-max", "label": "Qwen Max", "provider": "qwen", "tier": "Flagship",
-     "retires": "2027-03-01",
+     "listed": False, "retires": "2027-03-01",
      "input_per_mtok": 0.333, "output_per_mtok": 1.333, "context": "32K tokens", "approx": True,
      "blurb": "An older Qwen flagship."},
     {"id": "qwen-plus", "label": "Qwen Plus", "provider": "qwen", "tier": "Balanced",
-     "retires": "2027-03-01",
+     "listed": False, "retires": "2027-03-01",
      "input_per_mtok": 0.40, "output_per_mtok": 1.20, "context": "131K tokens", "approx": True,
      "blurb": "An older balanced Qwen."},
     {"id": "qwen-vl-max", "label": "Qwen VL Max", "provider": "qwen", "tier": "Vision",
-     "retires": "2026-10-10",
+     "listed": False, "retires": "2026-10-10",
      "input_per_mtok": 0.41, "output_per_mtok": 1.24, "context": "32K tokens", "approx": True,
      "blurb": "An older Qwen for images. Qwen4 Max and Qwen 3.7 Plus read them now."},
 
@@ -1149,7 +1151,7 @@ def domestic_web_search_model():
     internet (requires_web_search), used when DOMESTIC_MODEL itself can't search.
     DOMESTIC_WEB_SEARCH_MODEL env wins — but ONLY if it actually supports web search,
     so a misconfigured value (e.g. a non-searching model) can't silently disable the
-    very capability this exists to guarantee; otherwise the qwen-plus default."""
+    very capability this exists to guarantee; otherwise DOMESTIC_WEB_SEARCH_MODEL above."""
     override = _env("DOMESTIC_WEB_SEARCH_MODEL")
     if override and model_supports_web_search(override):
         return override
