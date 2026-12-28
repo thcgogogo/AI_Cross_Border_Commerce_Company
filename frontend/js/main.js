@@ -156,7 +156,7 @@ async function render() {
   if (!matched) {
     el.innerHTML = `<div class="page page-narrow">
       <div class="empty" style="margin-top:40px;">
-        <div class="empty-icon">🧭</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">页面不存在</div>
         <p class="empty-lead">这个地址没有对应的页面。</p>
         <button type="button" class="run-btn" id="nfHome">回到首页</button>
@@ -184,24 +184,24 @@ async function render() {
   if (seq === renderSeq) cleanup = done; else done();
 }
 
-const GATE_CHAT = ["💬", "问问你的店铺",
+const GATE_CHAT = ["问问你的店铺",
   `一个输入框，管一家店。用一句话问，或者把平台报告拖进来，就会得到一份简短的报告：先做什么、为什么、依据是什么。
         数和判断都由程序算好，不会替你改店铺里的任何东西。`];
-const GATE_REPORTS = ["🤖", "AI 经营分析团队",
+const GATE_REPORTS = ["AI 经营分析团队",
   `一支 AI 团队替你把杂乱的 Excel 变成每周一早上自动送达的、每个数字可溯源的经营周报。
         登录后即可生成报告、导入历史数据、设置定时送达。`];
 
-function mountGate(el, [icon, title, lead]) {
+function mountGate(el, [title, lead]) {
   el.innerHTML = `<div class="page page-narrow">
     <div class="agents-gate">
-      <div class="empty-icon">${icon}</div>
+      <div class="empty-icon" aria-hidden="true"></div>
       <h1>${title}</h1>
       <p class="empty-lead">${lead}</p>
       <div class="agents-gate-actions">
         ${auth.signupOpen() ? `<button type="button" class="run-btn" id="agentsSignup">${esc(auth.signupLabel())}</button>` : ""}
         <button type="button" class="${auth.signupOpen() ? "btn-ghost" : "run-btn"}" id="agentsLogin">登录</button>
       </div>
-      <p class="muted" style="margin-top:18px">登录后也可以使用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>
+      <p class="muted" style="margin-top:26px">登录后也可以使用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>
     </div>
   </div>`;
   const s = $("agentsSignup"); if (s) s.addEventListener("click", () => auth.openSignupModal());
@@ -218,7 +218,7 @@ function applyMeta() {
   const tagline = (state.meta && state.meta.product_tagline) || "";
   document.title = tagline ? `${name} · ${tagline}` : name;
   $("brandName").textContent = name;
-  $("brandMark").textContent = name.charAt(0) || "报";
+  if (name !== "Tangent AI") $("brandMark").textContent = name.charAt(0);   // the drawn mark is Tangent's own
 }
 
 // The name leads home. On a phone the account area is in the sheet behind ☰; a visitor needs none.

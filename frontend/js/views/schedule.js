@@ -77,7 +77,7 @@ async function renderEditors(body, ctx) {
 
   body.innerHTML = `
     <div class="card" id="schJobsCard">
-      <h3 class="card-title"><span aria-hidden="true">⏰</span> 定时任务</h3>
+      <h3 class="card-title">定时任务</h3>
       <div id="schJobs">${skeleton({ lines: 2 })}</div>
       <h3 class="card-title" style="margin-top:20px;">新建定时任务</h3>
       <label class="field-label" for="schName">任务名称</label>
@@ -96,14 +96,14 @@ async function renderEditors(body, ctx) {
         <select id="schWeekday" class="ob-select">
           ${WEEKDAYS.map(([v, l]) => `<option value="${v}" ${v === "mon" ? "selected" : ""}>${l}</option>`).join("")}
         </select>
-        <input id="schTimeW" class="field-input" type="time" value="08:00">
+        <input id="schTimeW" aria-label="时间" class="field-input" type="time" value="08:00">
       </div>
       <div class="sch-grid" id="schFreqMonthly" hidden>
         <span class="sch-inline-label">每月</span>
         <select id="schMonthDay" class="ob-select">
           ${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">${i + 1} 日</option>`).join("")}
         </select>
-        <input id="schTimeM" class="field-input" type="time" value="08:00">
+        <input id="schTimeM" aria-label="时间" class="field-input" type="time" value="08:00">
       </div>
       <div class="sch-grid" id="schFreqCron" hidden>
         <input id="schCron" class="field-input" type="text" placeholder="cron 表达式，例如 0 8 * * mon" style="min-width:240px;">
@@ -132,7 +132,7 @@ async function renderEditors(body, ctx) {
     </div>
 
     <div class="card">
-      <h3 class="card-title"><span aria-hidden="true">📮</span> 送达渠道</h3>
+      <h3 class="card-title">送达渠道</h3>
       <div class="chan-row">
         <div class="chan-head">
           <span class="chan-name">邮箱</span>
@@ -160,11 +160,11 @@ async function renderEditors(body, ctx) {
     </div>
 
     <div class="card">
-      <h3 class="card-title"><span aria-hidden="true">📂</span> 数据收件箱</h3>
+      <h3 class="card-title">数据收件箱</h3>
       <p class="muted" style="margin:4px 0 0;">下次报告将使用这些文件。</p>
       <ul class="file-list" id="inboxFiles"></ul>
       <div class="drop-zone" id="inboxDrop" tabindex="0" style="margin-top:12px;">
-        <div class="dz-icon">📥</div>
+        <div class="dz-icon" aria-hidden="true"></div>
         <div class="dz-title">拖拽文件到这里，或点击添加</div>
         <div class="dz-sub">Excel（.xlsx）或 CSV，单文件 ≤ 25MB</div>
         <input id="inboxFile" type="file" multiple accept=".csv,.xlsx,.xls" hidden>

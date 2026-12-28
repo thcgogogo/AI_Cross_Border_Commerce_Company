@@ -14,7 +14,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { state } from "../state.js";
-import { esc, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
+import { esc, glide, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 import { pollJobStatus } from "../poll.js";
 
 const fmtY = (n) => "¥" + Number(n || 0).toLocaleString("zh-CN",
@@ -204,7 +204,7 @@ async function mountDashboard(el, ctx, base) {
   }
   function toggleEditor(open) {
     $("cpEditor").hidden = !open;
-    if (open) { renderEditor(); $("cpEditor").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    if (open) { renderEditor(); $("cpEditor").scrollIntoView({ behavior: glide(), block: "center" }); }
   }
   const numv = (id) => { const v = ($(id).value || "").trim(); return v === "" ? null : Number(v); };
   function collect() {
@@ -314,7 +314,7 @@ async function mountDashboard(el, ctx, base) {
         const a = r.affordability || {};
         out.innerHTML = a.affordable
           ? `<span class="chip">可承受 ✓</span> 之后最低余额 ${fmtY(a.min_balance_after)}（不低于缓冲 ${fmtY(a.buffer)}）。`
-          : `<span class="chip">有风险 ⚠️</span> 将有 ${a.weeks_below_buffer} 周低于缓冲，最早 ${esc(a.first_breach_date || "")}；之后最低余额 ${fmtY(a.min_balance_after)}。`;
+          : `<span class="chip">有风险</span> 将有 ${a.weeks_below_buffer} 周低于缓冲，最早 ${esc(a.first_breach_date || "")}；之后最低余额 ${fmtY(a.min_balance_after)}。`;
       } catch (e) { out.textContent = (e.data && e.data.error) || e.message; }
     });
 
@@ -348,7 +348,7 @@ async function mountResult(el, ctx, runId, base) {
   let r;
   try { r = await api.getCashResult(runId); } catch (e) {
     el.innerHTML = `<div class="page page-narrow"><div class="empty">
-        <div class="empty-icon">💰</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">现金位置 #${esc(runId)}</div>
         <p class="empty-lead">${esc((e.data && e.data.error) || e.message)}</p>
         <button type="button" class="ghost-btn" id="cpBack">返回</button>
@@ -406,7 +406,7 @@ async function mountResult(el, ctx, runId, base) {
       <p class="muted">「流入」为已承诺/在途的回款与退税（确定性）；销售预测驱动的远期区间为后续版本提供。</p>
     </div>
     <div class="report-actions">
-      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">⬇ 下载 PDF</a>` : ""}
+      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">下载 PDF</a>` : ""}
     </div>
   </div>`;
 }

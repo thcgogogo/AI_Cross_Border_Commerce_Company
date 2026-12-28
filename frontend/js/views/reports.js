@@ -69,7 +69,7 @@ export async function mount(el, ctx) {
 
   if (!reports.length) {
     list.innerHTML = `<div class="empty">
-        <div class="empty-icon">🗂️</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">还没有报告</div>
         <p class="empty-lead">生成第一份报告，然后开启定时任务 — 每周一早上 8 点，经营周报会自动送到企业微信和邮箱，你什么都不用做。</p>
         <button type="button" class="run-btn" id="repNew">立即生成第一份报告</button>

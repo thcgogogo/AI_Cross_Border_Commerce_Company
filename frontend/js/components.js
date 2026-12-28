@@ -4,6 +4,9 @@
 // ===========================================================================
 import { state } from "./state.js";
 
+// "smooth" unless the seller asked their computer for less motion
+export const glide = () => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
 // ---- escapes / formatters ---------------------------------------------------
 export function esc(s) {
   return String(s == null ? "" : s)
@@ -66,7 +69,10 @@ export function renderMarkdown(md, opts = {}) {
       continue;
     }
     flushTable();
-    if (/^\s*#{1,6}\s+/.test(line)) {
+    if (/^\s*&gt;\s?/.test(line)) {                     // "> …" (escaped above)
+      closeList();
+      html += `<blockquote>${inline(line.replace(/^\s*&gt;\s?/, ""), opts)}</blockquote>`;
+    } else if (/^\s*#{1,6}\s+/.test(line)) {
       closeList();
       const level = line.match(/^\s*(#{1,6})/)[1].length;
       html += `<h${level}>${inline(line.replace(/^\s*#{1,6}\s+/, ""), opts)}</h${level}>`;
@@ -177,9 +183,8 @@ export function pageHead(title, lead, badge) {
 // A friendly “即将上线” block for pages whose full experience lands in a later
 // phase. `points` previews what the page will do; `cta` is {label, id} for an
 // optional action button the view wires itself.
-export function comingSoon({ icon = "🛠️", title, lead, points = [], cta = null }) {
+export function comingSoon({ title, lead, points = [], cta = null }) {
   return `<div class="empty">
-      <div class="empty-icon">${icon}</div>
       <div class="empty-title">${esc(title)}</div>
       <p class="empty-lead">${esc(lead)}</p>
       ${points.length ? `<ul class="empty-points">${points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}

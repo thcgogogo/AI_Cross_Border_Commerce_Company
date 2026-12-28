@@ -99,17 +99,17 @@ const basisHTML = (basis) => (basis.length > 1
 
 function itemHTML(item, answered) {
   const said = item.key ? answered[item.key] : item.answered;
-  return `<li class="acq-todo">
-      <div class="acq-todo-head"><span class="pill ${tone(item.verdict)}">${esc(item.verdict)}</span><b>${esc(item.name)}</b></div>
+  return `<li class="acq-todo chat-item"><span class="pill ${tone(item.verdict)}">${esc(item.verdict)}</span>
+      <div class="chat-item-text"><b>${esc(item.name)}</b>
       ${item.why ? `<p>${esc(item.why)}</p>` : ""}
-      ${item.how ? `<p><b>${esc(item.how)}</b></p>` : ""}
+      ${item.how ? `<p class="how">${esc(item.how)}</p>` : ""}
       ${item.hold ? `<p class="acq-why">${esc(item.hold)}</p>` : ""}
-      ${figuresHTML(item.figures)}
       ${item.where ? `<p class="muted acq-id">${esc(item.where)}</p>` : ""}
       ${said ? `<p class="muted">你的回答：${esc(said)}</p>`
     : item.key ? `<div class="acq-answers">${answers(item)}</div>`
       : item.link ? `<p>${link(item.link)}</p>` : ""}
-      ${item.work ? `<div class="chat-work-row">${workHTML(item.work)}</div>` : ""}</li>`;
+      ${item.work ? `<div class="chat-work-row">${workHTML(item.work)}</div>` : ""}</div>
+      ${figuresHTML(item.figures)}</li>`;
 }
 
 function saidHTML(answer) {
@@ -124,7 +124,7 @@ function topicHTML(topic, answered, under) {
       ${topic.items.length ? `<ol class="acq-todos">${topic.items.map((i) => itemHTML(i, answered)).join("")}</ol>` : ""}
       ${topic.notes.length ? `<ul class="acq-notes">${topic.notes.map((n) => `<li>${linked(n)}</li>`).join("")}</ul>` : ""}
       <div class="muted acq-id chat-foot">${basisHTML(topic.basis)}${
-  topic.more ? `还有 ${esc(topic.more)} 条没有列出。` : ""}${link(topic.link)}</div>
+  topic.more ? `还有 ${esc(topic.more)} 条没有列出。` : ""}<div class="chat-links">${link(topic.link)}</div></div>
       ${topic.work ? `<div class="chat-work-row">${workHTML(topic.work)}</div>` : ""}</div>`;
 }
 
@@ -158,29 +158,30 @@ function turnHTML(turn, chat) {
     ? `<p class="chat-wait"><span class="spinner" aria-hidden="true"></span>${turn.doing ? `正在看「${esc(turn.doing)}」…` : "正在想…"}</p>`
     : turn.answer ? answerHTML(turn.answer, chat.answered, chat.today)
       : `<p class="form-error">${linked(turn.error || "没有答完，请再问一次。")}</p>`;
-  const cost = turn.cost ? `<p class="muted acq-id">这次提问约 ${esc(turn.cost < 0.01 ? "不到 ¥0.01" : cny(turn.cost))}，按目录价估算，由你的密钥支付。</p>` : "";
+  const cost = turn.cost ? `<p class="chat-cost">这次提问约 ${esc(turn.cost < 0.01 ? "不到 ¥0.01" : cny(turn.cost))}，按目录价估算，由你的密钥支付。</p>` : "";
   const pdf = turn.answer && turn.answer.topics.length
-    ? `<p class="acq-id"><a class="acq-link" href="/api/chat/${esc(chat.id)}/pdf?turn=${esc(turn.id)}" download>存成 PDF</a></p>` : "";
+    ? `<p class="chat-links"><a class="acq-link" href="/api/chat/${esc(chat.id)}/pdf?turn=${esc(turn.id)}" download>存成 PDF</a></p>` : "";
   return `<article class="chat-turn" data-turn="${esc(turn.id)}"><p class="chat-q">${esc(turn.question)}</p>
-    <div class="card">${body}${cost}${pdf}</div></article>`;
+    ${body}${cost}${pdf}</article>`;
 }
 
 // ---------------------------------------------------------------------------
 // The box
 // ---------------------------------------------------------------------------
+const PLUS = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>`;
+
 function boxHTML(home) {
   const { ready, reason, local } = home.key;
   const note = !ready ? `${esc(reason)} <a href="/settings" data-nav>去填写密钥</a>`
     : local ? "由这台电脑上的模型回答，不会发到外面。"
       : "打字提问时，问题和回答它需要的店铺数据会发给阿里云（千问），费用由你的密钥支付。";
   return `<form class="chat-box" novalidate>
-      <textarea class="field-input" id="chatText" aria-label="你的问题" rows="2" maxlength="${esc(home.question_chars)}" ${ready ? "" : "disabled"}
+      <textarea id="chatText" aria-label="你的问题" rows="1" maxlength="${esc(home.question_chars)}" ${ready ? "" : "disabled"}
         placeholder="${ready ? "例如：哪些广告在浪费钱？" : "填好密钥以后，可以在这里打字提问"}"></textarea>
-      <button type="submit" class="run-btn" ${ready ? "" : "disabled"}>发送</button>
-      <p class="muted acq-id">${note}</p></form>
-    <div class="chat-upload"><button type="button" class="ghost-btn" data-pick>上传文件</button>
-      <input type="file" accept=".xlsx,.csv,.xls,.jpg,.jpeg,.png,.webp" multiple hidden>
-      <span class="muted acq-id">平台报告、成本表、对账要用的文件或者商品照片，也可以直接拖进来。由程序读，不用密钥，也不会发给 AI。</span></div>`;
+      <div class="chat-bar"><button type="button" class="chat-plus" data-pick>${PLUS}上传文件</button>
+        <button type="submit" class="run-btn" ${ready ? "" : "disabled"}>发送</button></div></form>
+    <input class="chat-file" type="file" accept=".xlsx,.csv,.xls,.jpg,.jpeg,.png,.webp" aria-label="上传文件" multiple hidden>
+    <p class="chat-note"><span class="chat-hint">平台报告、成本表、对账要用的文件或者商品照片，都可以直接拖进来。由程序读，不用密钥，也不会发给 AI。<br></span>${note}</p>`;
 }
 
 // The one thing a file does not say. The buttons are what the app thinks likely; the seller knows.
@@ -199,21 +200,21 @@ function questionHTML(q) {
     <p class="muted acq-id">文件还没有保存。 <button type="button" class="link-btn" data-cancel>不传了</button></p></section>`;
 }
 
-const readyHTML = (home) => `<div class="chat-ready"><p class="muted acq-id">现成的问题，不用密钥，也不会发送任何数据：</p>
-    ${[...new Set(home.questions.map((q) => q.group))].map((group) => `<div role="group" aria-label="${esc(group)}"><span class="muted acq-id">${esc(group)}</span>
+const readyHTML = (home) => `<div class="chat-ready"><p>现成的问题，不用密钥，也不会发送任何数据：</p>
+    ${[...new Set(home.questions.map((q) => q.group))].map((group) => `<div role="group" aria-label="${esc(group)}"><span>${esc(group)}</span><div>
       ${home.questions.filter((q) => q.group === group).map((q) =>
-    `<button type="button" class="ghost-btn" data-topic="${esc(q.topic)}">${esc(q.ask)}</button>`).join("")}</div>`).join("")}</div>`;
+    `<button type="button" class="ghost-btn" data-topic="${esc(q.topic)}">${esc(q.ask)}</button>`).join("")}</div></div>`).join("")}</div>`;
 
 // Beside the chat, or under it on a phone: the chats from before and the pages behind the reports.
 function sideHTML(home, chat) {
-  return `${home.chats.length ? `<h2 class="acq-h">以前的聊天</h2>
+  return `${chat ? `<a class="ghost-btn chat-new" href="/chat" data-nav>新的聊天</a>` : ""}${home.chats.length ? `<h2 class="acq-h">以前的聊天</h2>
       <ul class="chat-past">${home.chats.map((c) => `<li><a href="/chat/${esc(c.id)}" data-nav ${chat && c.id === chat.id ? 'aria-current="page"' : ""}>${esc(c.title)}</a>
-        <span class="muted acq-id">${esc(day(c.date))}</span>
-        <button type="button" class="link-btn acq-del" data-delete="${esc(c.id)}">删除</button></li>`).join("")}</ul>` : ""}
+        <span class="chat-day">${esc(day(c.date))}</span>
+        <button type="button" class="link-btn acq-del" data-delete="${esc(c.id)}" aria-label="删除聊天：${esc(c.title)}" title="删除">×</button></li>`).join("")}</ul>` : ""}
       <details class="chat-pages"><summary>全部页面</summary><ul>${home.pages.map(([href, label, what]) =>
-    `<li><a href="${esc(href)}" data-nav>${esc(label)}</a><span class="muted acq-id">${esc(what)}</span></li>`).join("")}${
+    `<li><a href="${esc(href)}" title="${esc(what)}" data-nav>${esc(label)}</a><span>${esc(what)}</span></li>`).join("")}${
     state.usage && state.usage.is_owner ? `<li lang="en"><a href="/owner" data-nav>Owner page</a>
-      <span class="muted acq-id">How every account uses the app. Only you can open it.</span></li>` : ""}</ul></details>
+      <span>How every account uses the app. Only you can open it.</span></li>` : ""}</ul></details>
       <p class="muted acq-id">店铺以外的问题，可以用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>`;
 }
 
@@ -245,25 +246,27 @@ export async function mount(el, ctx) {
 
   function lock() {
     const wait = busy || !!(chat && chat.writing);
-    page.querySelectorAll("[data-topic], .chat-box button, [data-act], [data-pick], .chat-ask button")
+    page.querySelectorAll("[data-topic], .chat-box button, [data-act], .chat-ask button")
       .forEach((b) => { if (!b.closest("[data-card]")) b.disabled = wait; });
-    if (!home.key.ready) page.querySelector(".chat-box button").disabled = true;
+    if (!home.key.ready) page.querySelector('.chat-box [type="submit"]').disabled = true;
   }
 
   // Draws everything but the box, so that typed text is never lost.
   function draw() {
+    page.classList.toggle("is-open", !!chat);          // the box then stays at the bottom
     part("head").innerHTML = chat
       ? `<div class="chat-top"><h1 class="page-h">聊天</h1><a class="ghost-btn" href="/chat" data-nav>新的聊天</a></div>`
       : pageHead("问问你的店铺", "用一句话问，或者把文件拖进来。数和判断都由程序算好，不会替你改店铺里的任何东西。");
     part("turns").innerHTML = chat ? chat.turns.map((t) => turnHTML(t, chat)).join("") : "";
-    part("rest").innerHTML = chat ? "" : `<section class="card chat-today">
+    part("rest").innerHTML = chat ? "" : `<section class="chat-today">
       ${answerHTML(home.opening, {}, home.opening.date)}</section>`;
     lock();
   }
 
-  // 全部页面 stays as the seller left it.
+  // 全部页面 stays as the seller left it; it starts open where it stands beside the chat.
   function drawSide() {
-    const open = !!side.querySelector("details[open]");
+    const list = side.querySelector("details");
+    const open = list ? list.open : window.matchMedia("(min-width: 1000px)").matches;   // beside the chat there is room
     side.innerHTML = sideHTML(home, chat);
     side.querySelector("details").open = open;
   }
@@ -446,7 +449,7 @@ export async function mount(el, ctx) {
     if (!button || button.disabled || !mine(e)) return;
     const asked = button.closest(".chat-ask");
     if ("pick" in button.dataset) {
-      page.querySelector('.chat-upload input').click();
+      page.querySelector(".chat-file").click();
     } else if (button.dataset.work) {
       openWork(JSON.parse(button.dataset.work));
     } else if ("close" in button.dataset) {

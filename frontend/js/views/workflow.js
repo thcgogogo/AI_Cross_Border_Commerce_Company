@@ -48,6 +48,8 @@ export async function mount(el, ctx) {
 
   // Tab click → navigate to that section's canonical path. The router re-mounts this
   // host with the matching tab (so back/forward + deep links keep working).
+  const open = el.querySelector(".wf-tab.on");
+  if (open) open.scrollIntoView({ block: "nearest", inline: "center" });     // a phone shows three of them
   el.querySelector(".wf-tabs").addEventListener("click", (e) => {
     const btn = e.target.closest(".wf-tab[data-path]");
     if (btn && !btn.classList.contains("on")) ctx.navigate(btn.dataset.path);
@@ -62,7 +64,7 @@ export async function mount(el, ctx) {
     subCleanup = (typeof ret === "function") ? ret : null;
   } catch (e) {
     content.innerHTML = `<div class="page page-narrow"><div class="empty">
-        <div class="empty-icon">⚠️</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">这个部分加载失败</div>
         <p class="empty-lead">${esc((e && e.message) || "请稍后重试。")}</p>
       </div></div>`;

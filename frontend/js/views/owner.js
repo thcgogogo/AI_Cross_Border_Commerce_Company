@@ -186,7 +186,7 @@ function notesHTML(d) {
   const notes = [];
   if (!d.available) notes.push("Recording is switched off for this site (USAGE_RECORDS=0). Below is what was recorded before.");
   if (!d.contact) notes.push("Sellers see no contact yet. Put an address in SITE_CONTACT in the .env file, so that they know whom to ask about their data.");
-  return notes.map((n) => `<p class="muted">⚠️ ${n}</p>`).join("");
+  return notes.map((n) => `<p class="muted">${n}</p>`).join("");
 }
 
 function bodyHTML(d) {

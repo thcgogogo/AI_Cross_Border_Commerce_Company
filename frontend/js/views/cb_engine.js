@@ -9,7 +9,7 @@
 // customer-safe /api/crossborder/* endpoints expose no models/tokens/¥.
 // ===========================================================================
 import * as api from "../api.js";
-import { cny, esc, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
+import { cny, esc, glide, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 import { pollJobStatus } from "../poll.js";
 import { cronLabel } from "./schedule.js";
 
@@ -38,7 +38,7 @@ async function mountForm(el, ctx, kind) {
   try { cfg = await api.getCbConfig(kind); }
   catch (e) {
     el.innerHTML = `<div class="page page-narrow"><div class="empty">
-        <div class="empty-icon">📄</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">${esc(kind)}</div>
         <p class="empty-lead">${esc(e.message)}</p></div></div>`;
     return;
@@ -235,7 +235,7 @@ async function mountResult(el, ctx, kind, runId) {
   try { r = await api.getCbResult(kind, runId); }
   catch (e) {
     el.innerHTML = `<div class="page page-narrow"><div class="empty">
-        <div class="empty-icon">📄</div><div class="empty-title">核验 #${esc(runId)}</div>
+        <div class="empty-icon" aria-hidden="true"></div><div class="empty-title">核验 #${esc(runId)}</div>
         <p class="empty-lead">${esc((e.data && e.data.error) || e.message)}</p>
         <button type="button" class="ghost-btn" id="cbBack">返回</button>
       </div></div>`;
@@ -258,7 +258,7 @@ async function mountResult(el, ctx, kind, runId) {
     ? `<p class="cbf-upstream muted">↪ 已自动带入上游数据：${esc(upstream)}（无需重复上传）</p>` : "";
 
   const bridgeBanner = (r.bridge_ok === false)
-    ? `<div class="audit-banner"><div class="ab-title">⚠️ 自检未平</div>
+    ? `<div class="audit-banner"><div class="ab-title">自检未平</div>
          <p>系统自检发现汇总金额不一致，请人工复核数据源。</p></div>` : "";
 
   el.innerHTML = `<div class="page page-narrow recon-result">
@@ -279,7 +279,7 @@ async function mountResult(el, ctx, kind, runId) {
     </div>
 
     <div class="report-actions">
-      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">⬇ 下载 PDF</a>` : ""}
+      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">下载 PDF</a>` : ""}
     </div>
 
     <section class="card recon-worklist">
@@ -296,7 +296,7 @@ async function mountResult(el, ctx, kind, runId) {
       const det = el.querySelector("#cbSources");
       if (det) det.open = true;
       if (row) {
-        row.scrollIntoView({ behavior: "smooth", block: "center" });
+        row.scrollIntoView({ behavior: glide(), block: "center" });
         row.classList.add("flash");
         setTimeout(() => row.classList.remove("flash"), 1600);
       }
@@ -315,7 +315,7 @@ function sourcesHTML(r) {
         <td>${esc(sr.claim_cn || "—")}</td>
         <td>${esc(sr.source_file || "—")}</td>
         <td>${esc(sr.source_detail || "—")}</td>
-        <td>${/_engine$/.test(sr.computed_by || "") ? '<span class="verify-badge">⚙ 系统引擎</span>' : esc(sr.computed_by || "—")}</td>
+        <td>${/_engine$/.test(sr.computed_by || "") ? '<span class="verify-badge">系统引擎</span>' : esc(sr.computed_by || "—")}</td>
       </tr>`).join("");
   return `<details class="sources-block" id="cbSources" open>
       <summary>数据来源与核验（${rows.length}）</summary>

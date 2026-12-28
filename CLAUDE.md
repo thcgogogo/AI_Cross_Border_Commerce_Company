@@ -528,6 +528,18 @@ name while it starts, because `tests/test_page_shell.py` runs it with a fixed se
 when it is left; what a view adds to `document` or `window` it must remove itself.
 `landing.js` renders its own nav/footer (`body.landing-mode`).
 
+**The look** ("Horizon", 2026-12; dark only) is `style.css` for every page, also for the help pages, the changelog and
+the 404 that `app._public_page` draws (`body.doc`). Colours, type and shape are tokens in `:root`; a colour written out in a
+page's rules fails `tests/test_new_look.py`. Red, amber and green are kept for verdicts and figures; `--accent` marks what is
+chosen, the white button is the one main action of a page. The background colour sits on `<html>`, never on `body`, because
+`body::before` is the horizon behind every page. Geist is limited to Latin by `unicode-range`: its narrow glyphs for ，。「」 squeeze
+Chinese text. No coloured emoji in the pages: icons are drawn as lines (Fusion's own files still have some, they are baseline
+files). A script that scrolls asks `components.glide()`, so that "reduce motion" is kept. `sky.js` is the moving picture of the landing page: WebGL, nothing
+loaded, with a still picture in CSS under it; it stops when it is hidden, and for good on a computer that is too slow.
+What the landing page says must be true: only shipped features, the example answers are copied from the app for a made-up shop and
+say so, the cost example is checked against `acq_costs.limit`, and `WHO` tells the visitor who may sign up here (`signup.mode`).
+`scripts/gen_brand_assets.py` draws the icon and the picture for shared links.
+
 ### Other modules
 `industry_packs.py` + `templates_industry/*/pack.yaml` (per-industry KPI/section packs) ·
 `pdf_report.py` (branded CJK PDF) · `delivery.py` + `scheduler.py` (email / 企业微信 webhook,

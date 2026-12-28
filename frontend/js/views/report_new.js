@@ -45,7 +45,7 @@ export function mount(el, ctx) {
         <select id="rnIndustry" class="ob-select"></select>
         <h3 class="card-title" style="margin-top:18px;">数据文件</h3>
         <div class="drop-zone" id="rnDrop" tabindex="0">
-          <div class="dz-icon">📂</div>
+          <div class="dz-icon" aria-hidden="true"></div>
           <div class="dz-title">拖拽文件到这里，或点击选择</div>
           <div class="dz-sub">Excel（.xlsx）或 CSV 都可以，单文件 ≤ 25MB</div>
           <input id="rnFile" type="file" multiple accept=".csv,.xlsx,.xls" hidden>
@@ -196,7 +196,7 @@ export function mount(el, ctx) {
         const box = $("rnResult");
         if (box) {
           box.innerHTML = `<div class="card">
-            <h3 class="card-title"><span aria-hidden="true">✅</span> 报告已生成</h3>
+            <h3 class="card-title">报告已生成</h3>
             <div class="report-body">${renderMarkdown(snap.final_report || "")}</div>
           </div>`;
         }

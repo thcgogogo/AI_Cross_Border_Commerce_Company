@@ -44,7 +44,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     root.innerHTML = `
       <p class="muted" style="margin:4px 0 0;">${esc(lead || "")}</p>
       <div class="drop-zone" id="impDrop" tabindex="0" style="margin-top:12px;">
-        <div class="dz-icon">📥</div>
+        <div class="dz-icon" aria-hidden="true"></div>
         <div class="dz-title">拖拽历史数据到这里，或点击选择</div>
         <div class="dz-sub">Excel（.xlsx）或 CSV，可多选，单文件 ≤ 25MB</div>
         <input id="impFile" type="file" multiple accept=".csv,.xlsx,.xls" hidden>
@@ -197,7 +197,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     else if (job.status === "error") headline = "导入未全部完成，请检查出错的文件。";
     else if (job.status === "interrupted") headline = "导入被中断 — 已完成的部分已保存，可重试未完成的文件。";
     else if (job.status === "stopped_budget") headline = "导入提前结束，已记住的部分仍然有效。";
-    else headline = "✅ 导入完成 — 历史已记入企业大脑。";
+    else headline = "导入完成 — 历史已记入企业大脑。";
     const retry = job.can_retry
       ? `<div class="brain-add-row"><button type="button" class="ghost-btn" id="impRetry">重试未完成的文件</button></div>`
       : "";

@@ -1,399 +1,158 @@
 // ===========================================================================
-// views/landing.js — the project's public front page ("/").
+// views/landing.js — the front page for visitors ("/").
 //
-// Recreated from the Tangent AI design handoff (Claude Design "Landing"): a
-// long-scroll home — hero + static product mock, a dark "Fusion" concept band,
-// two pillars (工作流 / Fusion), a dark 技术与算法 section (five capability
-// cards), an open-source / self-hosting strip, a dark CTA, and the footer. The
-// copy describes the open-source framework as it ships today: self-hosted, MIT,
-// the seller brings their own model keys.
+// It shows the product by what it says: four questions a seller would ask and the answers of the
+// running app, for a made-up shop (the page says so). Nothing here may promise more than the app
+// does: no customers, reviews, numbers or features that do not exist.
 //
-// This page renders its OWN nav + footer; main.js hides the shared app chrome on
-// this route (body.landing-mode). Everything is styled by the .lp-* namespace in
-// style.css. The only behaviours ported from the design's runtime are the
-// --accent theming (now plain CSS) and the data-reveal scroll-in (below).
+// The page draws its own top and bottom; main.js hides the frame of the app here
+// (body.landing-mode). Styles: .lp-* in style.css. The moving picture: sky.js.
 //
-// CTAs: 开始使用 → /agents (the 工作流 sign-in intro); 登录 → the auth modal;
-// 了解 Fusion → /fusion; 查看源代码 / 问题反馈 → the project's repository, derived
-// from META.issues_url (ISSUES_URL; shown only when it is a …/issues address).
+// 开始使用 → /chat, which opens sign-up on a new install and sign-in on any other (auth.openEntryModal),
+// so it leads somewhere in every sign-up mode. 自己安装一份 → the README of the repository
+// (from META.issues_url), else the help page.
 // ===========================================================================
 import { state } from "../state.js";
 import { esc } from "../components.js";
-import { openLoginModal } from "./auth.js";
+import { paintSky } from "../sky.js";
+import { openLoginModal, signupMode } from "./auth.js";
 
-const MARK = `<span class="lp-logo-mark" aria-hidden="true">T</span>`;
+const MARK = `<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 26 26" fill="none" stroke-width="2.2" stroke-linecap="round"><path d="M3 24A15 15 0 0 1 25 12.5" stroke="#edf3ff"/><path d="M1 13.4 24 3" stroke="#a9caff"/></svg></span>`;
+
+// Who gets in here, said before the click.
+const WHO = {
+  first_owner: "这台服务器还没有账户，第一个注册的人就是所有者。",
+  invite_only: "有账户或者收到了邀请，就能从这里进来。没有也没关系，可以自己装一份，免费。",
+  closed: "这里不开放注册，有账户的请登录。你也可以自己装一份，免费。",
+};
+
+// Copied from the running app, for a made-up shop. tone: the colours of the verdicts in chat.js.
+const ANSWERS = [
+  { ask: "哪些广告在浪费钱？", head: "6 个搜索词需要处理：停投 1 个，降价 2 个，单独投放 3 个。", basis: "依据：Amazon 广告报告、成本表", items: [
+    { verdict: "停投", tone: "pill-error", name: "yoga mat", why: "40 次点击，没有订单。至少要 7.3% 的点击下单才不亏。", how: "在这个广告组添加「否定精准」关键词",
+      figures: [["花费", "US$32.00"], ["点击", "40 次"], ["订单", "0 单"], ["广告后利润", "-US$32.00"]] },
+    { verdict: "单独投放", tone: "pill-done", name: "yoga mat non slip", why: "70 次点击带来 19 单，转化率 27.1%，只需要 13.3% 就能留住你想要的利润。", how: "新建一个精准关键词，出价 US$1.00",
+      figures: [["花费", "US$56.00"], ["点击", "70 次"], ["订单", "19 单"], ["广告后利润", "US$153.00"]] }] },
+  { ask: "哪些商品在流失买家？", head: "2 个商品需要处理：没购买 1 个，缺货 1 个。", basis: "依据：Amazon 业务报告、搜索词报告、成本表", items: [
+    { verdict: "没购买", tone: "pill-error", name: "瑜伽垫", why: "少卖约 100 件：转化下降约占 94 件，访客减少约占 6 件。", how: "先改五点描述，处理差评里的问题，再试优惠券。",
+      figures: [["销量", "190 件"], ["之前的销量", "290 件"], ["转化率", "4.6%"], ["估计少赚", "US$1,100.00"]] },
+    { verdict: "缺货", tone: "pill-error", name: "折叠台灯", why: "成本表里的库存是 0。", how: "先补货，到货前暂停它的广告。",
+      figures: [["销量", "12 件"], ["之前的销量", "50 件"], ["转化率", "2.4%"], ["估计少赚", "US$527.50"]] }] },
+  { ask: "哪些达人值得合作？", head: "3 个达人需要处理：加大合作 1 个，查退款 1 个，降佣金 1 个。", basis: "依据：TikTok Shop 联盟订单、成本表", items: [
+    { verdict: "加大合作", tone: "pill-done", name: "@yogajane", why: "平均每件赚 US$6.21，达到了你想留的 US$5.00。", how: "优先给这个达人寄新品、发定向邀请。",
+      figures: [["利润（未含广告费）", "US$211.25"], ["已结算订单", "34 单"], ["佣金比例", "15.0%"], ["退款", "1 件"]] },
+    { verdict: "查退款", tone: "pill-error", name: "@mat_reviews", why: "20 件里退了 9 件（45.0%），就算佣金是 0，平均每件也只会亏 US$1.65。", how: "先看退款原因：视频里说的尺寸、材质和效果，和实物是不是一样。",
+      figures: [["利润（未含广告费）", "-US$74.25"], ["已结算订单", "20 单"], ["佣金比例", "15.0%"], ["退款", "9 件"]] }] },
+  { ask: "财务上有什么要核对？", head: "7 件事要处理：对账 1 件，应收 4 件，三流合一 2 件。", basis: "依据：平台结算单、银行流水、应收台账、报关单", items: [
+    { verdict: "对账", tone: "pill-queued", name: "平台和银行", why: "应收 ¥2,210.00，到账 ¥2,106.00。",
+      figures: [["要处理", "1 件"], ["未解释差异", "¥225.00"]] },
+    { verdict: "应收", tone: "pill-error", name: "逾期应收", why: "应收账款总额 ¥15,000.00，全部已经逾期。",
+      figures: [["要处理", "4 件"], ["逾期总额", "¥15,000.00"]] }] },
+];
+
+const DOES = [
+  ["问问你的店铺", "一个输入框。用一句话问，或者把报表拖进来。先给结论，再给原因和依据。"],
+  ["广告和买家", "每个 Amazon 搜索词按扣掉成本后的利润判断：停投、降价、加价。每个掉销量的商品，找出一个先改的地方。"],
+  ["达人", "TikTok Shop 达人按你真正留下的钱排名，不按销售额。谁该催、谁该问，每天列好。"],
+  ["标题、图片和视频", "标题里的每个数字都要能在商品资料里找到。图片只用你自己拍的照片，AI 不画商品。"],
+  ["跨境财务", "平台、银行和账本三边核对。应收、发票、退税和现金，对不上的一笔一笔列出来。"],
+  ["新品", "利润、需求、能不能卖、市场挤不挤、小批试卖。一步没过，就不用再花钱。"],
+];
 
 const issuesUrl = () => (state.meta && state.meta.issues_url) || "";
-// The repository is the issues address minus "/issues" (e.g. a GitHub repo).
-function repoUrl() {
-  const m = /^(https?:\/\/.+)\/issues\/?$/.exec(issuesUrl());
-  return m ? m[1] : "";
-}
-function extLink(href, label, cls = "") {
-  if (!href) return "";
-  return `<a${cls ? ` class="${cls}"` : ""} href="${esc(href)}" target="_blank" rel="noopener">${label}</a>`;
-}
+// The repository is the address for issues minus "/issues".
+const repoUrl = () => (/^(https?:\/\/.+)\/issues\/?$/.exec(issuesUrl()) || [])[1] || "";
+const outside = (href, label, cls = "") => (href
+  ? `<a${cls ? ` class="${cls}"` : ""} href="${esc(href)}" target="_blank" rel="noopener">${label}</a>` : "");
+const install = (cls) => (repoUrl() ? outside(`${repoUrl()}#quick-start`, "自己安装一份", cls)
+  : `<a class="${cls}" href="/help/quickstart">自己安装一份</a>`);
+
+const itemHTML = (i) => `<li class="chat-item"><span class="pill ${i.tone}">${i.verdict}</span>
+    <div class="chat-item-text"><b>${i.name}</b><p>${i.why}</p>${i.how ? `<p class="how">${i.how}</p>` : ""}</div>
+    <ul class="chat-figures">${i.figures.map(([k, v]) => `<li><span>${k}</span><b>${v}</b></li>`).join("")}</ul></li>`;
+
+const answerHTML = (a) => `<h3>${a.head}</h3><ol>${a.items.map(itemHTML).join("")}</ol>
+    <p class="lp-base"><span>${a.basis}</span><span>示例店铺，数字是虚构的</span></p>`;
 
 function html() {
-  return `<div class="lp" id="lpRoot">
+  const mode = signupMode();
+  // Where nobody can sign up, a copy of one's own is the way in for most visitors.
+  const [enter, own] = mode === "closed" ? ["ghost-btn", "run-btn"] : ["run-btn", "ghost-btn"];
+  return `<div class="lp">
+  <header class="lp-nav"><nav class="lp-wrap" aria-label="主导航">
+    <a class="brand" href="/" data-nav>${MARK}<span>Tangent AI</span></a>
+    <div class="lp-links"><a href="#does">能做什么</a><a href="#proof">数怎么算</a><a href="#own">装在自己电脑上</a></div>
+    <div class="lp-enter"><button type="button" class="lp-login">登录</button>
+      <a class="run-btn" href="/chat" data-nav>开始使用</a></div>
+  </nav></header>
 
-  <!-- NAV -->
-  <header class="lp-nav">
-    <nav class="lp-nav-inner" aria-label="主导航">
-      <a class="lp-logo" href="/" data-nav>${MARK}<span class="lp-logo-name">Tangent&nbsp;AI</span></a>
-      <div class="lp-nav-links">
-        <a href="#fusion">Fusion</a>
-        <a href="#workflows">工作流</a>
-        <a href="#tech">技术</a>
-        <a href="#open-source">开源</a>
-      </div>
-      <div class="lp-nav-actions"><button type="button" class="lp-login" id="lpLogin">登录</button>
-        <a class="lp-pill" href="/chat" data-nav>开始使用</a></div>
-    </nav>
-  </header>
-
-  <!-- HERO -->
-  <section class="lp-hero" id="top">
-    <div class="lp-hero-glow"></div>
-    <div class="lp-container lp-hero-inner">
-      <div class="lp-eyebrow"><span class="lp-dot"></span>开源 · 一人跨境电商公司框架</div>
-      <h1 class="lp-hero-title">一个人，也能运营一家跨境电商公司。</h1>
-      <p class="lp-hero-sub">面向 Amazon 与 TikTok 卖家的开源框架：选品情报、平台对账、退税、回款与经营周报，由确定性引擎计算、多个模型协作解释 —— 每个数字都可溯源。</p>
-      <div class="lp-hero-cta">
-        <a class="lp-btn lp-btn-primary" href="/chat" data-nav>开始使用</a>
-        ${extLink(repoUrl(), "查看源代码&nbsp;→", "lp-btn lp-btn-ghost")}
-      </div>
-      <p class="lp-hero-note">MIT 开源 · 自托管 · 自带模型密钥</p>
-
-      <!-- PRODUCT MOCK -->
-      <div class="lp-mock" data-reveal>
-        <div class="lp-mock-card">
-          <div class="lp-mock-input">
-            <div class="lp-mock-input-text">帮我分析这个季度的销售数据，并标出对不上账的地方……</div>
-            <span class="lp-mock-send" aria-hidden="true">↑</span>
-          </div>
-          <div class="lp-mock-panel">
-            <div class="lp-mock-prow">
-              <div class="lp-mock-tiers">
-                <span class="lp-tier">高质量</span>
-                <span class="lp-tier off">经济</span>
-              </div>
-              <span class="lp-mock-custom">自定义模型 ▾</span>
-            </div>
-            <div class="lp-mock-models">
-              <span class="lp-chip">Opus 4.7&nbsp;&nbsp;×</span>
-              <span class="lp-chip">GPT-5.1&nbsp;&nbsp;×</span>
-              <span class="lp-chip">DeepSeek V4 Pro&nbsp;&nbsp;×</span>
-              <span class="lp-mut">最多 5 个</span>
-            </div>
-          </div>
-        </div>
-        <div class="lp-mock-float">
-          <span class="lp-check" aria-hidden="true">✓</span>
-          <div>
-            <div class="lp-float-t">3 个模型一致</div>
-            <div class="lp-float-s">已核验 · 可溯源</div>
-          </div>
-        </div>
-      </div>
+  <div class="lp-hero"><canvas class="lp-sky" aria-hidden="true"></canvas><div class="lp-wrap">
+    <h1><span>你睡着的时候，</span><span>店铺在对岸开着。</span></h1>
+    <p class="lp-sub">把 Amazon 和 TikTok Shop 的报表拖进来，问一句话。Tangent AI 告诉你哪条广告该停、哪个货先补、哪笔钱还没到，每个结论都写明依据。</p>
+    <div class="lp-cta"><a class="${enter}" href="/chat" data-nav>开始使用</a>${install(own)}</div>
+    <p class="lp-note">${WHO[mode]}</p>
+    <div class="lp-panel">
+      <div class="lp-asks" role="group" aria-label="示例问题">${ANSWERS.map((a, n) =>
+    `<button type="button" class="tab" data-ask="${n}">${a.ask}</button>`).join("")}</div>
+      <div class="lp-answer" aria-live="polite"></div>
     </div>
-  </section>
+  </div></div>
 
-  <!-- CONCEPT BAND (dark) -->
-  <section class="lp-band" id="fusion" data-reveal>
-    <div class="lp-container">
-      <div class="lp-band-head">
-        <div class="lp-eyebrow-d">Fusion</div>
-        <h2>一个模型答错，<br>其它模型会纠正它。</h2>
-        <p class="lp-band-sub">问一次，你配置的几个模型并行作答、相互核对、最终收敛。你不必看到中间的噪音 —— 只看到经得起推敲的结论。</p>
-      </div>
-      <div class="lp-flow">
-        <div class="lp-flow-col">
-          <div class="lp-flow-row"><span class="lp-flow-name">Opus 4.7</span><span class="lp-flow-tag ok">一致</span></div>
-          <div class="lp-flow-row"><span class="lp-flow-name">GPT-5.1</span><span class="lp-flow-tag ok">一致</span></div>
-          <div class="lp-flow-row"><span class="lp-flow-name">DeepSeek V4</span><span class="lp-flow-tag warn">质疑 Q3</span></div>
-        </div>
-        <span class="lp-flow-arrow" aria-hidden="true">→</span>
-        <div class="lp-flow-fuse">
-          <div class="lp-flow-fuse-k">共识</div>
-          <div class="lp-flow-fuse-t">交叉核验 · 化解分歧</div>
-        </div>
-        <span class="lp-flow-arrow" aria-hidden="true">→</span>
-        <div class="lp-flow-out">
-          <div class="lp-check" aria-hidden="true">✓</div>
-          <div class="lp-flow-out-t">已验证答案</div>
-          <div class="lp-flow-out-s">附审计轨迹</div>
-        </div>
-      </div>
-    </div>
-  </section>
+  <section id="does"><div class="lp-wrap">
+    <h2>一个人要做的事，它一件一件帮你看。</h2>
+    <ul class="lp-does">${DOES.map(([title, what]) => `<li><h3>${title}</h3><p>${what}</p></li>`).join("")}</ul>
+  </div></section>
 
-  <!-- FEATURES -->
-  <section class="lp-features" id="workflows">
-    <div class="lp-container">
-      <div class="lp-section-head" data-reveal>
-        <div class="lp-eyebrow-c">框架组成</div>
-        <h2>确定性引擎 + 多模型协作，一条可信流水线。</h2>
-      </div>
+  <section class="lp-proof" id="proof"><div class="lp-wrap lp-split">
+    <div><h2>数由程序算。<br>AI 只负责说清楚。</h2>
+      <p>每单最多能花多少广告费，是用你填的成本一步一步算出来的，不是模型猜的。缺一项成本，它就说缺，不会编一个数给你。</p></div>
+    <dl class="lp-calc">${[["售价", "US$25.00"], ["商品成本", "− 6.00"], ["运费", "− 4.25"], ["平台费 15%", "− 3.75"], ["你想留的利润", "− 5.00"]].map(([k, v]) =>
+    `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}
+      <div class="sum"><dt>每单最多花</dt><dd>US$6.00</dd></div></dl>
+  </div></section>
 
-      <!-- Feature 1: Workflows → email delivery -->
-      <div class="lp-feature" data-reveal>
-        <div class="lp-feature-text">
-          <div class="lp-feature-k">工作流</div>
-          <h3>从数据到成品，自动送进你的邮箱。</h3>
-          <p>上传平台结算、回款与经营数据：纯 Python 引擎完成对账、账龄、退税与现金测算，再由模型写成一页可转发的报告，按你设定的时间送到邮箱或企业微信。</p>
-          <div class="lp-feature-list">
-            <div><span class="d">—</span> 对账 · 应收催收 · 退税 · 现金位置</div>
-            <div><span class="d">—</span> 跨境市场情报日报</div>
-            <div><span class="d">—</span> 经营周报定时送达</div>
-          </div>
-          <a class="lp-feature-link" href="/agents" data-nav>了解工作流&nbsp;→</a>
-        </div>
-        <div class="lp-feature-visual">
-          <div class="lp-panel">
-            <div class="lp-panel-head">
-              <span class="lp-panel-title">📧 收件箱 · Tangent</span>
-              <span class="lp-badge-ok">已送达</span>
-            </div>
-            <div class="lp-mail">
-              <div class="lp-mail-subject">您的 Q3 销售复盘报告已生成</div>
-              <div class="lp-mail-meta">Tangent 引擎 · 今天 08:00 自动发送</div>
-              <div class="lp-mail-body">已分析 3 份上传材料，生成 6 页报告并完成对账核验。分销渠道存在 1 处异常，详见正文。</div>
-              <div class="lp-mail-attach">
-                <span class="lp-mail-file">📄 Q3_销售复盘.pdf</span>
-                <span class="lp-mail-size">1.2 MB</span>
-              </div>
-            </div>
-            <div class="lp-panel-note">同一套流程也输出结算核对、应收账龄、现金跑道等成品 —— 按计划自动送达。</div>
-          </div>
-        </div>
-      </div>
+  <section class="lp-end" id="own"><div class="lp-wrap">
+    <h2>装在你自己的电脑上，<br>数据就在你手里。</h2>
+    <ul class="lp-own">
+      <li><b>免费，MIT 开源</b><span>没有套餐，也没有用量限制。源代码谁都能看、能改。</span></li>
+      <li><b>用你自己的模型密钥</b><span>模型费用由你直接付给服务商。现成的问题和读文件都不用密钥。</span></li>
+      <li><b>改动由你来做</b><span>它只给建议。广告、图片和给达人的消息，都由你自己改、自己发。</span></li>
+    </ul>
+    <div class="lp-cta"><a class="${enter}" href="/chat" data-nav>开始使用</a>${install(own)}</div>
+  </div></section>
 
-      <!-- Feature 2: Fusion -->
-      <div class="lp-feature lp-feature-rev" data-reveal>
-        <div class="lp-feature-text">
-          <div class="lp-feature-k">Fusion</div>
-          <h3>多个模型，一个站得住脚的答案。</h3>
-          <p>选择质量档位或你自己的模型组合。Fusion 融合它们的推理，指出分歧所在并加以化解；还支持文件与图片输入、联网搜索和 Agent 模式。</p>
-          <div class="lp-feature-list">
-            <div><span class="d">—</span> 高质量与经济档位</div>
-            <div><span class="d">—</span> 每次最多 5 个模型（可配置）</div>
-            <div><span class="d">—</span> 自动择优融合</div>
-          </div>
-          <a class="lp-feature-link" href="/fusion" data-nav>了解 Fusion 如何运作&nbsp;→</a>
-        </div>
-        <div class="lp-feature-visual">
-          <div class="lp-panel lp-panel-flex">
-            <div class="lp-fbar"><span class="lp-fbar-name">Opus 4.7</span><span class="lp-fbar-meter" style="width:64%"></span></div>
-            <div class="lp-fbar"><span class="lp-fbar-name">GPT-5.1</span><span class="lp-fbar-meter" style="width:78%"></span></div>
-            <div class="lp-fbar"><span class="lp-fbar-name">DeepSeek V4 Pro</span><span class="lp-fbar-meter" style="width:52%"></span></div>
-            <div class="lp-fbar-out">
-              <span class="lp-check" aria-hidden="true">✓</span>
-              <div>
-                <div class="lp-fbar-out-t">融合答案已就绪</div>
-                <div class="lp-fbar-out-s">择优 · 已化解 1 处分歧</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- TECH & ALGORITHM (dark) -->
-  <section class="lp-tech" id="tech">
-    <div class="lp-container">
-      <div class="lp-tech-head" data-reveal>
-        <div class="lp-eyebrow-d">技术与算法</div>
-        <h2>引擎背后的五项核心能力。</h2>
-        <p>不只是把模型拼在一起：数字由确定性引擎计算，模型只负责解释；历史会被记住，每个数字都能追溯到来源。</p>
-      </div>
-
-      <div class="lp-tech-grid" data-reveal>
-
-        <!-- 0. Fusion architecture / reasoning -->
-        <div class="lp-tech-hero">
-          <div>
-            <div class="lp-tech-tagrow">
-              <span class="lp-tech-tag">Fusion 引擎架构</span>
-              <span class="lp-tech-badge">交叉核验</span>
-            </div>
-            <h3>几个模型互相检查，单个模型的错误更难漏过。</h3>
-            <p>Fusion 让几个模型并行作答、相互核对，再由一个模型融合出结论。高质量档与经济档可以混搭，在质量和成本之间由你自己取舍。</p>
-          </div>
-          <div class="lp-tech-meters">
-            <div>
-              <div class="lp-tech-meter-l"><span>并行作答</span><span class="v blue">多个模型</span></div>
-              <div class="lp-tech-track"><span class="lp-tech-fill blue" style="width:96%"></span></div>
-            </div>
-            <div>
-              <div class="lp-tech-meter-l"><span>融合输出</span><span class="v green">一个结论</span></div>
-              <div class="lp-tech-track"><span class="lp-tech-fill green" style="width:42%"></span></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 1. Compounding memory -->
-        <div class="lp-tech-card">
-          <div class="lp-tech-tagrow">
-            <span class="lp-tech-tag">企业大脑</span>
-            <span class="lp-tech-badge">越用越懂你</span>
-          </div>
-          <h3>每次运行都存进你的企业大脑。</h3>
-          <p>每份报告的指标都会存下来，之后的报告自动和历史对比；对账里你确认过的差异分类也会被记住，下次直接沿用。</p>
-          <div class="lp-tech-warn">
-            <span class="lp-tech-warn-i" aria-hidden="true">⚠</span>
-            <div>
-              <div class="lp-tech-warn-t">与 3 月相同的对账差异</div>
-              <div class="lp-tech-warn-s">沿用你上次确认的分类：发票口径不一致</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 2. Traceability -->
-        <div class="lp-tech-card" id="trace">
-          <div class="lp-tech-tag">溯源</div>
-          <h3>每个数字都能回到它的来源。</h3>
-          <p>没有黑箱。报告里每个数字都带【N】编号，对应「数据来源与核验」表里的文件、字段与运行记录。</p>
-          <div class="lp-tech-trace">
-            <div class="lp-tech-trace-q">Q3 净营收达到 <span class="lp-tech-hl">$3.21M</span>，环比 Q2 增长 9%。</div>
-            <div class="lp-tech-trace-rows">
-              <div><span class="k">文件</span><span class="v">finance_q3.xlsx</span></div>
-              <div><span class="k">单元格</span><span class="v">Summary!F14</span></div>
-              <div><span class="k">运行</span><span class="v blue">#a3f9 · 3 个模型</span></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 3. Industry workflows -->
-        <div class="lp-tech-card">
-          <div class="lp-tech-tag">行业工作流</div>
-          <h3>懂你的行业，成品自动送到手里。</h3>
-          <p>内置跨境电商的流程模板（平台结算、退税、账龄）。你只需上传材料，引擎自动完成处理，把可交付的成品直接送到你手里。</p>
-          <div class="lp-tech-flow">
-            <div class="lp-tech-flow-step">
-              <div class="lp-tech-flow-emoji" aria-hidden="true">📤</div>
-              <div class="lp-tech-flow-l">上传材料</div>
-            </div>
-            <span class="lp-tech-flow-arrow" aria-hidden="true">→</span>
-            <div class="lp-tech-flow-step b">
-              <div class="lp-tech-flow-emoji" aria-hidden="true">⚙️</div>
-              <div class="lp-tech-flow-l">自动处理</div>
-            </div>
-            <span class="lp-tech-flow-arrow" aria-hidden="true">→</span>
-            <div class="lp-tech-flow-step g">
-              <div class="lp-tech-flow-emoji" aria-hidden="true">📦</div>
-              <div class="lp-tech-flow-l">成品送达</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 4. Data privacy -->
-        <div class="lp-tech-card">
-          <div class="lp-tech-tag">数据留在你手里</div>
-          <h3>部署在你自己的服务器上。</h3>
-          <p>数据存放在你自己的服务器；设置 FERNET_KEYS 后，上传的文件、报告与对话都加密保存。处理时只发给你配置的服务：模型服务商，以及你启用的邮件、企业微信与搜索。</p>
-          <div class="lp-tech-priv">
-            <span class="lp-tech-priv-i" aria-hidden="true">🔒</span>
-            <div class="lp-tech-chips">
-              <span class="lp-tech-chip">自托管</span>
-              <span class="lp-tech-chip">可选加密存储</span>
-              <span class="lp-tech-chip">自带模型密钥</span>
-            </div>
-          </div>
-        </div>
-
-      </div>
-    </div>
-  </section>
-
-  <!-- OPEN SOURCE / SELF-HOSTING -->
-  <section class="lp-ent" id="open-source" data-reveal>
-    <div class="lp-container">
-      <div class="lp-eyebrow-c">开源</div>
-      <h2>装在你自己的机器上，归你所有。</h2>
-      <div class="lp-ent-grid">
-        <div class="lp-ent-tile">MIT 许可证</div>
-        <div class="lp-ent-tile">自托管</div>
-        <div class="lp-ent-tile">自带模型密钥</div>
-        <div class="lp-ent-tile">SQLite / PostgreSQL</div>
-        <div class="lp-ent-tile">Docker Compose</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- CTA -->
-  <section class="lp-cta" id="cta" data-reveal>
-    <div class="lp-container">
-      <div class="lp-cta-card">
-        <div class="lp-cta-glow"></div>
-        <div class="lp-cta-inner">
-          <h2>把你最棘手的问题交给它。</h2>
-          <p>开源、自托管：接入你自己的模型密钥和数据，在自己的电脑或服务器上就能跑起来。</p>
-          <div class="lp-cta-actions">
-            <a class="lp-btn lp-btn-light" href="/chat" data-nav>开始使用</a>
-            ${extLink(repoUrl(), "查看源代码&nbsp;→", "lp-btn lp-btn-dghost")}
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- FOOTER -->
-  <footer class="lp-footer">
-    <div class="lp-footer-grid">
-      <div>
-        <a class="lp-footer-logo" href="/" data-nav>${MARK}<span class="lp-logo-name">Tangent&nbsp;AI</span></a>
-        <p class="lp-footer-tag">一人跨境电商公司的开源框架。</p>
-      </div>
-      <div class="lp-footer-col">
-        <span class="h">产品</span>
-        <a href="#fusion">Fusion</a>
-        <a href="#workflows">工作流</a>
-        <a href="#trace">溯源</a>
-        <a href="#tech">技术</a>
-      </div>
-      <div class="lp-footer-col">
-        <span class="h">项目</span>
-        ${extLink(repoUrl(), "源代码")}
-        ${extLink(issuesUrl(), "问题反馈")}
-        <a href="/changelog">更新日志</a>
-      </div>
-      <div class="lp-footer-col">
-        <span class="h">文档</span>
-        <a href="/help">帮助中心</a>
-        ${extLink(repoUrl() && `${repoUrl()}/blob/main/LICENSE`, "MIT 许可证")}
-      </div>
-    </div>
-    <div class="lp-footer-bar">
-      <span>Tangent AI · MIT 许可证 · 每个数字可溯源。</span>
-      <span class="lp-float-s">开源 · 自托管</span>
-    </div>
-  </footer>
-
+  <footer class="lp-foot"><div class="lp-wrap">
+    <a class="brand" href="/" data-nav>${MARK}<span>Tangent AI</span></a>
+    <a href="/help">帮助中心</a><a href="/changelog">更新日志</a>${outside(issuesUrl(), "问题反馈")}${
+  outside(repoUrl(), "源代码")}${repoUrl() ? outside(`${repoUrl()}/blob/main/LICENSE`, "MIT 许可证") : ""}
+  </div></footer>
 </div>`;
 }
 
 export async function mount(el) {
   el.innerHTML = html();
-  const root = el.querySelector("#lpRoot");
+  el.querySelector(".lp-login").addEventListener("click", () => openLoginModal());
+  // Down the page without a new address: the router would draw the page again from the top.
+  el.querySelector(".lp-links").addEventListener("click", (e) => {
+    const to = e.target.closest("a") && el.querySelector(e.target.closest("a").getAttribute("href"));
+    if (!to) return;
+    e.preventDefault();
+    to.scrollIntoView();
+  });
 
-  // 登录 → the shared auth modal (lives outside this view, in #modalRoot).
-  const login = el.querySelector("#lpLogin");
-  if (login) login.addEventListener("click", () => openLoginModal());
+  const show = (n) => {
+    el.querySelectorAll("[data-ask]").forEach((b) => {
+      const on = Number(b.dataset.ask) === n;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    el.querySelector(".lp-answer").innerHTML = answerHTML(ANSWERS[n]);
+  };
+  el.querySelector(".lp-asks").addEventListener("click", (e) => {
+    const ask = e.target.closest("[data-ask]");
+    if (ask) show(Number(ask.dataset.ask));
+  });
+  show(0);
 
-  // Scroll-reveal — port of the design's IntersectionObserver. Armed only here, so
-  // a no-JS / unsupported browser keeps everything visible (.reveal-on absent).
-  let io = null;
-  if (root && "IntersectionObserver" in window) {
-    root.classList.add("reveal-on");
-    io = new IntersectionObserver((entries) => {
-      entries.forEach((e) => {
-        if (e.isIntersecting) { e.target.classList.add("is-in"); io.unobserve(e.target); }
-      });
-    }, { threshold: 0.12 });
-    root.querySelectorAll("[data-reveal]").forEach((node) => io.observe(node));
-  }
-
-  return () => { if (io) io.disconnect(); };
+  return paintSky(el.querySelector(".lp-sky"));
 }

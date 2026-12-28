@@ -10,7 +10,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { copyFrom } from "../clipboard.js";
-import { esc } from "../components.js";
+import { esc, glide } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
 import { day, money } from "./acquisition_ads.js";
 
@@ -322,7 +322,7 @@ export function outreachCard({ onSamples }) {
     if (product(productId)) { form.elements.product.value = productId; showLimit(); }
     const box = form.closest("details");
     box.open = true;
-    box.scrollIntoView({ block: "center", behavior: "smooth" });
+    box.scrollIntoView({ block: "center", behavior: glide() });
   }
 
   function editing(item) {

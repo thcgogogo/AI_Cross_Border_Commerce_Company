@@ -25,7 +25,7 @@ export function requestLogin() {
 // ---- HTML blocks (pure builders; renderErrorState wires the buttons) --------
 export function networkRetryHTML(retryId = "errRetry") {
   return `<div class="empty err-state" style="border:none;padding:26px 10px;">
-      <div class="empty-icon" aria-hidden="true">📡</div>
+      <div class="empty-icon" aria-hidden="true"></div>
       <div class="empty-title">网络似乎断开了</div>
       <p class="empty-lead">数据暂时取不回来，可能是网络波动。检查一下网络，再试一次。</p>
       <button type="button" class="run-btn" id="${esc(retryId)}" style="max-width:240px;">重试</button>
@@ -34,7 +34,7 @@ export function networkRetryHTML(retryId = "errRetry") {
 
 export function loginRequiredHTML() {
   return `<div class="empty err-state" style="border:none;padding:26px 10px;">
-      <div class="empty-icon" aria-hidden="true">🔐</div>
+      <div class="empty-icon" aria-hidden="true"></div>
       <div class="empty-title">登录已过期</div>
       <p class="empty-lead">为了保护你的经营数据，长时间未操作需要重新登录。</p>
     </div>`;
@@ -42,7 +42,7 @@ export function loginRequiredHTML() {
 
 export function errorRetryHTML(message, retryId = "errRetry") {
   return `<div class="empty err-state" style="border:none;padding:26px 10px;">
-      <div class="empty-icon" aria-hidden="true">⚠️</div>
+      <div class="empty-icon" aria-hidden="true"></div>
       <div class="empty-title">暂时无法加载</div>
       <p class="empty-lead">${esc(message || "出了点小问题，稍等片刻再试一次。")}</p>
       <button type="button" class="run-btn" id="${esc(retryId)}" style="max-width:240px;">重试</button>
