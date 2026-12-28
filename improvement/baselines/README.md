@@ -5,28 +5,40 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 10 (active)
+## Version 11 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v10` |
-| Commit | `72d64a8d0696ceb89149b21086779a657bea900d` |
-| Regression tests | 2703 |
+| Version | `v11` |
+| Commit | `aa37a8e479b45168519e88c6c21c712846311aef` |
+| Regression tests | 2838 |
 | Approval | Bruce Tang, 2026-12-28 |
 
-Version 10 promotes the usage records (PR #44): the owner page, sales totals by month, and a
-seller's right to a copy of their data and to its deletion, with migration
-`0026_usage_records`. The pinned inventory adds 150 tests in 6 new modules.
+Version 11 promotes accounts and passwords (PR #48): one-time links to invite a seller and
+for a new password, blocking, a password change and the history of each account, with
+migration `0027_account_access`. It also holds the new look and its fixes (#46, #47).
 
-One line of a pinned test changed: `HEAD` in `tests/test_migration_0020.py` names the new
-migration. No test was removed or skipped, and the protected architecture is unchanged.
+Two protected places changed, as approved. `run_council` in `agent_team/fusion_runtime.py`
+hands the caller's context to its threads, so that they use the caller's own model keys.
+`HEAD` in `tests/test_migration_0020.py` names the new migration.
 
-The commit is the last one of the feature branch, so PR #44 has to go in with a merge commit.
-After a squash or rebase the commit is not part of `main`, and v10 needs the new one.
+The pinned inventory adds 135 tests: 132 in 6 new modules, and 3 in
+`tests/test_account_data.py`, which has one test for each table. So a new table changes the
+inventory by itself, and the change that adds it cannot be measured against this version.
+No test was removed or skipped. The commit is part of `main`.
 
 Do not measure across 00:00 Shanghai time (16:00 UTC): some tests read the date once, and
-one needs its files to be two minutes old on the same day. The suite takes about 13
-minutes of the 15 that `runner.child` allows it.
+one needs its files to be two minutes old on the same day.
+
+The suite took about 14 min 45 s on 2026-12-28, and `runner.child` stops it at 15 minutes. A
+slower or busier computer can therefore get `INCONCLUSIVE`, and the next baseline, which will
+hold more tests, needs a longer limit or a run in parts first.
+
+## Version 10 (archived)
+
+`archive/v10.json` records the usage records (PR #44): the owner page, sales totals by month,
+and a seller's copy and deletion of their data, with migration `0026_usage_records`. Its
+source commit is `72d64a8d0696ceb89149b21086779a657bea900d` (2703 tests).
 
 ## Version 9 (archived)
 
