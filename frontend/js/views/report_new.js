@@ -9,6 +9,7 @@ import * as api from "../api.js";
 import { state, loadAgents, loadIndustries } from "../state.js";
 import { esc, fmtBytes, pageHead, statusPillHTML, renderMarkdown } from "../components.js";
 import { startRunFeed } from "../run_feed.js";
+import { askForKey } from "./model_keys.js";
 
 // A generic boss-report goal for a 自定义分析 left without 补充说明 — the page
 // must stay zero-typing even on the custom card (plan §2 rule 3).
@@ -32,6 +33,7 @@ export function mount(el, ctx) {
 
   el.innerHTML = `<div class="page page-narrow">
     ${pageHead("生成报告", "选择报告类型、拖入数据文件，点一个按钮 — 不用写任何提示词。")}
+    <div id="rnKey"></div>
     <div id="rnForm">
       <div class="card">
         <h3 class="card-title">报告类型</h3>
@@ -86,6 +88,9 @@ export function mount(el, ctx) {
     $("rnCustomWrap").hidden = typeCode !== "custom";
   }
   renderTypes();
+  askForKey($("rnKey")).then((missing) => {          // before the seller looks for files
+    if (missing && $("rnForm")) $("rnForm").hidden = true;
+  });
   $("rnTypes").addEventListener("click", (e) => {
     const btn = e.target.closest(".rn-type");
     if (!btn) return;

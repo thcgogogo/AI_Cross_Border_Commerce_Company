@@ -22,8 +22,7 @@ import json
 from . import (config, metrics_store, sales_totals, settlement_engine, settlement_evidence,
                settlement_templates, usage, verification, workflow_chassis)
 from .models import RUN_FAILED, RUN_SUCCEEDED
-from .providers import ModelRouter
-from .workflow_fusion import workflow_router
+from .providers import KeyRefused, ModelRouter
 
 # Verbatim header the engine's pre-computed facts are injected under — same contract
 # as orchestrator.TRENDS_HEADER: the writer must use these numbers as-is.
@@ -63,8 +62,9 @@ class SettlementOrchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = workflow_router("settlement", company_id, run_id, memory=memory,
-                                       cost_listener=_tally, legacy_factory=ModelRouter)
+            self.llm = workflow_chassis.run_models(
+                "settlement", company_id, run_id, memory=memory, cost_listener=_tally,
+                legacy_factory=ModelRouter)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -132,11 +132,10 @@ class SettlementOrchestrator:
     def _write_report(self, result):
         """Review source-bound exceptions or use the legacy writer and numeric audit.
         Both paths keep the engine's bridge banner and deterministic fallback. A facts-only
-        run is that deterministic body and nothing else."""
-        if self.facts_only:
-            result["review"] = {"outcome": "facts_only", "verification": "not_needed"}
-            return (self._bridge_banner(result) + self._fallback_body(result)
-                    + "\n\n" + workflow_chassis.FACTS_ONLY_NOTE)
+        run, and one of a seller without a key, is that deterministic body and nothing else."""
+        if self.llm is None:
+            return self._figures(result, workflow_chassis.FACTS_ONLY_NOTE if self.facts_only
+                                 else workflow_chassis.no_words())
         if getattr(self.llm, "fusion_enabled", False):
             return self._bridge_banner(result) + self._council_report(result)
         cfg = config.settlement_writer()
@@ -150,14 +149,21 @@ class SettlementOrchestrator:
                 effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 4000),
             )
+        except KeyRefused as e:
+            self.memory.log("ceo", f"没有写文字说明：{e}", type="warning")
+            return self._figures(result, workflow_chassis.no_words(str(e)))
         except Exception as e:
             outcome = "unavailable"
             self.memory.log("ceo", f"报告撰写改用系统结果直接生成（{e}）。", type="info")
             prose = self._fallback_body(result)
 
-        audit = verification.audit_report_result(prose, self._known_numbers(result), self.llm)
+        audit = workflow_chassis.audit_numbers(prose, self._known_numbers(result), self.llm)
         result["review"] = {"outcome": outcome, "verification": audit["status"]}
         return self._bridge_banner(result) + verification.build_audit_result_warning(audit) + prose
+
+    def _figures(self, result, note):
+        result["review"] = {"outcome": "facts_only", "verification": "not_needed"}
+        return self._bridge_banner(result) + self._fallback_body(result) + "\n\n" + note
 
     @staticmethod
     def _bridge_banner(result):

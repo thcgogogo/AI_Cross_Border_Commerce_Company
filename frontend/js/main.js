@@ -205,7 +205,7 @@ function mountGate(el, [title, lead]) {
         ${auth.signupOpen() ? `<button type="button" class="run-btn" id="agentsSignup">${esc(auth.signupLabel())}</button>` : ""}
         <button type="button" class="${auth.signupOpen() ? "btn-ghost" : "run-btn"}" id="agentsLogin">登录</button>
       </div>
-      <p class="muted" style="margin-top:26px">登录后也可以使用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>
+      ${state.meta && state.meta.fusion ? `<p class="muted" style="margin-top:26px">登录后也可以使用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>` : ""}
     </div>
   </div>`;
   const s = $("agentsSignup"); if (s) s.addEventListener("click", () => auth.openSignupModal());

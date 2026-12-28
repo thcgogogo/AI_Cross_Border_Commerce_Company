@@ -520,6 +520,12 @@ def owner_email():
     return _env("OWNER_EMAIL").lower()
 
 
+def sellers_pay():
+    """Whether every seller's own key pays for the AI (SELLERS_PAY_FOR_AI). Then the keys in .env pay
+    for the owner's account alone. Blank means yes on a server (APP_ENV=production) and no elsewhere."""
+    return _env("SELLERS_PAY_FOR_AI").lower() in _TRUE if _env("SELLERS_PAY_FOR_AI") else is_production()
+
+
 def site_contact():
     """What the notice says about who runs this site and how to reach them (SITE_CONTACT)."""
     return _env("SITE_CONTACT")[:200]

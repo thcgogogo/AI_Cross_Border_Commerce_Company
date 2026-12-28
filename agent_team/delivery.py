@@ -300,6 +300,26 @@ def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
                            job_id=job_id, run_id=run_id, log=log)
 
 
+def deliver_key_notice(*, company_id, notice_id, channels, what, why, recipient_email=None,
+                       job_id=None):
+    """Tell a seller once that timed work found no key of theirs that works
+    (model_keys.start_notice). The work stays switched on."""
+    page = "%s/settings" % config.app_base_url()
+    text = ("%s\n\n%s\n\n定时任务没有关掉：密钥能用以后，会照常进行。"
+            "这件事只提醒这一次。\n\n到「设置」填写或更换密钥：%s" % (what, why, page))
+
+    def send(ch):
+        if ch == "email":
+            return send_email(recipient_email, "请检查你的 AI 密钥", text)
+        if ch == "wechat":
+            return send_wechat_webhook(
+                metrics_store.get_branding(company_id).get("wechat_webhook"), text)
+        return False, "未知交付渠道：%s" % (ch or "(空)")
+
+    return _send_each_once(company_id, channels, ("key_notice", company_id, notice_id), send,
+                           job_id=job_id)
+
+
 def deliver_digest(*, company_id, job_id, occurrence, channels, subject, text,
                    markdown, recipient_email=None):
     """Send the 今日晨报 (no run, no attachment) over each channel, at most once per

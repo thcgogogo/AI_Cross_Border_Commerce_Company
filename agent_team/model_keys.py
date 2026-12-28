@@ -10,7 +10,11 @@ a copied folder. Whoever controls the server can read them, and the page says so
 A key is write-only: after saving, only its last four characters leave this module, except to
 the provider itself. It is tested before it is stored and sent to one of the fixed addresses in
 acquisition_packs/model_keys.yaml, never to one that was typed in. It works only for the account
-that entered it (`of`, then providers.own_keys); without one, the server's .env key is used.
+that entered it (`payer`, then providers.paid_by).
+
+Who pays for an account's work is answered here and nowhere else (`payer`). Where every seller's
+own key pays (config.sellers_pay), the server's keys are for the owner's account alone; an account
+without a key of its own gets no model, and `Payer.missing` says so in its words.
 
 Nothing is cached, because several server processes share the folder: every use reads the file.
 Nothing here logs a key; app._init_sentry keeps local variables out of error reports.
@@ -22,6 +26,7 @@ import logging
 import os
 import re
 import secrets
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import httpx
@@ -29,6 +34,7 @@ from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from . import acq_costs, acq_writer, config, metrics_store, operator_items, providers
 from .acq_costs import PackError, ProductError
+from .customers import CustomerStore
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +57,18 @@ def validate_pack():
         acq_costs.need(p, PACK, ("label", "uses", "refused", "limit", "found", "regions"))
         if name not in config.PROVIDERS:
             raise PackError(f"{PACK}.yaml: {name} is not a provider of config.PROVIDERS")
+        if p.get("models"):
+            acq_costs.need(p, PACK, ("uses_all", "guide"))
+            acq_costs.need(p["models"], PACK, ("write", "small", "search"))
+            # A price, because the seller is shown what it cost.
+            if any((config.get_model(m) or {}).get("provider") != name
+                   or not config.cost_cny(m, 1000, 1000) for m in p["models"].values()):
+                raise PackError(f"{PACK}.yaml: {name}: a model is not in config.MODEL_CHOICES")
+            acq_costs.need(p["guide"], PACK, ("steps", "free", "pages"))
+            told = " ".join([*p["guide"]["steps"], p["guide"]["free"]])
+            if not all(url.startswith("https://") and f"「{label}」" in told
+                       for label, url in p["guide"]["pages"].items()):
+                raise PackError(f"{PACK}.yaml: {name}: the guide has a wrong page")
         for one in p.get("refusals", []):
             acq_costs.need(one, PACK, ("says", "tell"))
             if not all(url.startswith("https://") and f"「{label}」" in one["tell"]
@@ -99,9 +117,10 @@ def _path(owner, provider):
 
 
 def files(company_id):
-    """The key files of one account, for deleting the account."""
+    """The key files of one account and its notice, for deleting the account."""
     owner = _owner(company_id)
-    return [path for path in (_path(owner, p) for p in config.PROVIDERS) if os.path.isfile(path)]
+    return [path for path in (_path(owner, p) for p in (*config.PROVIDERS, NOTICE))
+            if os.path.isfile(path)]
 
 
 def _read(path):
@@ -222,6 +241,7 @@ def save(company_id, provider, data):
         raise ProductError(f"没有保存：{p['label']}不接受这个密钥。请检查有没有复制完整，地区选得对不对。"
                            + p["refused"])
     _store(owner, provider, region, api_key, True)
+    forget_notice(company_id)           # a new key: should it fail too, the seller hears of it
 
 
 def check(company_id, provider):
@@ -265,6 +285,92 @@ def of(company_id):
     return out
 
 
+def _is_owner(company_id):
+    owner = CustomerStore().get_by_id(CustomerStore().owner_id())
+    email = (metrics_store.get_company_account_email(company_id) or "").strip().lower()
+    return bool(owner and email) and (owner["email"] or "").strip().lower() == email
+
+
+def payer(company_id, own=False):
+    """Who pays for the model calls of an account's work: a providers.Payer.
+
+    `own` is for the work that has always used the account's own key first: the texts of 商品素材
+    and 获客, and 聊天. A key of theirs that cannot be read is an error. Reports ask without it, and
+    then only a seller who has to pay is asked for a key."""
+    if not config.sellers_pay() or (company_id and _is_owner(company_id)):
+        return providers.Payer(of(company_id) if own else None, server=True)
+    if not company_id:
+        return providers.Payer(missing=providers.NOBODY)
+    if config.local_model_mode():
+        return providers.Payer()                # a model on this computer costs nobody anything
+    try:
+        keys = of(company_id)
+    except ProductError as e:
+        if own:
+            raise
+        return providers.Payer(missing=str(e))
+    rules = pack()["providers"]
+    ready = any(rules[name].get("models") for name in keys)
+    return providers.Payer(keys, missing="" if ready else providers.NO_KEY)
+
+
+def missing(company_id):
+    """Why no model can work for this account, in its words, or "" when one can. Asked before a
+    piece of work that needs a model starts, and before its files are read."""
+    return payer(company_id).missing
+
+
+@contextlib.contextmanager
+def account(company_id, who=None):
+    """Model calls inside are paid by this account (`who`, or `payer`). Every thread and every
+    timed job opens it itself, because neither sees what the request before it had open. A model
+    that answers on the seller's key ends the notice that one did not."""
+    who = who or payer(company_id)
+    try:
+        with providers.paid_by(who):
+            yield who
+    finally:
+        if who.answered and not who.refused:
+            forget_notice(company_id)
+
+
+# ---------------------------------------------------------------------------
+# The notice that timed work found no key that works
+# ---------------------------------------------------------------------------
+# One file beside the keys, there from the first such work until a key works again. The seller
+# gets one message for all of that time.
+NOTICE = "notice"
+
+
+def start_notice(company_id, what, why):
+    """Remember it, and return the id of the notice when this is the first time, else None."""
+    path, mine = _path(_owner(company_id), NOTICE), secrets.token_hex(8)
+    if _read(path) is None:
+        _put(path, json.dumps({"id": mine, "what": what, "why": why,
+                               "on": operator_items.business_today().isoformat()}).encode(),
+             replace=False)
+    return mine if _notice(company_id).get("id") == mine else None
+
+
+def _notice(company_id):
+    try:
+        kept = json.loads(_read(_path(_owner(company_id), NOTICE)) or b"null")
+    except (OSError, ValueError, ProductError):
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def standing_notice(company_id):
+    """{what, why, on} for the pages, or None. A page must not fail over it."""
+    kept = _notice(company_id) if config.sellers_pay() else {}
+    return {k: str(kept.get(k, "")) for k in ("what", "why", "on")} if kept else None
+
+
+def forget_notice(company_id):
+    with contextlib.suppress(OSError, ProductError):
+        os.unlink(_path(_owner(company_id), NOTICE))
+
+
 def _shown(kept, p):
     """A stored key as the page may see it."""
     if kept is None or kept is UNREADABLE:
@@ -277,23 +383,42 @@ def _shown(kept, p):
 def _writer(company_id):
     """The model that writes for this account and whose key pays: {label, own}, or None."""
     try:
-        keys = of(company_id)
+        who = payer(company_id, own=True)
     except ProductError:
         return None
-    with providers.own_keys(keys):
+    with providers.paid_by(who):
         name = acq_writer.model()
     if name is None:
         return None
-    label = next((m["label"] for m in config.MODEL_CHOICES if m["id"] == name), name)
-    return {"label": label, "own": config.provider_for(name) in keys}
+    return {"label": _label(name), "own": config.provider_for(name) in who.keys}
+
+
+def _label(model_id):
+    return (config.get_model(model_id) or {}).get("label", model_id)
+
+
+def cost(company_id):
+    """What the AI has cost this account this month, roughly: list prices, in ¥."""
+    today = operator_items.business_today()
+    start = datetime(today.year, today.month, 1, tzinfo=config.app_timezone())
+    return {"month": f"{today.year} 年 {today.month} 月",
+            "yuan": round(metrics_store.model_cost_since(
+                company_id, start.astimezone(timezone.utc).replace(tzinfo=None)), 2)}
 
 
 def payload(company_id):
-    owner = _owner(company_id)
-    return {"writer": _writer(company_id), "providers": [
-        {"key": name, "label": p["label"], "uses": p["uses"], "limit": p["limit"],
-         "regions": [{"key": k, "label": r["label"], "get": r["get"]}
-                     for k, r in p["regions"].items()],
-         "server": providers.server_key(name) is not None,
-         "saved": _shown(_load(owner, name), p)}
-        for name, p in pack()["providers"].items()]}
+    owner, who = _owner(company_id), payer(company_id)
+    all_of_it = not who.server          # this account's key pays for everything the AI does
+    with providers.paid_by(who):
+        return {"writer": _writer(company_id), "all": all_of_it, "missing": who.missing,
+                "notice": standing_notice(company_id),
+                "cost": cost(company_id), "providers": [
+            {"key": name, "label": p["label"], "limit": p["limit"],
+             "uses": p.get("uses_all") if all_of_it and p.get("uses_all") else p["uses"],
+             "models": [_label(m) for m in dict.fromkeys((p.get("models") or {}).values())],
+             "guide": p.get("guide"),
+             "regions": [{"key": k, "label": r["label"], "get": r["get"]}
+                         for k, r in p["regions"].items()],
+             "server": providers.server_key(name) is not None,
+             "saved": _shown(_load(owner, name), p)}
+            for name, p in pack()["providers"].items()]}

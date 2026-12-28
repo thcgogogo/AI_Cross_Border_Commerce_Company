@@ -23,8 +23,8 @@ from datetime import datetime
 from . import (ar_aging_engine, ar_templates, config, dunning, metrics_store, usage, verification,
                workflow_chassis)
 from .models import (DUNNING_TIER_HANDOFF, RUN_FAILED, RUN_SUCCEEDED)
-from .providers import ModelRouter
-from .workflow_fusion import step_options, workflow_router
+from .providers import KeyRefused, ModelRouter
+from .workflow_fusion import step_options
 
 # Verbatim header the aging facts are injected under (same contract as RECON_HEADER).
 AR_HEADER = (
@@ -71,8 +71,9 @@ class AROrchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = workflow_router("ar", company_id, run_id, memory=memory,
-                                       cost_listener=_tally, legacy_factory=ModelRouter)
+            self.llm = workflow_chassis.run_models(
+                "ar", company_id, run_id, memory=memory, cost_listener=_tally,
+                legacy_factory=ModelRouter)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -154,9 +155,9 @@ class AROrchestrator:
                 f"¥{bridge.get('imbalance', 0):,.2f}，请人工复核数据源。\n\n")
 
     def _write_report(self, result):
-        if self.facts_only:
-            return (self._bridge_banner(result) + self._fallback_body(result)
-                    + "\n\n" + workflow_chassis.FACTS_ONLY_NOTE)
+        if self.llm is None:
+            return self._figures(result, workflow_chassis.FACTS_ONLY_NOTE if self.facts_only
+                                 else workflow_chassis.no_words())
         cfg = config.ar_writer()
         user = self._writer_prompt(result)
         if getattr(self.llm, "fusion_enabled", False):
@@ -167,6 +168,9 @@ class AROrchestrator:
                 **step_options(self.llm, "ar.report", verification.fact_validator(result.get("facts_block"))),
                 model=config.ar_writer_model(), effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 4000))
+        except KeyRefused as e:
+            self.memory.log("ceo", f"没有写文字说明：{e}", type="warning")
+            return self._figures(result, workflow_chassis.no_words(str(e)))
         except Exception as e:
             self.memory.log("ceo", f"报告撰写改用系统结果直接生成（{e}）。", type="info")
             prose = self._fallback_body(result)
@@ -174,7 +178,7 @@ class AROrchestrator:
         banner = self._bridge_banner(result)
         warning = ""
         try:
-            audit = verification.audit_report_result(
+            audit = workflow_chassis.audit_numbers(
                 prose, self._known_numbers(result), self.llm)
             unverified = audit["unverified"]
             warning = verification.build_audit_result_warning(audit)
@@ -192,6 +196,9 @@ class AROrchestrator:
             prose = self._fallback_body(result)
 
         return banner + warning + prose
+
+    def _figures(self, result, note):
+        return self._bridge_banner(result) + self._fallback_body(result) + "\n\n" + note
 
     def _writer_prompt(self, result):
         s = result.get("summary", {})
@@ -290,7 +297,11 @@ class AROrchestrator:
             type="success")
 
     def _write_dunning_draft(self, facts, pack):
-        """Draft from engine facts, then audit. Return the body and reviewer-only warning."""
+        """Draft from engine facts, then audit. Return the body and reviewer-only warning.
+        Without a model, or when the seller's key is refused, it is the fixed letter: every
+        figure in it is the engine's."""
+        if self.llm is None:
+            return self._fallback_draft(facts), ""
         cfg = config.dunning_writer(facts["tier"])
         cap = ar_templates.dunning_config(pack)["length_caps"].get("email", 400)
         user = (
@@ -308,11 +319,13 @@ class AROrchestrator:
                                verification.fact_validator(facts["facts_block"], require_all=True)),
                 model=config.dunning_writer_model(), effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 800))
+        except KeyRefused:
+            return self._fallback_draft(facts), ""
         except Exception:
             body = self._fallback_draft(facts)
         warning = ""
         try:
-            audit = verification.audit_report_result(
+            audit = workflow_chassis.audit_numbers(
                 body, set(facts.get("known_numbers") or []), self.llm, step="ar.draft_audit")
             warning = verification.build_audit_result_warning(audit)
             if getattr(self.llm, "fusion_enabled", False):

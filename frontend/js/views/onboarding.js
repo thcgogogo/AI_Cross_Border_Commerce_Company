@@ -19,6 +19,7 @@ import { feedHTML, startRunFeed } from "../run_feed.js";
 import { mountImportFlow } from "../import_flow.js";
 import { navigate } from "../main.js";
 import { openLoginModal } from "./auth.js";
+import { askForKey } from "./model_keys.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -63,6 +64,9 @@ export function init() {
   $("onboardClose").addEventListener("click", () => {
     try { localStorage.setItem(obDismissKey(), "1"); } catch (e) { /* private mode */ }
     closeOnboarding();
+  });
+  $("onboardRoot").addEventListener("click", (e) => {       // to 设置, for a key
+    if (e.target.closest("[data-nav]")) closeOnboarding();
   });
 }
 
@@ -149,6 +153,8 @@ function renderOnboard() {
   body.innerHTML = (builders[obStep] || obStep1HTML)();
   wireOnboardBody(body);
   if (obStep === 4) obMountImport(body);
+  const start = body.querySelector("#obGenBtn");
+  if (start) askForKey(body.querySelector("#obKey")).then((missing) => { if (missing) start.disabled = true; });
   body.scrollTop = 0;
 }
 
@@ -287,6 +293,7 @@ function obStep5HTML() {
   return `
     <h2 class="ob-h">第 5 步 · 自动生成第一份报告</h2>
     <p class="ob-sub">这是见证时刻：AI 团队规划任务、读取数据、撰写成稿 — 全程直播。</p>
+    <div id="obKey"></div>
     <div class="ob-card">
       ${action}
       ${feed}

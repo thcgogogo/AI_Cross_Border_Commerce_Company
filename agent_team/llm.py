@@ -13,7 +13,6 @@ live in exactly one place:
   - Retries transient network / rate-limit errors with backoff.
 """
 
-import os
 import time
 
 import anthropic
@@ -32,12 +31,16 @@ class LLMError(RuntimeError):
 WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
 
 
+def clean_key(raw):
+    """A key without the whitespace and quotes it picks up when it is pasted into .env."""
+    return (raw or "").strip().strip('"').strip("'").strip() or None
+
+
 class LLMClient:
     def __init__(self, api_key=None, cost_listener=None):
-        api_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
-        # Strip whitespace/quotes a key can pick up when pasted into .env.
-        if api_key:
-            api_key = api_key.strip().strip('"').strip("'").strip()
+        # providers.py alone reads the keys of the server: it knows for whom they may pay.
+        from .providers import server_key
+        api_key = clean_key(api_key) or server_key("anthropic")
         if not api_key:
             raise LLMError(
                 "No ANTHROPIC_API_KEY found. Copy .env.example to .env and paste "

@@ -1089,6 +1089,9 @@ blockquote + blockquote { margin-top: -14px; }
 .set-h { margin: 44px 0 14px; font-size: 24px; font-weight: 500; letter-spacing: -.02em; }
 .mk-writer { margin: 0 0 20px; }
 .mk-saved { overflow-wrap: anywhere; }
+.key-notice { margin: 22px 0; }
+.key-notice p { margin: 0; }
+.key-notice p + p { margin-top: 10px; }
 .usage-notice { width: 100%; max-width: 1080px; margin: 0 auto; padding: 20px 24px 0; }
 .usage-notice .card { background: var(--raised); border-color: var(--line-2); font-size: 15px; }
 .usage-notice p { margin: 0; color: var(--ink-2); }

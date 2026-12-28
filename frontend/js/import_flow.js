@@ -22,6 +22,7 @@
 // ===========================================================================
 import * as api from "./api.js";
 import { esc, fmtBytes } from "./components.js";
+import { askForKey } from "./views/model_keys.js";
 
 export function mountImportFlow(host, { lead, onboarding = false, onFinished = null } = {}) {
   let staged = [];        // File objects (sent to estimate AND start)
@@ -70,6 +71,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     });
     fileInput.addEventListener("change", () => { addFiles(fileInput.files); fileInput.value = ""; });
     paintStaged();
+    askForKey(root).then((missing) => { if (missing) stop(); });     // reading them needs a model
   }
 
   function addFiles(list) {

@@ -8,7 +8,8 @@ Tangent AI is an **MIT-licensed, self-hosted framework for a one-person cross-bo
 e-commerce company** (Amazon / TikTok sellers). One seller runs it on their own
 computer or server and brings their own model API keys. There are no plans, prices,
 balances or quotas anywhere: every feature is on for every account, and model costs
-are paid directly by the seller's keys (each run records its cost at catalog prices).
+are paid directly by the seller's keys (each run records its cost at catalog prices). On a server with
+several accounts each seller's own key pays for the AI they use (see "Who pays").
 
 Five surfaces, all sign-in required. The first is the front page, the others are reached from it:
 
@@ -20,7 +21,8 @@ Five surfaces, all sign-in required. The first is the front page, the others are
   image attachments, pin/search/Markdown export, live web search, Agent mode (one model
   runs a tool loop that generates files), per-conversation personas (角色), and a
   hand-off that turns a conversation into a full report run (`Run(kind="fusion_seed")`).
-  Only models whose key is configured are used; none → 400 `no_models_configured`.
+  Only models whose key is configured are used; none → 400 `no_models_configured`. Where every seller's
+  own key pays it is the owner's alone (`app._council_for_the_owner`: 403 `owner_only`).
 - **工作流** (`/workflow`) — the source-verified workflows: the report team (Excel →
   a one-page weekly report with every number traceable, delivered on a schedule) on one
   page, **数据分析+报告生成**; the **跨境财务** hub (对账, 应收账款+催收, 三流合一, 发票审核,
@@ -144,6 +146,17 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
   the names and costs of older chats and runs. `retires` is the day it is switched off; nothing reads it. The first model of a
   provider is the one picked by its key (the writers on an own key, the workflows), so keep a listed one there. Only the Alibaba
   models were checked (2026-12-27).
+- **Who pays** (`config.sellers_pay()`: `SELLERS_PAY_FOR_AI`, else on with `APP_ENV=production`). The keys in `.env` pay for the
+  owner's account and for nobody else's. `providers.server_key` is the only door to them, and gives none unless the call runs
+  inside `with model_keys.account(company_id)` of the owner; **a call that does not say for whom it runs is refused**. A new
+  thread and every timed job must open it themselves (`app._run_for` does for runs), and a new piece of work that needs a model
+  asks `app._needs_key` before it starts and before it reads files. For a seller `providers.payable` puts the models of
+  `model_keys.yaml` in the place of those their key cannot pay for (`write` / `small` inside `small_job()` / `search`), and the
+  cost listener gets the model that ran. `workflow_chassis.run_models` gives None without a key: the report then holds the figures
+  and `no_words`. A refusal of Alibaba arrives as `KeyRefused` in Chinese. Sellers never get the council of `FUSION_WORKFLOWS`.
+  After timed work `app._tell_key` tells a seller once that no key worked (`model_keys.start_notice`, a file beside the keys);
+  a model that answers on their key, or a new key, ends it. The site's own `MI_SEARCH_API_KEY` still collects the market news.
+  `tests/test_sellers_pay*.py` run every feature as an invented seller and fail when a new file asks a model.
 - **模型密钥** (on `/settings`; `/model-keys` still opens it; `model_keys.py`): an account's own keys for Alibaba (`qwen`) and
   ByteDance (`bytedance`, no feature uses it yet). A key is tested by asking for the provider's list
   of models, which runs none, and stored only when accepted; no clear answer is a 502, never "wrong
@@ -152,12 +165,12 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
   `<MEMORY_DIR>/model_keys/` (`FERNET_KEYS`, else a generated `.secret` beside them), bound to the
   account's email, read again on every use because several processes share it. Never put a key in
   `os.environ` (`load_env` overrides it and every account shares it), in the database or in
-  `profile_json` (which goes to the browser). `providers.own_keys(model_keys.of(company_id))` makes
-  the calls inside it use them; a new thread has to open it again (`app._write_draft`), except those of `fusion_runtime.run_council`,
-  which carry the caller's context. Only the three
-  writers of 商品素材 and 获客 and 聊天 do so: with an own key they write with a model it pays for
-  (`acq_writer.model`), and one that cannot be read stops them instead of spending the server's. 聊天 never
-  uses the server's key at all.
+  `profile_json` (which goes to the browser). `model_keys.payer` makes the
+  `providers.Payer` that the calls inside `account` use; the threads of `fusion_runtime.run_council` carry the caller's context.
+  With the rule off, and for the owner, only the three writers of 商品素材 and 获客 and 聊天 use an own key (`payer(…, own=True)`):
+  they write with a model it pays for (`acq_writer.model`), and one that cannot be read stops them instead of spending the
+  server's. 聊天 never uses the server's key at all. 设置 also shows how to get a key (`guide` in `model_keys.yaml`, read from
+  Alibaba's pages on 2026-12-29) and what the AI has cost the account this month (`model_keys.cost`: its runs, at list prices).
 
 ### Data (the company brain)
 `db.py` + `models.py` (SQLAlchemy) + `metrics_store.py`: every metric from every run is
@@ -569,7 +582,7 @@ say so, the cost example is checked against `acq_costs.limit`, and `WHO` tells t
 `industry_packs.py` + `templates_industry/*/pack.yaml` (per-industry KPI/section packs) ·
 `pdf_report.py` (branded CJK PDF) · `delivery.py` + `scheduler.py` (email / 企业微信 webhook,
 cron in Asia/Shanghai; root `scheduler.py` is the separate worker for docker; add a built-in
-job in `app.register_system_jobs`, which both processes call) ·
+job in `app.register_system_jobs`, which both processes call; the worker reads the sellers' keys too, so it needs `MEMORY_DIR`) ·
 `deliverables.py` + `file_tools.py` (generate / parse files) · `workspace.py` (approved
 folders: a 定时任务's pinned files must be the account's uploads or inside `TANGENT_WORKSPACE_ROOTS`) · `onboarding.py` (the 6-step
 wizard state) · `helpdocs.py` (`docs/help/*.md` → `/help`) · `security.py` `sms.py`.
@@ -582,7 +595,7 @@ product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok S
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理, 本周行动, 效果追踪);
 商品素材 (Listing 改进, 商品图片, 商品视频); 聊天 (the front page, eleven topics, work buttons, report / finance / photo / new-product files, PDF);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
-(own keys for 聊天 and the writers of 商品素材 and 获客); usage records with the owner page, a copy of an account's data and its
+(own keys for 聊天 and the writers of 商品素材 and 获客, and on a server for everything a seller does with AI); usage records with the owner page, a copy of an account's data and its
 deletion; invitations, blocking and reset links from the owner page; password links, invitations and notes by email. Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
