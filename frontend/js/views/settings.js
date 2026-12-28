@@ -5,6 +5,7 @@
 //   产品成本表     where it is, and what is still missing in it
 //   自动收取文件   the folder the app watches, what it is waiting for and what it ran
 //   今日晨报       the facts of 今日 by email or 企业微信 each morning
+//   修改密码       which signs out every other device (password.js)
 //   我的数据       what is recorded about the account, its copy and its end (my_data.js)
 //
 // The folder and the email come from /api/today/*: Python decides everything, this page shows it and sends
@@ -15,6 +16,7 @@ import { esc, pageHead, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { mountKeys } from "./model_keys.js";
 import { mountMyData } from "./my_data.js";
+import { mountPassword } from "./password.js";
 import { fmtNextRun } from "./schedule.js";
 import { when } from "./today.js";
 
@@ -115,6 +117,7 @@ export async function mount(el) {
     <h2 class="set-h">模型密钥</h2><div data-part="keys">${skeletonCard()}</div>
     <h2 class="set-h">店铺和文件</h2>
     <div data-part="costs"></div><div data-part="pickup"></div><div data-part="digest"></div>
+    <h2 class="set-h">账户</h2><div data-part="password"></div>
     <h2 class="set-h">我的数据</h2><div data-part="mine">${skeletonCard()}</div></div>`;
   const page = el.firstElementChild;
   const part = (name) => page.querySelector(`[data-part="${name}"]`);
@@ -184,6 +187,7 @@ export async function mount(el) {
     else if (button.classList.contains("td-pickup-check")) changePickup(button, api.checkTodayPickup);
   });
 
+  mountPassword(part("password"));
   // Each part loads alone: one that fails says so and leaves the others usable.
   const load = async (name, call, show) => {
     try {

@@ -15,9 +15,9 @@ async function copyText(text) {
   }
 }
 
-// Copies, and says so on the button for a moment.
-export async function copyFrom(button, text) {
+// Copies, and says so on the button for a moment. `words`: before, done, failed.
+export async function copyFrom(button, text, words = ["复制", "已复制", "请手动复制"]) {
   const done = await copyText(text);
-  button.textContent = done ? "已复制" : "请手动复制";
-  setTimeout(() => { button.textContent = "复制"; }, 1500);
+  button.textContent = done ? words[1] : words[2];
+  setTimeout(() => { button.textContent = words[0]; }, 1500);
 }

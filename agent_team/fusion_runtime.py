@@ -11,6 +11,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -226,8 +227,9 @@ def run_council(messages, models=None, *, preferred_model=None, fuser=None, max_
     view = messages_for_model or (lambda model: messages)
     pool = ThreadPoolExecutor(max_workers=len(models), thread_name_prefix="fusion")
     try:
-        futures = {pool.submit(_call, m, view(m), max_tokens, web_search, member_end,
-                               validate, call): m for m in models}
+        # Each thread gets a copy of the caller's context, which says whose model keys to use.
+        futures = {pool.submit(copy_context().run, _call, m, view(m), max_tokens, web_search,
+                               member_end, validate, call): m for m in models}
         answers = _collect(futures, member_end)
         good = [a for a in answers if a["ok"]]
         if not good:
@@ -245,8 +247,8 @@ def run_council(messages, models=None, *, preferred_model=None, fuser=None, max_
         if not _supported(judge_model) or not providers.model_available(judge_model):
             judge_model = good[0]["model"]
         prompts = _judge_messages(view(judge_model), good)
-        future = pool.submit(_call, judge_model, prompts, judge_max_tokens or max_tokens, False,
-                             deadline, validate, call)
+        future = pool.submit(copy_context().run, _call, judge_model, prompts,
+                             judge_max_tokens or max_tokens, False, deadline, validate, call)
         judge = _collect({future: judge_model}, deadline)[0]
         if not judge["ok"]:
             return CouncilResult("judge_failed", answers, judge=judge,

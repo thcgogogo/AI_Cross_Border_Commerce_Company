@@ -26,6 +26,7 @@ import * as studio from "./views/studio.js";
 import * as settings from "./views/settings.js";
 import * as chat from "./views/chat.js";
 import * as owner from "./views/owner.js";
+import * as join from "./views/join.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -129,15 +130,18 @@ async function render() {
     path = `/cross-border/${cb[1]}${cb[2] || ""}`;
     history.replaceState({}, "", path);
   }
-  if (path === "/login") path = "/"; // the landing renders; boot opens the modal
+  // A one-time link of the owner (/login#invite=…): its secret leaves the address at once.
+  const link = path === "/login" && (location.hash || "").match(/^#(invite|reset)=(.*)$/);
+  if (link) history.replaceState({}, "", "/");
+  else if (path === "/login") path = "/"; // the landing renders; boot opens the modal
   if (path === "/" && state.account) { // the landing page is for visitors
     path = HOME;
     history.replaceState({}, "", path);
   }
 
-  let matched = null;
-  let params = {};
-  for (const r of ROUTES) {
+  let matched = link ? { view: () => join } : null;
+  let params = link ? { kind: link[1], token: link[2] } : {};
+  if (!link) for (const r of ROUTES) {
     const m = path.match(r.pattern);
     if (m) { matched = r; params = r.params ? r.params(m) : {}; break; }
   }
@@ -150,7 +154,7 @@ async function render() {
   drawWayBack(!!state.account && !CHAT.test(path));
   // Show 返回 on every page except the first one (where there's nowhere back to).
   const backBtn = $("backBtn");
-  if (backBtn) backBtn.hidden = (path === "/" || path === HOME);
+  if (backBtn) backBtn.hidden = (path === "/" || path === HOME || !!link);
   window.scrollTo(0, 0);
 
   if (!matched) {

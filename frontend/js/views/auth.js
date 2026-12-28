@@ -2,11 +2,11 @@
 // auth.js — 登录 / 注册 / 重置密码 modals + the top-right account widget.
 //
 // Sign-up follows the server's policy (/api/meta → signup.mode): the first
-// account becomes the site owner; after that only invited emails
-// (SIGNUP_ALLOWED_EMAILS) may register, and with no invite list the sign-up
-// buttons are hidden. SMS fields show only when the server turned SMS on
-// (PHONE_VERIFICATION=1); otherwise a forgotten password is reset on the
-// server with scripts/reset_password.py, and the reset modal says so.
+// account becomes the site owner; after that sellers join with a link from the
+// owner (join.js), and only emails in SIGNUP_ALLOWED_EMAILS may register here.
+// With no such list the sign-up buttons are hidden. SMS fields show only when
+// the server turned SMS on (PHONE_VERIFICATION=1); otherwise a forgotten
+// password needs a reset link from the owner, and the reset modal says so.
 // ===========================================================================
 import * as api from "../api.js";
 import { state, setAccount, loadChangelogState, loadMeta, bus } from "../state.js";
@@ -61,7 +61,7 @@ export const openEntryModal = () => (signupMode() === "first_owner" ? openSignup
 const SIGNUP_COPY = {
   first_owner: {
     title: "创建所有者账户",
-    sub: "这是本站的第一个账户，它将成为站点所有者。之后只有你加入邀请名单（SIGNUP_ALLOWED_EMAILS）的邮箱才能注册。",
+    sub: "这是本站的第一个账户，它将成为站点所有者。之后别人要用，需要你在站点管理页面（/owner）给他一个邀请链接。",
   },
   invite_only: {
     title: "注册",
@@ -69,7 +69,7 @@ const SIGNUP_COPY = {
   },
   closed: {
     title: "注册",
-    sub: "本站未开放注册。需要账户请让站点所有者把你的邮箱加入邀请名单（SIGNUP_ALLOWED_EMAILS）。",
+    sub: "本站未开放注册。需要账户请向站点所有者要一个邀请链接。",
   },
 };
 
@@ -218,7 +218,7 @@ export function openLoginModal() {
   if (foot) {
     foot.innerHTML = signupOpen()
       ? `还没有账户？<button type="button" class="link-btn" id="loginToSignup">${esc(signupLabel())}</button>`
-      : "需要账户？请让站点所有者邀请你的邮箱。";
+      : "需要账户？请向站点所有者要一个邀请链接。";
     const go = $("loginToSignup");
     if (go) go.addEventListener("click", () => { closeLoginModal(); openSignupModal(); });
   }
@@ -374,8 +374,8 @@ async function doSignup() {
 }
 
 // ---------------------------------------------------------------------------
-// 重置密码 — an SMS code when the server has SMS on; otherwise the password is
-// reset on the server (scripts/reset_password.py) and the modal says how.
+// 重置密码 — an SMS code when the server has SMS on; otherwise a link from the
+// owner of the site (join.js), who resets their own password on the server.
 // ---------------------------------------------------------------------------
 function resetModalHTML() {
   return `
@@ -386,10 +386,11 @@ function resetModalHTML() {
         <h2>重置密码</h2>
         <button id="resetClose" class="modal-close" aria-label="关闭">&times;</button>
       </div>
-      <div id="resetCliHint" hidden>
-        <p class="modal-sub">本站没有开启短信验证，密码需要在服务器上重置。请站点所有者在项目目录运行：</p>
-        <pre class="modal-code"><code>python scripts/reset_password.py 你的邮箱</code></pre>
-        <p class="modal-hint">按提示输入两次新密码（至少 8 位）。重置后，这个账户在所有浏览器上都会退出登录。</p>
+      <div id="resetHint" hidden>
+        <p class="modal-sub">请联系站点所有者，要一个重置密码的链接。打开链接就能设置新密码；链接只能用一次，请收到后尽快使用。</p>
+        <details class="td-group"><summary>我就是站点所有者</summary>
+          <p class="modal-hint">在服务器的项目目录运行下面这一行，按提示输入两次新密码（至少 8 位）。重置后，这个账户在所有浏览器上都会退出登录。</p>
+          <pre class="modal-code"><code>python scripts/reset_password.py 你的邮箱</code></pre></details>
       </div>
       <form id="resetForm" autocomplete="off">
         <label class="field-label" for="resetPhone">手机号</label>
@@ -435,7 +436,7 @@ export function openResetModal(prefillEmail) {
   if (form) form.reset();
   hideEl("resetError"); hideEl("resetMsg");
   const sms = phoneVerifyOn();
-  $("resetCliHint").hidden = sms;
+  $("resetHint").hidden = sms;
   if (form) form.hidden = !sms;
   if (prefillEmail) $("resetEmail").value = prefillEmail;
   openModal("resetModal", sms ? "resetPhone" : "resetClose");

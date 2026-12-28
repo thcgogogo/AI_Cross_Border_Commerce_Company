@@ -1,7 +1,7 @@
 // ===========================================================================
-// owner.js — the owner page (/owner): how every account uses this install, in English, because
-// only the owner of the site reads it (docs/usage-records.md). It is reached from 全部页面 beside
-// the chat; anyone else gets a 403 from the server and a sentence here.
+// owner.js — the owner page (/owner): who can sign in (owner_accounts.js) and how every account uses
+// this install, in English, because only the owner of the site reads it (docs/usage-records.md). It
+// is reached from 全部页面 beside the chat; anyone else gets a 403 from the server and a sentence here.
 //
 // usage_report.py adds everything up; this page only draws it. An account that is not recorded is
 // named as such and never shown as zero, and a figure that is not known says "unknown".
@@ -9,6 +9,8 @@
 import * as api from "../api.js";
 import { esc, pageHead, skeletonCard } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
+import { mountAccounts } from "./owner_accounts.js";
+import { nowrap, table, time } from "./owner_parts.js";
 
 const PERIODS = { 7: "7 days", 30: "30 days", 90: "90 days", 364: "1 year" };
 const HEIGHT = 170;
@@ -19,27 +21,13 @@ const count = (n) => Number(n || 0).toLocaleString("en-US");
 const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 const spent = (minutes) => (minutes < 120 ? plural(minutes, "minute") : plural(Math.round(minutes / 60), "hour"));
 const yuan = (text) => `¥${text}`;
-const time = (iso) => (iso ? new Date(iso).toLocaleString("en-GB",
-  { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 // "2026-06-01" is a day of the app's time zone: no Date in between may move it.
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const day = (iso) => (iso ? `${Number(iso.slice(8, 10))} ${MONTHS[iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}` : "—");
 const shortDay = (iso) => day(iso).slice(0, -5);
 const amount = (text) => (text == null ? unknown : Number(text).toLocaleString("en-US",
   { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-const nowrap = (text) => `<span style="white-space:nowrap">${esc(text)}</span>`;
 const unknown = `<span class="muted">unknown</span>`;
-
-// ---- tables --------------------------------------------------------------------------------------
-// `columns`: [title, row → HTML, is it a number].
-function table(columns, rows, none = "Nothing in this period.") {
-  if (!rows.length) return `<p class="muted">${none}</p>`;
-  const cls = (c) => (c[2] ? ' class="num"' : "");
-  return `<div class="acq-scroll" tabindex="0"><table class="acq-table"><thead><tr>${
-    columns.map((c) => `<th scope="col"${cls(c)}>${c[0]}</th>`).join("")}</tr></thead><tbody>${
-    rows.map((r) => (r.heading ? `<tr class="owner-area"><td colspan="${columns.length}">${esc(r.heading)}</td></tr>`
-      : `<tr>${columns.map((c) => `<td${cls(c)}>${c[1](r)}</td>`).join("")}</tr>`)).join("")}</tbody></table></div>`;
-}
 
 function card(title, about, body, csv, d) {
   return `<section class="card"><div class="owner-top"><h2 class="acq-h">${title}</h2>${csv
@@ -272,7 +260,9 @@ export async function mount(el) {
   let seq = 0;
 
   el.innerHTML = `<div class="page owner" lang="en">${pageHead("Owner page",
-    "How every account uses this site. Only you can open this page.")}
+    "Who can sign in, and how every account uses this site. Only you can open this page.")}
+    <div data-part="who">${skeletonCard()}</div>
+    <h2 class="set-h">How the site is used</h2>
     <div class="owner-tools"><div class="owner-periods" role="group" aria-label="Period">${
   Object.entries(PERIODS).map(([n, label]) => `<button type="button" class="ghost-btn" data-days="${n}" aria-pressed="${Number(n) === days}">${label}</button>`).join("")}</div>
       <label>Account <select class="field-input" id="ownerAccount"><option value="">All accounts</option></select></label></div>
@@ -336,6 +326,6 @@ export async function mount(el) {
   choice.addEventListener("change", () => { account = choice.value; load(); });
 
   watch.observe(body);
-  await load();
+  await Promise.all([mountAccounts(page.querySelector('[data-part="who"]')), load()]);
   return () => watch.disconnect();
 }

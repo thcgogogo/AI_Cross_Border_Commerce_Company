@@ -214,7 +214,7 @@ function sideHTML(home, chat) {
       <details class="chat-pages"><summary>全部页面</summary><ul>${home.pages.map(([href, label, what]) =>
     `<li><a href="${esc(href)}" title="${esc(what)}" data-nav>${esc(label)}</a><span>${esc(what)}</span></li>`).join("")}${
     state.usage && state.usage.is_owner ? `<li lang="en"><a href="/owner" data-nav>Owner page</a>
-      <span>How every account uses the app. Only you can open it.</span></li>` : ""}</ul></details>
+      <span>Who can sign in, and how every account uses the app. Only you can open it.</span></li>` : ""}</ul></details>
       <p class="muted acq-id">店铺以外的问题，可以用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>`;
 }
 

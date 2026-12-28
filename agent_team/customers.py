@@ -2,9 +2,9 @@
 customers.py — website accounts: sign-up, login, password changes, sessions.
 
 An account is a person who can sign in to this install: the owner (the first
-account ever created) and anyone whose email the owner invites through
-SIGNUP_ALLOWED_EMAILS. The signup policy itself lives in app.py; this module only
-stores accounts, with one atomic guarantee it needs: create_account(...,
+account ever created) and anyone the owner invites, with a one-time link (access.py)
+or through SIGNUP_ALLOWED_EMAILS. The signup policy itself lives in app.py; this
+module only stores accounts, with one atomic guarantee it needs: create_account(...,
 only_if_first=True) succeeds only while the table is empty, even when several
 workers race.
 
@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from . import config, db, security
-from .models import ACCOUNT_ACTIVE, Account
+from .models import ACCOUNT_ACTIVE, ACCOUNT_SUSPENDED, Account
 
 # Any constant works; it only has to be the same in every worker.
 _SIGNUP_LOCK_KEY = 72_514_001
@@ -42,13 +42,15 @@ class CustomerStore:
 
     # ---- create ------------------------------------------------------------
     def create_account(self, name, email, password, *, company=None, phone=None,
-                       only_if_first=False):
+                       only_if_first=False, within=None):
         """Create an account and return its record.
 
         The email is normalised (trimmed, lower-cased) and must be unique; the
         password is stored ONLY as a bcrypt hash. With only_if_first=True the
         account is created only if no account exists yet — checked in the same
         transaction as the insert, under a lock — else SignupClosed is raised.
+        `within(session, account_id)` runs in that transaction too, so what it raises
+        leaves no account behind.
         Raises ValueError for a missing email/password or a taken email."""
         email_norm = (email or "").strip().lower()
         if not email_norm:
@@ -67,6 +69,8 @@ class CustomerStore:
                             raise SignupClosed()
                     if s.query(Account.id).filter(Account.email == email_norm).first():
                         raise ValueError("这个邮箱已经注册过，请直接登录。")
+                    if within:
+                        within(s, acc_id)
                     s.add(Account(
                         id=acc_id,
                         name=(name or "").strip() or "Customer",
@@ -142,10 +146,12 @@ class CustomerStore:
                 acc.password_hash = security.hash_password(password)
             return _account_to_record(acc)
 
-    def set_password(self, customer_id_or_email, new_password):
+    def set_password(self, customer_id_or_email, new_password, *, sign_out=False,
+                     within=None):
         """Set a new password (bcrypt-hashed) for an account, resolved by id first,
         then by email. Returns the updated record, or None if no such account.
-        Raises ValueError on an empty password."""
+        Raises ValueError on an empty password. `sign_out` ends every session, and
+        `within(session, account_id)` runs, in the same transaction."""
         if not new_password:
             raise ValueError("密码不能为空。")
         ident = (customer_id_or_email or "").strip()
@@ -160,8 +166,12 @@ class CustomerStore:
                         Account.email == ident.lower()).one_or_none()
                 if acc is None:
                     return None
-                acc.password_hash = new_hash
                 cid = acc.id
+                if within:
+                    within(s, cid)
+                acc.password_hash = new_hash
+                if sign_out:
+                    acc.session_token = secrets.token_hex(16)
         return self.get_by_id(cid)
 
     def current_session_token(self, customer_id):
@@ -188,6 +198,19 @@ class CustomerStore:
                     return None
                 acc.session_token = secrets.token_hex(16)
                 return acc.session_token
+
+    def set_blocked(self, customer_id, blocked):
+        """Keep an account out, or let it in again. Blocking also ends every session, so
+        that none of them comes back to life later. Returns the record, or None."""
+        with self._lock:
+            with db.session_scope() as s:
+                acc = s.get(Account, customer_id)
+                if acc is None:
+                    return None
+                acc.status = ACCOUNT_SUSPENDED if blocked else ACCOUNT_ACTIVE
+                if blocked:
+                    acc.session_token = secrets.token_hex(16)
+        return self.get_by_id(customer_id)
 
     # ---- reads -------------------------------------------------------------
     def public_view(self, customer):

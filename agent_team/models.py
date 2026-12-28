@@ -21,10 +21,12 @@ Accounts and operations:
   audit_log           append-only security trail (login, password change, download)
   onboarding_events   the setup wizard's progress: one row per (account, step, action)
   changelog_seen      which CHANGELOG entry each account last viewed (新功能 badge)
+  account_links       one-time links to join or to set a new password (hash only)
 
 The workflows (对账, 应收账款 + 催收, 跨境财务, 市场情报, 现金位置), AI 获客 and Fusion chat
-have their own tables further down; each section says what it stores. The last section is
-使用记录: what the owner of the site may see about how each account uses the app.
+have their own tables further down; each section says what it stores. The last two sections are
+使用记录 (what the owner of the site may see about how each account uses the app) and what a server
+with several sellers needs around that.
 
 Written in the classic-declarative style so the same code runs on SQLAlchemy
 1.4 and 2.x. Each model subclasses the shared Base from db.py.
@@ -1474,3 +1476,57 @@ class SalesTotal(Base):
     units = Column(Integer, nullable=True)
     refunds = Column(Numeric(16, 2), nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ===========================================================================
+# One server for several sellers. Migration 0027 creates all three tables at once, so that the
+# approved test baseline is renewed once. access.py writes the first; nothing writes the other two
+# yet. All belong to an account and go with it (account_data.py).
+# ===========================================================================
+LINK_INVITE = "invite"             # its address may create an account
+LINK_RESET = "reset"               # its account may set a new password
+
+
+class AccountLink(Base):
+    """A one-time link the owner of the site hands out. Its secret is shown once and only the
+    SHA-256 hash is kept. A link works while it is unused, not withdrawn, in time, and the newest
+    of its kind for its address."""
+    __tablename__ = "account_links"
+
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(16), nullable=False)           # LINK_INVITE | LINK_RESET
+    email = Column(String(320), nullable=False, index=True)         # in lower case
+    account_id = Column(String(32), nullable=True, index=True)      # of an invitation: once used
+    token_hash = Column(String(64), nullable=False, unique=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    cancelled_at = Column(DateTime, nullable=True)      # withdrawn by the owner
+    mailed_at = Column(DateTime, nullable=True)         # for step 2: the app sent it by email
+
+
+class SupportMessage(Base):
+    """For step 5, not used yet: what a seller writes to the owner of the site, and the answers.
+    One conversation per account. The texts are encrypted like those of the chats."""
+    __tablename__ = "support_messages"
+
+    id = Column(Integer, primary_key=True)
+    account_id = Column(String(32), nullable=False, index=True)
+    from_owner = Column(Boolean, nullable=False, default=False)
+    body = Column(Text, nullable=False)
+    translation = Column(Text, nullable=True)
+    page = Column(String(64), nullable=True)            # where the seller was
+    error_code = Column(String(64), nullable=True)      # the app's own code, never its text
+    read_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class TermsAcceptance(Base):
+    """For step 8, not used yet: which version of the terms of use an account accepted, and when.
+    Append-only: the newest row is in force."""
+    __tablename__ = "terms_acceptances"
+
+    id = Column(Integer, primary_key=True)
+    account_id = Column(String(32), nullable=False, index=True)
+    version = Column(String(16), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

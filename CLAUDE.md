@@ -39,8 +39,8 @@ Five surfaces, all sign-in required. The first is the front page, the others are
 
 `/` is the landing page for visitors; a signed-in seller always starts at 聊天. There is **no menu**: a new page
 goes into `pages` in `chat.yaml` (全部页面 beside the chat), or nobody finds it. **设置** (`/settings`) is in the
-account area. The owner of the install also has **Owner page** (`/owner`), the only screen in English: how every
-account uses the app (see "Usage records"). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
+account area. The owner of the install also has **Owner page** (`/owner`), the only screen in English: who can sign in
+(see "Accounts") and how every account uses the app (see "Usage records"). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
 
 ## Commands
@@ -64,11 +64,11 @@ python app.py                           # http://localhost:8000  (PORT=8001 pyth
 for f in frontend/js/*.js frontend/js/views/*.js; do node --input-type=module --check < "$f" || echo "FAIL $f"; done
 
 # Accounts
-python scripts/reset_password.py you@example.com    # forgotten password (asks twice, logs out everywhere)
+python scripts/reset_password.py you@example.com    # the owner's forgotten password; a seller gets a link from /owner
 
 # Server
 docker compose up -d                    # nginx → gunicorn app + scheduler worker + Postgres 16 + redis
-alembic upgrade head                    # Postgres schema; head = 0026_usage_records
+alembic upgrade head                    # Postgres schema; head = 0027_account_access
 ```
 
 There is **no configured linter/formatter**; match the surrounding style. `pytest` and
@@ -153,7 +153,8 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
   account's email, read again on every use because several processes share it. Never put a key in
   `os.environ` (`load_env` overrides it and every account shares it), in the database or in
   `profile_json` (which goes to the browser). `providers.own_keys(model_keys.of(company_id))` makes
-  the calls inside it use them; a new thread has to open it again (`app._write_draft`). Only the three
+  the calls inside it use them; a new thread has to open it again (`app._write_draft`), except those of `fusion_runtime.run_council`,
+  which carry the caller's context. Only the three
   writers of 商品素材 and 获客 and 聊天 do so: with an own key they write with a model it pays for
   (`acq_writer.model`), and one that cannot be read stops them instead of spending the server's. 聊天 never
   uses the server's key at all.
@@ -166,7 +167,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
 - **SQLite (default, zero-config):** `db.init_db` drops the retired SaaS-era tables and
   columns (`RETIRED_TABLES` / `RETIRED_COLUMNS`, rebuilding tables with Alembic batch
   ops), then `create_all`, then adds missing columns. Must run before the first insert.
-- **Postgres:** Alembic only (`migrations/versions/`, head `0026_usage_records`).
+- **Postgres:** Alembic only (`migrations/versions/`, head `0027_account_access`).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
@@ -493,11 +494,24 @@ code with its source); its links go to the page as `outside`, never into `names`
 
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
-after that only emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
+after that sellers join with a one-time link of the owner, and emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
 `signup_closed`). `/api/meta` exposes `signup.mode` (`first_owner` / `invite_only` /
 `closed`), never the list. SMS verification is off unless `PHONE_VERIFICATION=1`; with it
 off, `/api/send-code` and `/api/reset-password` return 404 `sms_disabled` and passwords
-are reset with `scripts/reset_password.py`.
+are reset with a link of the owner (the owner's own with `scripts/reset_password.py`).
+
+`access.py` is what the owner does on `/owner` (`owner_accounts.js`, `/api/owner/accounts*`, `/api/owner/invitations*`,
+`/api/owner/history`). **Links** (`account_links`): `<APP_BASE_URL>/login#invite=<secret>` or `#reset=…`. The secret stands after the
+"#", because the request log writes paths; `main.js` takes it out of the address and `join.js` posts it. Never put it in a
+path, a query, a log or the detail of an audit row, and never build a link from the Host header. Only its hash is
+stored, the newest link of a kind for an address is the only one that works, and it is taken in the transaction that uses it
+(`CustomerStore.create_account` / `set_password`, `within`). A dead link gets one answer whatever the reason (410 `link_gone`).
+The app sends no link itself. **Blocked** (`accounts.status = suspended`, `CustomerStore.set_blocked`): `app._current_customer` answers
+None, so every route sees a visitor. Timed work asks for itself: a **new built-in job that works for an account must use
+`app._timed_customer`**, and whatever sends goes through `delivery._send_each_once`, which checks once more. Nothing is
+switched off, so unblocking brings everything back. **History** is the audit log in English words; the owner's actions are stored
+as `block cus_…` or `invite link:12`, without an address. The texts of `access.py` are English, those of `app.py` Chinese.
+`support_messages` and `terms_acceptances` are empty tables for later steps.
 
 ### Usage records
 使用记录 on screen; `docs/usage-records.md` has the rules and the reasons. What accounts do with the app, for the
@@ -523,7 +537,7 @@ of a deleted account stays without its data, so that its number is never given a
 product's sections as in-page tabs (workbench / report_new / reports / schedule / brain);
 the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-select a tab. That page, not
 signing in, opens the 新手引导 wizard the first time. `settings.js` is 设置: `model_keys.js`, a link to the
-产品成本表, 自动收取文件, 今日晨报 and 我的数据. `usage.js` runs beside every page; `main.js` may import new modules but not use a new
+产品成本表, 自动收取文件, 今日晨报, 修改密码 (`password.js`) and 我的数据. `usage.js` runs beside every page; `main.js` may import new modules but not use a new
 name while it starts, because `tests/test_page_shell.py` runs it with a fixed set. Each page is mounted into an element of its own inside `#view`, thrown away
 when it is left; what a view adds to `document` or `window` it must remove itself.
 `landing.js` renders its own nav/footer (`body.landing-mode`).
@@ -558,7 +572,7 @@ product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok S
 商品素材 (Listing 改进, 商品图片, 商品视频); 聊天 (the front page, eleven topics, work buttons, report / finance / photo / new-product files, PDF);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
 (own keys for 聊天 and the writers of 商品素材 and 获客); usage records with the owner page, a copy of an account's data and its
-deletion. Planned (no code
+deletion; invitations, blocking and reset links from the owner page. Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.

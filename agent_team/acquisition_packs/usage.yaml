@@ -46,9 +46,10 @@ pages:
 # tests/test_usage_catalogue.py checks that no function is forgotten.
 areas:
   Account:
-    sign_up: [Signed up, signup]
+    sign_up: [Signed up, signup, invite_accept]
     sign_in: [Signed in, login]
-    password_reset: [Reset the password, reset_password]
+    password_reset: [Reset the password, reset_password, reset_by_link]
+    password_change: [Changed the password, account_password]
     model_key: [Entered or removed a model key, model_key_save, model_key_delete, model_key_check]
   Chat:
     chat_question: [Asked a typed question, chat_ask]
@@ -126,9 +127,11 @@ areas:
     first_steps: [Went through the first steps, onboarding_company, onboarding_upload, onboarding_demo_data, onboarding_kpi_confirm, onboarding_generate, onboarding_schedule]
 
 # Never recorded, although they are no GET. Signing out, one step on the way to another action,
-# and what the seller does with these records themselves.
+# what the seller does with these records themselves, and what the owner does with accounts, which
+# is in the audit log.
 ignored: [logout, logout_all, send_code, onboarding_start, onboarding_skip, brain_import_estimate,
-  brain_experience, usage_page, usage_choose, usage_clear, account_delete]
+  brain_experience, usage_page, usage_choose, usage_clear, account_delete, link_check,
+  owner_invite, owner_withdraw, owner_reset_link, owner_block]
 
 # After one of these the monthly sales totals are worked out again.
 sales_actions: [chat_files, ads_file, ads_clear, buyers_file, buyers_clear, creators_file, creators_clear]

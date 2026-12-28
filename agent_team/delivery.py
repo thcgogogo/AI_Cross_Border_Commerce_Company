@@ -26,7 +26,7 @@ from email.message import EmailMessage
 from urllib.parse import urlparse
 
 from . import config, crypto, fusion_tools, metrics_store, pdf_report
-from .models import DELIVERY_FAILED, DELIVERY_SENT
+from .models import DELIVERY_FAILED, DELIVERY_SENT, DELIVERY_SKIPPED
 
 
 def valid_wechat_webhook(url):
@@ -230,17 +230,22 @@ def _attempt(ch, send, *, job_id=None, run_id=None):
     return json.dumps({"channel": ch, "ok": ok, "status": status, "error": err})
 
 
-def _send_each_once(channels, scope, send, *, job_id=None, run_id=None, log=None):
+def _send_each_once(company_id, channels, scope, send, *, job_id=None, run_id=None, log=None):
     """`send(channel) -> (ok, error)` over each distinct channel, at most once per
     `scope` + channel: a replay returns the recorded result instead of sending again.
+    Work that was running when its account was blocked ends here without sending.
     Returns a list of per-channel result dicts; never raises."""
     results = []
     for ch in dict.fromkeys((v or "").strip().lower() for v in (channels or [])):
         try:
-            saved = fusion_tools.execute_once(
-                (*scope, ch), 0, {"channel": ch},
-                lambda: _attempt(ch, send, job_id=job_id, run_id=run_id))
-            result = json.loads(saved)
+            if metrics_store.company_is_blocked(company_id):
+                result = {"channel": ch, "ok": False, "status": DELIVERY_SKIPPED,
+                          "error": "这个账户已被停用，没有发送。"}
+            else:
+                saved = fusion_tools.execute_once(
+                    (*scope, ch), 0, {"channel": ch},
+                    lambda: _attempt(ch, send, job_id=job_id, run_id=run_id))
+                result = json.loads(saved)
         except Exception:
             # A pending claim or a lost acknowledgement can never authorize another send.
             result = {"channel": ch, "ok": False, "status": "unknown",
@@ -286,7 +291,7 @@ def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
         return [{"channel": ch, "ok": False, "status": DELIVERY_FAILED,
                  "error": "未找到本账户的报告。"} for ch in (channels or [])]
     key = ("schedule", job_id, occurrence) if occurrence else ("run", run_id)
-    return _send_each_once(channels, ("report_delivery", company_id, key), send,
+    return _send_each_once(company_id, channels, ("report_delivery", company_id, key), send,
                            job_id=job_id, run_id=run_id, log=log)
 
 
@@ -303,5 +308,5 @@ def deliver_digest(*, company_id, job_id, occurrence, channels, subject, text,
                 metrics_store.get_branding(company_id).get("wechat_webhook"), markdown)
         return False, "未知交付渠道：%s" % (ch or "(空)")
 
-    return _send_each_once(channels, ("today_digest", company_id, occurrence), send,
+    return _send_each_once(company_id, channels, ("today_digest", company_id, occurrence), send,
                            job_id=job_id)
