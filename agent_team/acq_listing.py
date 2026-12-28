@@ -265,7 +265,7 @@ def write(company_id, product_id, draft_id, run_id, model, task=LISTING):
 def _find_facts(draft_id, run_id, model):
     """Ask what the supplier's text says about the product. The page checks the answer against
     the text on every request; nothing becomes a product fact here."""
-    (cost, tally), found, error = acq_drafts.meter(), None, None
+    (cost, tally), found, error = acq_drafts.meter(run_id), None, None
     try:
         with session_scope() as session:
             text = _read(session.get(AcqDraft, draft_id).facts_json)["supplier"]
@@ -281,7 +281,7 @@ def _find_facts(draft_id, run_id, model):
 
 def _write_listing(company_id, product_id, draft_id, run_id, model):
     """Draft a listing and store it."""
-    (cost, tally), said, draft, error = acq_drafts.meter(), None, None, None
+    (cost, tally), said, draft, error = acq_drafts.meter(run_id), None, None, None
     try:
         rules, product = pack(), _product(company_id, product_id)
         with session_scope() as session:

@@ -97,6 +97,14 @@ listing. There is no menu. **全部页面** beside the chat lists every page beh
 **设置** in the top bar holds your model keys, the watched folder and the morning email. 帮助中心 and
 更新日志 are in the footer · bugs and questions: **问题反馈** (GitHub Issues).
 
+### Several sellers on one server
+
+If you invite others, the **owner page** (`/owner`, in English, linked in 全部页面 beside the chat) shows how
+each account uses the app: sign-ins, pages, features, uploads, AI calls and their cost, errors, and
+monthly sales totals from the files they upload. Sellers are told before anything is recorded and can
+switch it off, download their data or delete their account in 设置. Nothing leaves your server. See
+[docs/usage-records.md](docs/usage-records.md), also for what you should check before inviting anyone.
+
 ## Configuration
 
 Everything is optional except one model key. The full list with comments is in
@@ -107,6 +115,8 @@ Everything is optional except one model key. The full list with comments is in
 | `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `DASHSCOPE_API_KEY`, … | Model keys (at least one) |
 | `TEAM_MODEL_PRESET=domestic` | Run the whole team on DeepSeek (no Anthropic key needed) |
 | `SIGNUP_ALLOWED_EMAILS` | Who may sign up after the owner |
+| `OWNER_EMAIL`, `SITE_CONTACT` | Who may open the owner page (default: the first account), and whom sellers can ask about their data |
+| `USAGE_RECORDS=0`, `USAGE_KEEP_DAYS` | Record nothing about how the app is used, or keep it for another time than 365 days |
 | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, … | Email delivery of scheduled reports |
 | `MI_ENABLED=1`, `MI_SEARCH_API_KEY` | Turn on the daily 市场情报 report (博查 web search) |
 | `PICKUP_DIR` | Where 自动收取文件 (on the 设置 page) looks for your exports (default: `data/pickup`) |

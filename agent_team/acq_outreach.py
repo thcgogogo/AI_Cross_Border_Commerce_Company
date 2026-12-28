@@ -406,7 +406,7 @@ def _brief(company_id, c):
 
 def write(company_id, creator_id, draft_id, kind, run_id, model):
     """Draft the message and store it. Never raises: the page shows what went wrong."""
-    (cost, tally), draft, error = acq_drafts.meter(), None, None
+    (cost, tally), draft, error = acq_drafts.meter(run_id), None, None
     try:
         rules, c = pack(), _one(company_id, creator_id)
         product = _products(company_id).get(c["product_id"])

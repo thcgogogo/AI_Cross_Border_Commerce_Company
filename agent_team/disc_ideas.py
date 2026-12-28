@@ -286,7 +286,7 @@ def begin(company_id, list_id):
 
 def write(list_id, run_id, model):
     """Sort the words and store the answer. Never raises: the page shows what went wrong."""
-    (cost, tally), body, error = acq_drafts.meter(), None, None
+    (cost, tally), body, error = acq_drafts.meter(run_id), None, None
     try:
         with session_scope() as session:
             facts = acq_drafts.read(session.get(AcqDraft, list_id).facts_json)

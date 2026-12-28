@@ -23,7 +23,7 @@ are a SEPARATE synchronous path (Phase 2), not this batch driver.
 from datetime import date
 
 from . import (cash_position_engine, cash_templates, config, crossborder_orchestrator,
-               metrics_store, verification, workflow_chassis)
+               metrics_store, usage, verification, workflow_chassis)
 from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
 from .workflow_fusion import step_options, workflow_router
@@ -103,6 +103,7 @@ class CashPositionOrchestrator:
                 self._run_cost += config.cost_cny(model, input_tokens, output_tokens)
             except Exception:
                 pass
+            usage.model_call(run_id, model, input_tokens, output_tokens)
             if cost_listener:
                 cost_listener(model, input_tokens, output_tokens)
 

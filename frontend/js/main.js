@@ -9,6 +9,7 @@
 // views/workflow.js) and Fusion (/fusion). Logged-out visitors see the landing page.
 // ===========================================================================
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
+import "./usage.js";                    // 使用记录: the notice on top, and which page was opened
 import { esc } from "./components.js";
 import * as auth from "./views/auth.js";
 import * as onboarding from "./views/onboarding.js";
@@ -24,6 +25,7 @@ import * as acquisition from "./views/acquisition.js";
 import * as studio from "./views/studio.js";
 import * as settings from "./views/settings.js";
 import * as chat from "./views/chat.js";
+import * as owner from "./views/owner.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -47,6 +49,8 @@ const ROUTES = [
   { pattern: /^\/studio(?:\/([a-z]+))?$/, view: () => studio, auth: true, params: (m) => ({ tab: m[1] }) },
   // 设置 — the seller's API keys, the watched folder and the morning email; from the account area.
   { pattern: /^\/(?:settings|model-keys)$/, view: () => settings, auth: true, params: () => ({}) },
+  // How the accounts use the app: in English, for the owner alone; from the chat's 全部页面.
+  { pattern: /^\/owner$/, view: () => owner, auth: true, params: () => ({}) },
   // The old 工作流 hub: the work surfaces (reports, finance, markets) as cards.
   { pattern: /^\/workflow$/, view: () => workflowHub, auth: true, params: () => ({}) },
   // The whole report workflow on one page; each legacy path selects its in-page tab.
@@ -82,7 +86,7 @@ function drawWayBack(show) {
   if (bar) bar.remove();
   if (!show) return;
   bar = Object.assign(document.createElement("div"), { id: "backToChat", className: "back-to-chat" });
-  bar.innerHTML = `<a href="${esc(chatPath)}" data-nav>← 回到聊天</a>`;
+  bar.innerHTML = `<a href="${esc(chatPath)}" data-nav>${location.pathname === "/owner" ? "← Back to the chat" : "← 回到聊天"}</a>`;
   $("view").before(bar);
 }
 

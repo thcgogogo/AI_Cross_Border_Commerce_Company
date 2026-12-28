@@ -321,6 +321,15 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
         "date": (p["event_time"].isoformat() if p.get("event_time") else ""),
     } for p in success if (p.get("merchant_order_no") or p.get("platform_txn_no"))]
 
+    # The refund rows left out of `orders_out`, for the monthly sales totals (sales_totals.py).
+    # `amount` is what the order was worth, when the row says so.
+    refunds_out = [{
+        "ref": (p.get("merchant_order_no") or p.get("platform_txn_no") or ""),
+        "amount": _f2(p.get("gross_amount") or _ZERO),
+        "refund": _f2(p.get("refund_amount") or _ZERO),
+        "date": (p["event_time"].isoformat() if p.get("event_time") else ""),
+    } for p in refunds]
+
     return {
         "summary": summary,
         "buckets": {"L1": l1["counts"], "L3": l3["counts"]},
@@ -330,6 +339,7 @@ def reconcile(platform, bank, ledger, *, pack, learned_rules=None, period_label=
         "source_rows": source_rows,
         "facts_block": facts,
         "orders": orders_out,
+        "refunds": refunds_out,
     }
 
 

@@ -20,8 +20,8 @@ number — the entire reliability story, identical to 对账 / the weekly report
 
 from datetime import datetime
 
-from . import (ar_aging_engine, ar_templates, config, dunning, metrics_store,
-               verification, workflow_chassis)
+from . import (ar_aging_engine, ar_templates, config, dunning, metrics_store, usage, verification,
+               workflow_chassis)
 from .models import (DUNNING_TIER_HANDOFF, RUN_FAILED, RUN_SUCCEEDED)
 from .providers import ModelRouter
 from .workflow_fusion import step_options, workflow_router
@@ -61,6 +61,7 @@ class AROrchestrator:
                 self._run_cost += config.cost_cny(model, input_tokens, output_tokens)
             except Exception:
                 pass
+            usage.model_call(run_id, model, input_tokens, output_tokens)
             if cost_listener:
                 cost_listener(model, input_tokens, output_tokens)
 

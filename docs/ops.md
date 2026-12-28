@@ -123,6 +123,13 @@ A local SQLite install does the same cleanup automatically at boot.
   ```
   It asks for the new password twice (at least 8 characters), logs the account out of
   every browser and writes an audit-log row.
+- **Owner page** (`/owner`): how every account uses the app, for the owner alone. The owner is the
+  first account, or the one named in `OWNER_EMAIL`. Set it before you invite others, and set
+  `SITE_CONTACT` to an address sellers can write to about their data. `USAGE_RECORDS=0` records
+  nothing; `USAGE_KEEP_DAYS` (365) is how long records stay. Details: `docs/usage-records.md`.
+- **Deleting an account** is done by its user in 设置 → 我的数据, with the password. It removes the
+  rows and files of the account. Backups made before still hold them until they are pruned (§3), and
+  restoring one brings the account back: delete it again.
 - Optional SMS verification for sign-up and reset: `PHONE_VERIFICATION=1` plus the
   `ALIYUN_SMS_*` keys (see `.env.example`). Without a provider, codes go to the log only.
 

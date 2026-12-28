@@ -186,7 +186,7 @@ def _doing(turn_id, run_id):
 
 def write(company_id, chat_id, turn_id, run_id, model, question, history):
     """Answer one question and store the answer. Never raises: the page shows what went wrong."""
-    (cost, tally), answer, error = acq_drafts.meter(), None, None
+    (cost, tally), answer, error = acq_drafts.meter(run_id), None, None
     try:
         rules = chat_facts.pack()
         names = [p["name"] or p["product_id"] for p in acq_costs.list_products(company_id)]

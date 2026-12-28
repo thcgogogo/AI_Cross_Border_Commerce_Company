@@ -18,7 +18,7 @@
 import * as api from "../api.js";
 import { cny, esc, pageHead, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
-import { state } from "../state.js";
+import { loadUsage, state } from "../state.js";
 import { answers, day, errorHTML } from "./acquisition_ads.js";
 import { discoverCard } from "./acquisition_discover.js";
 import { ideasCard } from "./acquisition_ideas.js";
@@ -211,7 +211,9 @@ function sideHTML(home, chat) {
         <span class="muted acq-id">${esc(day(c.date))}</span>
         <button type="button" class="link-btn acq-del" data-delete="${esc(c.id)}">删除</button></li>`).join("")}</ul>` : ""}
       <details class="chat-pages"><summary>全部页面</summary><ul>${home.pages.map(([href, label, what]) =>
-    `<li><a href="${esc(href)}" data-nav>${esc(label)}</a><span class="muted acq-id">${esc(what)}</span></li>`).join("")}</ul></details>
+    `<li><a href="${esc(href)}" data-nav>${esc(label)}</a><span class="muted acq-id">${esc(what)}</span></li>`).join("")}${
+    state.usage && state.usage.is_owner ? `<li lang="en"><a href="/owner" data-nav>Owner page</a>
+      <span class="muted acq-id">How every account uses the app. Only you can open it.</span></li>` : ""}</ul></details>
       <p class="muted acq-id">店铺以外的问题，可以用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>`;
 }
 
@@ -388,7 +390,7 @@ export async function mount(el, ctx) {
 
   const load = async () => {
     try {
-      [home, chat] = await Promise.all([api.getChatHome(), first ? api.getChat(first) : null]);
+      [home, chat] = await Promise.all([api.getChatHome(), first ? api.getChat(first) : null, loadUsage()]);
     } catch (e) {
       if (first && e.status === 404) { ctx.navigate("/chat", { replace: true }); return; }
       renderErrorState(part("turns"), e, load);

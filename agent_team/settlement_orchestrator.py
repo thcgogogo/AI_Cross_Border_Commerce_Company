@@ -19,8 +19,8 @@ the entire reliability story, identical to the weekly report's trends.py moat.
 
 import json
 
-from . import (config, metrics_store, settlement_engine, settlement_evidence, settlement_templates,
-               verification, workflow_chassis)
+from . import (config, metrics_store, sales_totals, settlement_engine, settlement_evidence,
+               settlement_templates, usage, verification, workflow_chassis)
 from .models import RUN_FAILED, RUN_SUCCEEDED
 from .providers import ModelRouter
 from .workflow_fusion import workflow_router
@@ -53,6 +53,7 @@ class SettlementOrchestrator:
                 self._run_cost += config.cost_cny(model, input_tokens, output_tokens)
             except Exception:
                 pass
+            usage.model_call(run_id, model, input_tokens, output_tokens)
             if cost_listener:
                 cost_listener(model, input_tokens, output_tokens)
 
@@ -276,6 +277,7 @@ class SettlementOrchestrator:
                                        "settlement", result)
         workflow_chassis.ingest_items(self.memory, self.company_id, self.run_id,
                                       "settlement", result, account_id=self.account_id)
+        sales_totals.refresh(self.company_id)
 
     def _finish_run(self, status, final=None, error=None):
         # record the run + render the branded PDF (the shared linear-workflow finish tail).

@@ -19,7 +19,7 @@ import os
 import re
 from datetime import datetime
 
-from . import (config, crypto, industry_packs, metrics_store, trends, verification,
+from . import (config, crypto, industry_packs, metrics_store, trends, usage, verification,
                workflow_chassis)
 from .base_agent import Agent
 from .models import RUN_FAILED, RUN_SUCCEEDED
@@ -55,6 +55,7 @@ class Orchestrator:
                 self._run_cost += config.cost_cny(model, input_tokens, output_tokens)
             except Exception:
                 pass
+            usage.model_call(run_id, model, input_tokens, output_tokens)
             if cost_listener:
                 cost_listener(model, input_tokens, output_tokens)
 

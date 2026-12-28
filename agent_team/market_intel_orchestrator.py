@@ -23,8 +23,7 @@ import datetime
 import json
 import re
 
-from . import (config, market_intel_engine, metrics_store, verification,
-               workflow_chassis)
+from . import (config, market_intel_engine, metrics_store, usage, verification, workflow_chassis)
 
 _ANCHOR_NUM_RE = re.compile(r"【\s*(\d+)\s*】")   # captures the integer inside 【N】
 from .models import RUN_FAILED, RUN_SUCCEEDED
@@ -53,6 +52,7 @@ class MarketIntelOrchestrator:
                 self._run_cost += config.cost_cny(model, input_tokens, output_tokens)
             except Exception:
                 pass
+            usage.model_call(run_id, model, input_tokens, output_tokens)
             if cost_listener:
                 cost_listener(model, input_tokens, output_tokens)
 

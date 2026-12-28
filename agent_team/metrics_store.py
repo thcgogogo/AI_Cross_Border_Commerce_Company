@@ -220,6 +220,7 @@ def finish_run(run_id, status, total_cost_yuan=None, report_path=None):
         run = s.get(Run, run_id)
         if run is None:
             return
+        first_time = run.finished_at is None
         run.status = status
         run.finished_at = datetime.utcnow()
         if total_cost_yuan is not None:
@@ -229,6 +230,9 @@ def finish_run(run_id, status, total_cost_yuan=None, report_path=None):
                 pass
         if report_path is not None:
             run.report_path = report_path
+    if first_time:
+        from . import usage             # it reads this module's tables, so not at the top
+        usage.run_ended(run_id)
 
 
 # ---------------------------------------------------------------------------

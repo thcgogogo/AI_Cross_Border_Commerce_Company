@@ -49,6 +49,17 @@ export const getAgents = () => getJSON("/api/agents");
 export const getIndustries = () => getJSON("/api/industries");
 export const getChangelogState = () => getJSON("/api/changelog/state");
 
+// ---- 使用记录: the notice, the switch, the copy and the end of an account; /owner ---------------
+export const getUsage = () => getJSON("/api/usage");
+export const chooseUsage = (recording, place) => postJSON("/api/usage", { recording, place });
+export const clearUsage = () => delJSON("/api/usage");
+export const recordPage = (path) => postJSON("/api/usage/page", { path });
+export const exportURL = "/api/account/export";
+export const deleteAccount = (password) => postJSON("/api/account/delete", { password });
+export const getOwnerUsage = (days, account) =>
+  getJSON(`/api/owner/usage?days=${days}${account ? `&account=${account}` : ""}`);
+export const ownerCsvURL = (table, days) => `/api/owner/usage/csv?table=${table}&days=${days}`;
+
 // ---- auth -------------------------------------------------------------------
 export const login = (email, password) => postJSON("/api/login", { email, password });
 export const logout = () => postJSON("/api/logout");
