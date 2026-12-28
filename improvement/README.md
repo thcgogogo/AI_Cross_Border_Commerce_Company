@@ -102,7 +102,9 @@ All reports carry `release_authorized: false`.
    runner configuration. A candidate copy of the judge must match the trusted one.
    Shared integration behavior is additionally exercised by frozen tests.
 3. **Application tests.** The baseline manifest fixes the test inventory (2838
-   identities for `v11`); every one must run and pass.
+   identities for `v11`); every one must run and pass. The test files are dealt into
+   four fixed parts (`PARTS` in `runner.py`) that run at the same time, each in its own
+   process and folder. The joined names must give the pinned fingerprint.
    Changing a test identity, skipping a test, reporting inconsistent results or
    changing a measured source file during execution prevents a positive judgment.
    New test modules run separately. They can veto a candidate, never earn points.
