@@ -84,7 +84,7 @@ async function mountDashboard(el, ctx) {
   watchlist = (wlRes.value && wlRes.value.watchlist) || {};
   const miOff = !!(wlRes.value && wlRes.value.enabled === false);
   const history = (histRes.value && histRes.value.reports) || [];
-  const hasWatch = !!(watchlist && (watchlist.platforms || []).length);
+  const hasWatch = () => (watchlist.platforms || []).length > 0;      // asked again after a save
 
   // ---- ⏰ 下次送达 ----------------------------------------------------------
   $("miNext").innerHTML = miOff
@@ -98,10 +98,13 @@ async function mountDashboard(el, ctx) {
 
   // ---- 📄 今日日报 ----------------------------------------------------------
   const latest = history[0];
-  if (!latest) {
+  function noReportYet() {
+    if (latest) return;
     $("miLatest").innerHTML = `${cardTitle("📄", "今日日报")}
-      <p class="muted">${hasWatch ? "今天还没有日报。点「立即生成今日日报」马上看一份。" : "先设置关注列表，之后每天自动生成。"}</p>`;
-  } else {
+      <p class="muted">${hasWatch() ? "今天还没有日报。点「立即生成今日日报」马上看一份。" : "先设置关注列表，之后每天自动生成。"}</p>`;
+  }
+  noReportYet();
+  if (latest) {
     const noNews = (latest.highlight_count || 0) === 0 && (latest.kept_count || 0) === 0;
     $("miLatest").innerHTML = `${cardTitle("📄", "今日日报")}
       <div class="wb-report-title">${esc(latest.period_label || ("日报 #" + latest.run_id))}</div>
@@ -120,8 +123,8 @@ async function mountDashboard(el, ctx) {
       (watchlist.category ? `<span class="chip">类目：${esc(watchlist.category)}</span>` : ""),
       chip("竞品", watchlist.competitors)].filter(Boolean).join(" ");
     $("miWatch").innerHTML = `${cardTitle("🎯", "关注列表")}
-      ${hasWatch ? `<div class="chip-row">${chips}</div>` : `<p class="muted">还没有设置关注的平台、市场与类目。</p>`}
-      <div class="wb-card-cta"><button type="button" class="ghost-btn" id="miEditBtn">${hasWatch ? "编辑关注列表" : "设置关注列表"}</button></div>`;
+      ${hasWatch() ? `<div class="chip-row">${chips}</div>` : `<p class="muted">还没有设置关注的平台、市场与类目。</p>`}
+      <div class="wb-card-cta"><button type="button" class="ghost-btn" id="miEditBtn">${hasWatch() ? "编辑关注列表" : "设置关注列表"}</button></div>`;
     const b = $("miEditBtn");
     if (b) b.addEventListener("click", () => toggleEditor(true));
   }
@@ -170,14 +173,15 @@ async function mountDashboard(el, ctx) {
       watchlist = res.watchlist || collect();
       $("miMsg").hidden = false; $("miMsg").textContent = "关注列表已保存 ✓";
       watchSummary();
+      noReportYet();
     } catch (ex) { $("miErr").hidden = false; $("miErr").textContent = ex.message; }
     btn.disabled = false; btn.textContent = "保存";
   }
-  if (!hasWatch) toggleEditor(true);   // first-time setup: open the editor right away
+  if (!hasWatch()) toggleEditor(true);   // first-time setup: open the editor right away
 
   // ---- 立即生成 -------------------------------------------------------------
   $("miGen").addEventListener("click", async () => {
-    if (!hasWatch) { toggleEditor(true); return; }
+    if (!hasWatch()) { toggleEditor(true); return; }
     const btn = $("miGen"); btn.disabled = true; btn.textContent = "生成中…";
     try {
       const res = await api.startMarketIntel();
