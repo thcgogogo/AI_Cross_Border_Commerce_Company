@@ -476,6 +476,16 @@ def signup_allowed_emails():
     return frozenset(e.strip().lower() for e in raw.split(",") if e.strip())
 
 
+def invite_days():
+    """How long an invitation link works (INVITE_DAYS, default 7 days)."""
+    return _env_int("INVITE_DAYS", 7) or 7
+
+
+def reset_link_hours():
+    """How long a link for a new password works (RESET_LINK_HOURS, default 24 hours)."""
+    return _env_int("RESET_LINK_HOURS", 24) or 24
+
+
 def usage_records():
     """Whether this install keeps 使用记录 at all (USAGE_RECORDS, default on). It is kept only
     for accounts that have seen the notice and left the switch on."""

@@ -60,6 +60,20 @@ export const getOwnerUsage = (days, account) =>
   getJSON(`/api/owner/usage?days=${days}${account ? `&account=${account}` : ""}`);
 export const ownerCsvURL = (table, days) => `/api/owner/usage/csv?table=${table}&days=${days}`;
 
+// ---- who may sign in: the one-time links of the owner, and what the owner does on /owner ---------
+export const checkLink = (kind, token) => postJSON("/api/link", { kind, token });
+export const acceptInvite = (payload) => postJSON("/api/invite", payload);
+export const resetByLink = (token, password) => postJSON("/api/reset-link", { token, password });
+export const changePassword = (password, new_password) =>
+  postJSON("/api/account/password", { password, new_password });
+export const getOwnerAccounts = () => getJSON("/api/owner/accounts");
+export const getOwnerHistory = (id) => getJSON(`/api/owner/history?account=${encodeURIComponent(id)}`);
+export const inviteSeller = (email) => postJSON("/api/owner/invitations", { email });
+export const withdrawInvite = (id) => delJSON(`/api/owner/invitations/${id}`);
+export const makeResetLink = (id) => postJSON(`/api/owner/accounts/${encodeURIComponent(id)}/reset-link`);
+export const setBlocked = (id, blocked) =>
+  postJSON(`/api/owner/accounts/${encodeURIComponent(id)}/blocked`, { blocked });
+
 // ---- auth -------------------------------------------------------------------
 export const login = (email, password) => postJSON("/api/login", { email, password });
 export const logout = () => postJSON("/api/logout");

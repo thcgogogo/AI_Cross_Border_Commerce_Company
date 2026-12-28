@@ -33,7 +33,7 @@ from .models import RUN_RUNNING, Company, Run
 # Kept for the whole install, with nothing in them that says whose it is: market news for all, the
 # sign of life of the scheduler, and marks that something was done once, under a hash.
 SHARED = ("mi_intel_pool", "scheduler_heartbeat", "workflow_tool_receipts")
-SECRET = ("password_hash", "session_token", "code_hash")        # never in the copy
+SECRET = ("password_hash", "session_token", "code_hash", "token_hash")      # never in the copy
 RUNNING_HOURS = 3               # a run that began earlier was cut off by a restart
 _NAME = re.compile(r"[A-Za-z0-9_-]{4,80}")
 _NOT_A_JOB = ("cbsched", "import_jobs", "model_keys", "model_overrides")
@@ -62,6 +62,9 @@ def _mine(table, account, company_id):
         return table.c.id == company_id
     if table.name == "phone_codes":
         return table.c.phone == account["phone"] if account.get("phone") else false()
+    if table.name == "account_links" and account.get("email"):      # an invitation nobody used
+        return or_(table.c.email == account["email"],               # knows only the address
+                   table.c.account_id == str(account["id"]))
     found = []
     if "company_id" in table.c:
         found.append(table.c.company_id == company_id)

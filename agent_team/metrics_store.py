@@ -32,6 +32,7 @@ from sqlalchemy import func
 
 from . import config, crypto, db
 from .models import (
+    ACCOUNT_SUSPENDED,
     AUDIT_ACTIONS,
     CODE_PURPOSES,
     DELIVERY_FAILED,
@@ -61,6 +62,7 @@ from .models import (
     SOURCE_LATEST_UPLOAD,
     SOURCE_MODES,
     VOTE_VALUES,
+    Account,
     AuditLog,
     ChangelogSeen,
     Company,
@@ -1781,6 +1783,14 @@ def get_company_account_email(company_id):
     with db.session_scope() as s:
         row = s.query(Company).filter_by(id=company_id).one_or_none()
         return (row.account_email if row else None)
+
+
+def company_is_blocked(company_id):
+    """Whether the owner of the site has blocked the account of a company: then no timed work
+    starts and nothing is sent."""
+    with db.session_scope() as s:
+        return s.query(Account.id).join(Company, Company.account_email == Account.email).filter(
+            Company.id == company_id, Account.status == ACCOUNT_SUSPENDED).first() is not None
 
 
 def upsert_mi_pool(period_label, pool):

@@ -78,8 +78,9 @@ python app.py
 Open **http://localhost:8000**. Press **Control+C** in the Terminal to stop.
 
 **First use:** click **开始使用** on the front page. The first account on an install is the
-owner; after that sign-up is closed, except for emails you list in `SIGNUP_ALLOWED_EMAILS`
-in `.env`. Forgot a password? Run `python scripts/reset_password.py you@example.com`. The
+owner; after that sign-up is closed, and you let others in with a one-time link from the owner page
+(**全部页面 → Owner page**, in English). Forgot your own password? Run
+`python scripts/reset_password.py you@example.com`. The
 app opens on **聊天**; drop in a report, or click a ready-made question. For the weekly report, open
 **全部页面 → 经营报告**: the **新手引导** wizard opens there the first time:
 
@@ -114,7 +115,8 @@ Everything is optional except one model key. The full list with comments is in
 |---|---|
 | `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `DASHSCOPE_API_KEY`, … | Model keys (at least one) |
 | `TEAM_MODEL_PRESET=domestic` | Run the whole team on DeepSeek (no Anthropic key needed) |
-| `SIGNUP_ALLOWED_EMAILS` | Who may sign up after the owner |
+| `APP_BASE_URL` | The address of your site; invitations and reset links start with it |
+| `SIGNUP_ALLOWED_EMAILS` | Who may sign up without an invitation link |
 | `OWNER_EMAIL`, `SITE_CONTACT` | Who may open the owner page (default: the first account), and whom sellers can ask about their data |
 | `USAGE_RECORDS=0`, `USAGE_KEEP_DAYS` | Record nothing about how the app is used, or keep it for another time than 365 days |
 | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, … | Email delivery of scheduled reports |
@@ -251,8 +253,9 @@ your local `data/`.
 | Kimi/Qwen `401` "invalid authentication" | The key env-var name must match `PROVIDERS[...]["env_key"]` (Qwen reads `DASHSCOPE_API_KEY`), and a mainland-console key needs the `*_BASE_URL` override to its `.cn` endpoint (see above). |
 | 聊天 says 免费额度用完了 | Alibaba's free allowance for that model is used up and "stop when it is used up" is on. Turn that switch off for the model in Alibaba's console (the message links to it), or set `CHAT_MODEL` to another Qwen model. |
 | MiniMax `402 insufficient_balance` | Mainland API billing requires **实名认证** (real-name verification) on the MiniMax console — not just a top-up. |
-| Sign-up says it is closed | The owner account already exists. Add the email to `SIGNUP_ALLOWED_EMAILS` in `.env` and restart. |
-| Forgot a password | On the server: `python scripts/reset_password.py you@example.com` |
+| Sign-up says it is closed | The owner account already exists. The owner makes an invitation link on `/owner`. |
+| Forgot a password | The owner makes a reset link on `/owner`. The owner's own, on the server: `python scripts/reset_password.py you@example.com` |
+| An invitation opens nothing on another computer | It starts with `127.0.0.1` or `localhost`. Set `APP_BASE_URL` in `.env` to the address of your site, restart, and make a new link. |
 | Fusion says no model is available | No model key is set: add one to `.env`, then click 重新检测. |
 | Port 8000 busy | `PORT=8001 python app.py` |
 | `ModuleNotFoundError` | `source .venv/bin/activate` then `pip install -r requirements.txt`. |

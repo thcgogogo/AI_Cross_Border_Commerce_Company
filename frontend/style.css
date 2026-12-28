@@ -1094,6 +1094,10 @@ blockquote + blockquote { margin-top: -14px; }
 .usage-notice p b:first-child { display: block; margin-bottom: 4px; font-size: 18px; }
 .usage-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
 .usage-acts .ghost-btn { margin: 0; }
+.join { max-width: 620px; }
+.join .page-h { margin-bottom: 24px; }
+.join .card > p:first-child { margin-top: 0; }
+.join .field-input[readonly] { color: var(--muted); }
 .usage-danger, .usage-danger:hover { color: var(--red); }
 .usage-danger:hover { border-color: var(--red); background: var(--red-soft); }
 @media (max-width: 720px) { .usage-notice { padding: 16px 18px 0; } }
@@ -1127,6 +1131,15 @@ blockquote + blockquote { margin-top: -14px; }
 .owner-area td { padding-top: 22px !important; font-weight: 500; }
 .owner-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 20px 36px; }
 .owner-lists td:first-child { min-width: 0; }
+.owner-link { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0; }
+.owner-link .field-input { flex: 1 1 260px; width: auto; min-width: 0; margin: 0; }
+.owner-link button { flex: none; margin: 0; }
+.owner-made { margin: 20px 0; padding: 18px 20px; border: 1px solid var(--accent); border-radius: 18px; background: var(--accent-soft); }
+.owner-made p { margin: 0; }
+.owner-who .acq-h:not(:first-child) { margin-top: 28px; font-size: 17px; }
+.owner-who .num .link-btn { white-space: nowrap; }
+.owner-who .num .link-btn + .link-btn { margin-left: 16px; }
+.owner-history { max-height: 300px; overflow-y: auto; }
 
 /* ===========================================================================
    Fusion (fusion.js, fusion_workflows.js): one question, several models, one answer

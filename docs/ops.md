@@ -110,22 +110,48 @@ service (payments, subscriptions, balances, devices, analytics). Accounts, compa
 runs, metrics, schedules and Fusion conversations are kept. Take a backup first (§3).
 A local SQLite install does the same cleanup automatically at boot.
 
+Migration `0027_account_access` adds three tables (one-time links, and two that later versions will
+use) and changes nothing that is there. A local SQLite install gets them at boot. Back up first (§3)
+all the same.
+
 ---
 
 ## 2. Accounts
 
-- The **first** account becomes the owner. After that sign-up is closed, except for
-  emails in `SIGNUP_ALLOWED_EMAILS` (commas or spaces, case-insensitive). Edit `.env`,
-  then `docker compose up -d` to apply.
-- **Forgotten password** (SMS is off by default):
+The **first** account becomes the owner, or the one named in `OWNER_EMAIL`. After that sign-up is
+closed, and the owner decides on the **owner page** (`/owner`, in English) who may come in. Nothing
+there needs a file or a restart. Before you invite others, set in `.env`:
+
+- `APP_BASE_URL` to the address of the site, such as `https://app.example.com`. Every link starts with it.
+  Left out, links start with `http://127.0.0.1:8000` and open on your own computer only; the page says so.
+- `OWNER_EMAIL`, and `SITE_CONTACT`: whom sellers can write to. A blocked seller is shown it too.
+
+What the owner can do:
+
+- **Invite**: type an email address, copy the link, send it to the seller yourself (the app sends
+  nothing). It works once, for 7 days (`INVITE_DAYS`). **New link** replaces it, **Withdraw** ends it.
+  The seller sets a name and a password; the address is that of the invitation. No SMS code is asked
+  for, even with `PHONE_VERIFICATION=1`.
+- **Reset link**: for a seller who forgot the password. It works once, for 24 hours
+  (`RESET_LINK_HOURS`), and signs the account out everywhere.
+- **Block**: the seller is signed out at once and cannot sign in, scheduled work stops, and work that is
+  running ends without sending anything. All data stays. **Unblock** brings everything back. What fell
+  due in between is not made up for.
+- **History**: sign-ins, password changes and what the owner did, from the audit log (§8.2).
+
+A link is shown once. Whoever has it can use it, so send it only to the person it is for, and make a
+new one if it went astray. The server keeps a hash of it and never the link itself.
+
+`SIGNUP_ALLOWED_EMAILS` (commas or spaces, case-insensitive) still works: those addresses can sign up
+on the site without a link. Edit `.env`, then `docker compose up -d` to apply.
+
+- **You forgot your own password**:
   ```bash
   docker compose exec app python scripts/reset_password.py you@example.com
   ```
   It asks for the new password twice (at least 8 characters), logs the account out of
-  every browser and writes an audit-log row.
-- **Owner page** (`/owner`): how every account uses the app, for the owner alone. The owner is the
-  first account, or the one named in `OWNER_EMAIL`. Set it before you invite others, and set
-  `SITE_CONTACT` to an address sellers can write to about their data. `USAGE_RECORDS=0` records
+  every browser and writes an audit-log row. A seller who still knows the password changes it in 设置.
+- **How every account uses the app** is on the owner page too. `USAGE_RECORDS=0` records
   nothing; `USAGE_KEEP_DAYS` (365) is how long records stay. Details: `docs/usage-records.md`.
 - **Deleting an account** is done by its user in 设置 → 我的数据, with the password. It removes the
   rows and files of the account. Backups made before still hold them until they are pruned (§3), and
@@ -310,9 +336,11 @@ your own computer.
 
 Security-relevant actions are written to the `audit_log` table (best-effort; a
 logging failure never blocks the request): **login**, **password_change** (including
-`scripts/reset_password.py`) and **download**. Each row stores the account id, action,
-client IP, a short detail string and a timestamp — **never** a password, API key,
-file content or webhook secret.
+`scripts/reset_password.py`), **download**, and **admin_action**: what the owner did on `/owner`, as
+`block cus_…` or `invite link:12`. Each row stores the account id, action,
+client IP, a short detail string and a timestamp — **never** a password, API key, one-time link,
+file content or webhook secret. The owner page shows it for one account at a time, without IP
+addresses and downloads. The switch for usage records does not affect this log.
 
 ```bash
 docker compose exec postgres psql -U "$POSTGRES_USER" "$POSTGRES_DB" \

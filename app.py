@@ -48,6 +48,7 @@ from agent_team import config  # noqa: E402 — first, so .env loads before the 
 config.load_env()
 
 from agent_team import (  # noqa: E402
+    access,
     account_data,
     acq_actions,
     acq_costs,
@@ -106,6 +107,7 @@ from agent_team.customers import CustomerStore, SignupClosed
 from agent_team.file_tools import parse_file
 from agent_team.memory import SharedMemory
 from agent_team.models import (
+    ACCOUNT_SUSPENDED,
     AUDIT_ADMIN,
     AUDIT_DOWNLOAD,
     AUDIT_LOGIN,
@@ -137,6 +139,8 @@ from agent_team.models import (
     RUN_SUCCEEDED,
     SOURCE_FIXED_FILES,
     SOURCE_LATEST_UPLOAD,
+    LINK_INVITE,
+    LINK_RESET,
     VOTE_DOWN,
     VOTE_VALUES,
 )
@@ -311,6 +315,7 @@ def _init_sentry():
         integrations=[FlaskIntegration()],
         send_default_pii=False,
         include_local_variables=False,      # a call's local variables can hold a model key
+        max_request_body_size="never",      # a body can hold a password or a one-time link
     )
     return True
 
@@ -621,7 +626,9 @@ def home():
 
 @app.route("/login")
 def login_page():
-    """SPA entry that pops the login modal — the target of the /company-brain guard."""
+    """SPA entry that pops the login modal — the target of the /company-brain guard. The
+    one-time links of the owner lead here too (/login#invite=…, access.py): the page reads what
+    stands after the "#", which browsers never send, and posts it to /api/link."""
     return _spa_shell()
 
 
@@ -924,7 +931,8 @@ def _collect_market_intel_pool():
     deterministic) — its only cost is the external search API, not a model —
     so it records no per-customer Run (the per-customer reports below are the
     RUN_KIND_MARKET_INTEL runs, which record their model cost; RUN_KIND_MI_COLLECT stays reserved for future audit use)."""
-    watchlists = metrics_store.list_active_mi_watchlists()
+    watchlists = [wl for wl in metrics_store.list_active_mi_watchlists()
+                  if not metrics_store.company_is_blocked(wl.get("company_id"))]
     if not watchlists:
         return None
     pool = market_intel_engine.collect_daily_intel(watchlists)
@@ -933,6 +941,14 @@ def _collect_market_intel_pool():
     except Exception:
         pass
     return pool
+
+
+def _timed_customer(company_id):
+    """The account timed work is done for, or None when it is gone or blocked. Nothing is
+    switched off for a blocked account, so its work goes on once it is unblocked."""
+    email = metrics_store.get_company_account_email(company_id)
+    customer = CUSTOMERS.find_by_email(email) if email else None
+    return None if _is_blocked(customer) else customer
 
 
 def _run_market_intel_daily():
@@ -949,11 +965,10 @@ def _run_market_intel_daily():
         company_id = wl.get("company_id")
         if not company_id:
             continue
-        email = metrics_store.get_company_account_email(company_id)
-        customer = CUSTOMERS.find_by_email(email) if email else None
-        customer_id = (customer or {}).get("id")
-        if not customer_id:
+        customer = _timed_customer(company_id)
+        if not customer:
             continue
+        customer_id = customer["id"]
         company_name = (metrics_store.get_profile(company_id) or {}).get("company_name") or ""
         job_id = uuid.uuid4().hex[:12]
         goal = f"跨境市场情报日报：{period_label}"
@@ -1077,11 +1092,10 @@ def _run_cash_position_cadence():
         cadence = ((st.get("prefs") or {}).get("cadence") or "weekly").lower()
         if cadence == "weekly" and not is_monday:
             continue
-        email = metrics_store.get_company_account_email(company_id)
-        customer = CUSTOMERS.find_by_email(email) if email else None
-        customer_id = (customer or {}).get("id")
-        if not customer_id:
+        customer = _timed_customer(company_id)
+        if not customer:
             continue
+        customer_id = customer["id"]
         company_name = (metrics_store.get_profile(company_id) or {}).get("company_name") or ""
         job_id = uuid.uuid4().hex[:12]
         goal = "现金位置与资金跑道"
@@ -1224,6 +1238,9 @@ def _execute_scheduled_job(job, llm=None):
     if not customer or metrics_store.get_company_account_email(company_id) != customer["email"]:
         metrics_store.mark_job_run(job_id, "skipped_no_account")
         result["status"] = "skipped_no_account"
+        return result
+    if _is_blocked(customer):       # the job is left as it is: it goes on once unblocked
+        result["status"] = "skipped_blocked"
         return result
     recipient_email = customer.get("email")
 
@@ -1375,7 +1392,9 @@ SCHEDULER = ReportScheduler(_execute_scheduled_job)
 
 
 def _run_usage_nightly():
-    """Every night: delete 使用记录 that are too old, and work out the monthly sales again."""
+    """Every night: delete 使用记录 and links that are too old, and work out the monthly sales
+    again."""
+    access.prune()
     usage.prune()
     for company_id in usage.asked():
         sales_totals.refresh(company_id)
@@ -1581,8 +1600,14 @@ def download_file(job_id, filename):
 # ---------------------------------------------------------------------------
 # SESSIONS
 # ---------------------------------------------------------------------------
+def _is_blocked(customer):
+    """Whether the owner of the site keeps this account out (CustomerStore.set_blocked)."""
+    return bool(customer) and customer["status"] == ACCOUNT_SUSPENDED
+
+
 def _current_customer():
-    """The logged-in customer for this browser session, or None.
+    """The logged-in customer for this browser session, or None. Every request asks here, so
+    a blocked account is out of every page and route at once.
 
     Phase 8: besides the account id, the cookie carries a server-side session token
     ("sid"). If the account has a token on file and the cookie's sid doesn't match
@@ -1590,7 +1615,7 @@ def _current_customer():
     we treat the request as logged out. A NULL token (legacy rows) skips the check
     so the upgrade never force-logs-out an existing session."""
     customer = CUSTOMERS.get_by_id(session.get("customer_id"))
-    if not customer:
+    if not customer or _is_blocked(customer):
         return None
     server_token = customer.get("session_token")
     if server_token and session.get("sid") != server_token:
@@ -1667,12 +1692,13 @@ def _client_ip():
 # ---------------------------------------------------------------------------
 # ACCOUNTS — website login (email + password; only a bcrypt hash is stored).
 #
-# Who may sign up (one seller, self-hosted): on a fresh install the first account
-# is the owner; after that only emails in SIGNUP_ALLOWED_EMAILS. SMS verification
-# is OFF unless PHONE_VERIFICATION=1: then /api/send-code issues a 6-digit code
-# (stored only as a hash, 5-min expiry, max 3 sends/phone/hour) that sign-up and
-# reset verify (max 5 attempts, then the code is burned). With SMS off, a forgotten
-# password is reset on the server: python scripts/reset_password.py <email>.
+# Who may sign up: on a fresh install the first account is the owner; after that only
+# whoever the owner invites with a one-time link (access.py), and emails in
+# SIGNUP_ALLOWED_EMAILS. A forgotten password: the owner makes a reset link on /owner
+# (their own is reset on the server: python scripts/reset_password.py <email>).
+# SMS verification is OFF unless PHONE_VERIFICATION=1: then /api/send-code issues a
+# 6-digit code (stored only as a hash, 5-min expiry, max 3 sends/phone/hour) that
+# sign-up and reset verify (max 5 attempts, then the code is burned).
 # The auth endpoints are rate-limited per IP.
 # ---------------------------------------------------------------------------
 def _signup_mode():
@@ -1686,16 +1712,14 @@ def _signup_mode():
 
 def _signup_closed():
     return jsonify({
-        "error": "这个站点已关闭注册。请让站点所有者把你的邮箱加入邀请名单"
-                 "（SIGNUP_ALLOWED_EMAILS）后再试。",
+        "error": "这个站点已关闭注册。请向站点所有者要一个邀请链接。",
         "code": "signup_closed",
     }), 403
 
 
 def _sms_disabled():
     return jsonify({
-        "error": "短信验证未开启。忘记密码请让站点所有者在服务器上运行 "
-                 "python scripts/reset_password.py <你的邮箱>。",
+        "error": "短信验证未开启。忘记密码请向站点所有者要一个重置链接。",
         "code": "sms_disabled",
     }), 404
 
@@ -1780,12 +1804,73 @@ def signup():
         return _signup_closed()
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    return _welcome(customer, data)
+
+
+def _welcome(customer, data):
+    """Sign a new account in. `data["notice"]` says which notice of 使用记录 the form showed."""
     _login_session(customer)                  # log them straight in (rotated session)
-    if data.get("notice") == usage.pack()["notice"]:    # the form showed the notice of 使用记录
+    if data.get("notice") == usage.pack()["notice"]:
         company_id = _brain_company()[1]
         if company_id:
             usage.choose(company_id, True, usage.AT_SIGN_UP)
     return jsonify({"customer": CUSTOMERS.public_view(customer)})
+
+
+def _link_gone(_error=None):
+    """The one answer for a link that does not work, whatever the reason."""
+    return jsonify({"error": "这个链接不能用了：可能已经用过、过期，或者换了新的。"
+                             "请向站点所有者要一个新链接。", "code": "link_gone"}), 410
+
+
+@app.route("/api/link", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def link_check():
+    """{kind: "invite"|"reset", token}: whose link it is. It is not used up by this."""
+    data = _json_dict()
+    try:
+        return jsonify({"email": access.look(data.get("kind"), data.get("token"))["email"]})
+    except access.LinkGone:
+        return _link_gone()
+
+
+@app.route("/api/invite", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def invite_accept():
+    """{token, name, company, password, notice}: create the account an invitation is for and
+    sign it in. The email is that of the invitation; no SMS code is asked for."""
+    data = _json_dict()
+    name, company, password = (data.get(k) if isinstance(data.get(k), str) else ""
+                               for k in ("name", "company", "password"))
+    if not name.strip():
+        return jsonify({"error": "请填写姓名。"}), 400
+    if len(password) < 8:
+        return jsonify({"error": "密码至少 8 位。"}), 400
+    try:
+        customer = access.join(CUSTOMERS, data.get("token"), name, password, company=company)
+    except access.LinkGone:
+        return _link_gone()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return _welcome(customer, data)
+
+
+@app.route("/api/reset-link", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def reset_by_link():
+    """{token, password}: set a new password with a link of the owner. Every session ends, and
+    the seller signs in as usual, which is also where a blocked account is told so."""
+    data = _json_dict()
+    password = data.get("password")
+    if not isinstance(password, str) or len(password) < 8:
+        return jsonify({"error": "密码至少 8 位。"}), 400
+    try:
+        account = access.new_password(CUSTOMERS, data.get("token"), password)
+    except access.LinkGone:
+        return _link_gone()
+    metrics_store.write_audit(account["id"], AUDIT_PASSWORD_CHANGE, _client_ip(),
+                              detail=access.BY_LINK)
+    return jsonify({"ok": True})
 
 
 @app.route("/api/login", methods=["POST"])
@@ -1798,6 +1883,11 @@ def login():
     customer = CUSTOMERS.verify_login(email, password)
     if not customer:
         return jsonify({"error": "邮箱或密码不正确。"}), 401
+    if _is_blocked(customer):       # said only to someone who knows the password
+        contact = config.site_contact()
+        return jsonify({"error": "这个账户已被站点所有者停用，现在不能登录。你的数据还在，请联系"
+                                 f"站点所有者{f'（{contact}）' if contact else ''}。",
+                        "code": "account_blocked"}), 403
     _login_session(customer)
     metrics_store.write_audit(customer["id"], AUDIT_LOGIN, _client_ip())
     return jsonify({"customer": CUSTOMERS.public_view(customer)})
@@ -4198,6 +4288,27 @@ def account_export():
                      download_name=f"tangent-my-data-{operator_items.business_today()}.zip")
 
 
+@app.route("/api/account/password", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def account_password():
+    """{password, new_password}: change the password. Other devices are signed out, this one
+    stays."""
+    customer = _current_customer()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    data = _json_dict()
+    password, new = data.get("password"), data.get("new_password")
+    if not isinstance(new, str) or len(new) < 8:
+        return jsonify({"error": "新密码至少 8 位。"}), 400
+    if not isinstance(password, str) or not CUSTOMERS.verify_login(customer["email"], password):
+        return jsonify({"error": "现在的密码不对，没有修改。", "code": "wrong_password"}), 403
+    CUSTOMERS.set_password(customer["id"], new, sign_out=True)
+    _login_session(customer)
+    metrics_store.write_audit(customer["id"], AUDIT_PASSWORD_CHANGE, _client_ip(),
+                              detail=access.IN_SETTINGS)
+    return jsonify({"ok": True})
+
+
 @app.route("/api/account/delete", methods=["POST"])
 @limiter.limit(config.auth_rate_limit)
 def account_delete():
@@ -4247,6 +4358,92 @@ def owner_usage():
                                      request.args.get("account", type=int))
         return jsonify(data) if data else (jsonify({"error": "There is no such account."}), 404)
     return _for_owner(build)
+
+
+# Who may come in (access.py). Each change answers with the whole list and is written to the audit
+# log. A link stands in one answer, for the owner to copy, and nowhere else.
+def _owner_does(act):
+    """Let the owner do one thing: `act(owner)` returns what the answer holds beside the list."""
+    owner = _current_customer()
+
+    def build():
+        try:
+            more = act(owner) or {}
+        except access.Refused as e:
+            return jsonify({"error": str(e)}), e.status
+        answer = jsonify({**access.overview(owner["id"]), **more})
+        answer.headers["Cache-Control"] = "no-store"
+        return answer
+    return _for_owner(build)
+
+
+def _seller(owner, account_id):
+    """The account the owner wants to change, which is never the owner's own."""
+    if account_id == owner["id"]:
+        raise access.Refused("This is your own account.", 409)
+    account = CUSTOMERS.get_by_id(account_id)
+    if not account:
+        raise access.Refused("There is no such account.", 404)
+    return account
+
+
+@app.route("/api/owner/accounts")
+def owner_accounts():
+    """Every account with its last sign-in, and the open invitations."""
+    return _owner_does(lambda owner: None)
+
+
+@app.route("/api/owner/history")
+def owner_history():
+    """Sign-ins, password changes and what the owner did, for one `account`."""
+    account_id = request.args.get("account")
+
+    def build():
+        if not CUSTOMERS.get_by_id(account_id):
+            return jsonify({"error": "There is no such account."}), 404
+        return jsonify({"history": access.history(account_id)})
+    return _for_owner(build)
+
+
+@app.route("/api/owner/invitations", methods=["POST"])
+def owner_invite():
+    """{email}: a one-time link to join. For an address with an open invitation, a new one."""
+    def act(owner):
+        made = access.invite(_json_dict().get("email"))
+        access.record(owner, "invite", f"link:{made['id']}", _client_ip())
+        return {"made": {**made, "kind": LINK_INVITE}}
+    return _owner_does(act)
+
+
+@app.route("/api/owner/invitations/<int:link_id>", methods=["DELETE"])
+def owner_withdraw(link_id):
+    def act(owner):
+        access.withdraw(link_id)
+        access.record(owner, "withdraw", f"link:{link_id}", _client_ip())
+    return _owner_does(act)
+
+
+@app.route("/api/owner/accounts/<account_id>/reset-link", methods=["POST"])
+def owner_reset_link(account_id):
+    """A one-time link with which a seller sets a new password."""
+    def act(owner):
+        made = access.reset(_seller(owner, account_id))
+        access.record(owner, "reset", account_id, _client_ip())
+        return {"made": {**made, "kind": LINK_RESET}}
+    return _owner_does(act)
+
+
+@app.route("/api/owner/accounts/<account_id>/blocked", methods=["POST"])
+def owner_block(account_id):
+    """{blocked}: keep an account out, or let it in again. Its data stays."""
+    def act(owner):
+        blocked = _json_dict().get("blocked")
+        if not isinstance(blocked, bool):
+            raise access.Refused("Say whether the account is to be blocked.")
+        if _is_blocked(_seller(owner, account_id)) != blocked:
+            CUSTOMERS.set_blocked(account_id, blocked)
+            access.record(owner, "block" if blocked else "unblock", account_id, _client_ip())
+    return _owner_does(act)
 
 
 @app.route("/api/owner/usage/csv")

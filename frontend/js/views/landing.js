@@ -23,7 +23,7 @@ const MARK = `<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 26 2
 const WHO = {
   first_owner: "这台服务器还没有账户，第一个注册的人就是所有者。",
   invite_only: "有账户或者收到了邀请，就能从这里进来。没有也没关系，可以自己装一份，免费。",
-  closed: "这里不开放注册，有账户的请登录。你也可以自己装一份，免费。",
+  closed: "有账户的请登录。收到了邀请链接，直接打开链接就行。没有也没关系，可以自己装一份，免费。",
 };
 
 // Copied from the running app, for a made-up shop. tone: the colours of the verdicts in chat.js.
