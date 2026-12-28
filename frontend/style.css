@@ -374,6 +374,8 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent); }
 .modal-foot { margin: 16px 0 0; text-align: center; font-size: 15px; color: var(--muted); }
 .modal-hint { margin: 14px 0 2px; font-size: 13.5px; line-height: 1.65; color: var(--muted); }
 .modal .run-btn { width: 100%; min-height: 50px; margin-top: 22px; font-size: 16px; }
+#resetHint .td-group { margin-top: 22px; }
+#mailDone:focus { outline: none; }
 .modal-code { margin: 10px 0; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .modal-code code { padding: 0; border: 0; background: none; user-select: all; -webkit-user-select: all; }
 .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }

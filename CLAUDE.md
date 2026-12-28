@@ -498,7 +498,7 @@ after that sellers join with a one-time link of the owner, and emails in `SIGNUP
 `signup_closed`). `/api/meta` exposes `signup.mode` (`first_owner` / `invite_only` /
 `closed`), never the list. SMS verification is off unless `PHONE_VERIFICATION=1`; with it
 off, `/api/send-code` and `/api/reset-password` return 404 `sms_disabled` and passwords
-are reset with a link of the owner (the owner's own with `scripts/reset_password.py`).
+are reset with a link by email or of the owner (the owner's own with `scripts/reset_password.py`).
 
 `access.py` is what the owner does on `/owner` (`owner_accounts.js`, `/api/owner/accounts*`, `/api/owner/invitations*`,
 `/api/owner/history`). **Links** (`account_links`): `<APP_BASE_URL>/login#invite=<secret>` or `#reset=…`. The secret stands after the
@@ -506,12 +506,23 @@ are reset with a link of the owner (the owner's own with `scripts/reset_password
 path, a query, a log or the detail of an audit row, and never build a link from the Host header. Only its hash is
 stored, the newest link of a kind for an address is the only one that works, and it is taken in the transaction that uses it
 (`CustomerStore.create_account` / `set_password`, `within`). A dead link gets one answer whatever the reason (410 `link_gone`).
-The app sends no link itself. **Blocked** (`accounts.status = suspended`, `CustomerStore.set_blocked`): `app._current_customer` answers
+**Blocked** (`accounts.status = suspended`, `CustomerStore.set_blocked`): `app._current_customer` answers
 None, so every route sees a visitor. Timed work asks for itself: a **new built-in job that works for an account must use
 `app._timed_customer`**, and whatever sends goes through `delivery._send_each_once`, which checks once more. Nothing is
 switched off, so unblocking brings everything back. **History** is the audit log in English words; the owner's actions are stored
 as `block cus_…` or `invite link:12`, without an address. The texts of `access.py` are English, those of `app.py` Chinese.
 `support_messages` and `terms_acceptances` are empty tables for later steps.
+
+**Mail about accounts** is `account_mail.py`: 忘记密码 (`/api/forgot`), invitations, a note after every new password, the owner's
+test. Off without `SMTP_HOST`, and then all of the above works as it is; `/api/meta` says `password_by_email`, off too on a server
+without `APP_BASE_URL`. A link that is asked for has a kind of its own (`LINK_FORGOT`, same page `#reset=`) and replaces no other,
+because a stranger can ask for one; a new password ends them all (`access.end_password_links`, the `within` of every way to set
+one). The answer leaves first (`call_on_close`), then a thread looks the address up: **never do anything in that route that depends
+on the account**. `account_links` is the log for the limits (`RESET_MAILS_PER_ADDRESS`, `RESET_MAILS_PER_DAY`). What became of each mail is
+a `deliveries` row with a channel `mail_…`, written before the server is called and never with an address; `/owner` shows the
+failures in English (`_why`). `mailed_at` is set only when the mail server took it, and a mailed link is not in the answer to the
+owner, so its use confirms the address. The texts hold no name, no address and no contact: Alibaba refuses mail that mentions
+WeChat or QQ. No real mail service has been tried.
 
 ### Usage records
 使用记录 on screen; `docs/usage-records.md` has the rules and the reasons. What accounts do with the app, for the
@@ -572,7 +583,7 @@ product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok S
 商品素材 (Listing 改进, 商品图片, 商品视频); 聊天 (the front page, eleven topics, work buttons, report / finance / photo / new-product files, PDF);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
 (own keys for 聊天 and the writers of 商品素材 and 获客); usage records with the owner page, a copy of an account's data and its
-deletion; invitations, blocking and reset links from the owner page. Planned (no code
+deletion; invitations, blocking and reset links from the owner page; password links, invitations and notes by email. Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.

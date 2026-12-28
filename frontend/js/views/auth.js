@@ -4,9 +4,10 @@
 // Sign-up follows the server's policy (/api/meta → signup.mode): the first
 // account becomes the site owner; after that sellers join with a link from the
 // owner (join.js), and only emails in SIGNUP_ALLOWED_EMAILS may register here.
-// With no such list the sign-up buttons are hidden. SMS fields show only when
-// the server turned SMS on (PHONE_VERIFICATION=1); otherwise a forgotten
-// password needs a reset link from the owner, and the reset modal says so.
+// With no such list the sign-up buttons are hidden. A forgotten password: a link
+// by email when the server can send mail (/api/meta → password_by_email), an SMS
+// code when it turned SMS on (PHONE_VERIFICATION=1); with neither, the reset
+// modal says to ask the owner for a link.
 // ===========================================================================
 import * as api from "../api.js";
 import { state, setAccount, loadChangelogState, loadMeta, bus } from "../state.js";
@@ -129,6 +130,8 @@ function hideEl(id) { const el = $(id); if (el) { el.hidden = true; el.textConte
 
 // Whether the server turned on phone + SMS verification (/api/meta; off by default).
 const phoneVerifyOn = () => !!(state.meta && state.meta.phone_verification);
+// Whether the server sends a link for a new password by email.
+export const passwordByEmail = () => !!(state.meta && state.meta.password_by_email);
 
 // Request an SMS code + run the 60s cooldown (server also rate-caps sends).
 async function requestSmsCode({ phone, email, purpose, btn, statusEl }) {
@@ -374,8 +377,9 @@ async function doSignup() {
 }
 
 // ---------------------------------------------------------------------------
-// 重置密码 — an SMS code when the server has SMS on; otherwise a link from the
-// owner of the site (join.js), who resets their own password on the server.
+// 重置密码 — a link by email, an SMS code, or both, as the server allows; otherwise
+// a link from the owner of the site. Every link opens join.js. The owner can always
+// reset their own password on the server.
 // ---------------------------------------------------------------------------
 function resetModalHTML() {
   return `
@@ -386,8 +390,17 @@ function resetModalHTML() {
         <h2>重置密码</h2>
         <button id="resetClose" class="modal-close" aria-label="关闭">&times;</button>
       </div>
+      <form id="mailForm" hidden>
+        <p class="modal-sub">填写账户的邮箱，会收到一封邮件，里面有设置新密码的链接。</p>
+        <label class="field-label" for="mailEmail">邮箱</label>
+        <input class="modal-input" type="email" id="mailEmail" placeholder="you@company.com" autocomplete="email" />
+        <p id="mailError" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="run-btn" id="mailSubmit">发送邮件</button>
+      </form>
+      <p id="mailDone" class="modal-sub" role="status" tabindex="-1" hidden></p>
+      <p class="modal-hint" id="resetOr" hidden>也可以用短信验证码重置：</p>
       <div id="resetHint" hidden>
-        <p class="modal-sub">请联系站点所有者，要一个重置密码的链接。打开链接就能设置新密码；链接只能用一次，请收到后尽快使用。</p>
+        <p class="modal-sub" id="resetAsk">请联系站点所有者，要一个重置密码的链接。打开链接就能设置新密码；链接只能用一次，请收到后尽快使用。</p>
         <details class="td-group"><summary>我就是站点所有者</summary>
           <p class="modal-hint">在服务器的项目目录运行下面这一行，按提示输入两次新密码（至少 8 位）。重置后，这个账户在所有浏览器上都会退出登录。</p>
           <pre class="modal-code"><code>python scripts/reset_password.py 你的邮箱</code></pre></details>
@@ -429,20 +442,44 @@ function wireResetModal() {
     });
   });
   $("resetForm").addEventListener("submit", (e) => { e.preventDefault(); doResetPassword(); });
+  $("mailForm").addEventListener("submit", (e) => { e.preventDefault(); askForMail(); });
 }
 
 export function openResetModal(prefillEmail) {
   const form = $("resetForm");
   if (form) form.reset();
-  hideEl("resetError"); hideEl("resetMsg");
-  const sms = phoneVerifyOn();
+  $("mailForm").reset();
+  ["resetError", "resetMsg", "mailError", "mailDone"].forEach(hideEl);
+  const [mail, sms] = [passwordByEmail(), phoneVerifyOn()];
+  $("mailForm").hidden = !mail;
+  $("resetOr").hidden = !(mail && sms);
   $("resetHint").hidden = sms;
+  $("resetAsk").hidden = mail;
   if (form) form.hidden = !sms;
-  if (prefillEmail) $("resetEmail").value = prefillEmail;
-  openModal("resetModal", sms ? "resetPhone" : "resetClose");
+  if (prefillEmail) $("mailEmail").value = $("resetEmail").value = prefillEmail;
+  openModal("resetModal", mail ? "mailEmail" : sms ? "resetPhone" : "resetClose");
 }
 
 export function closeResetModal() { closeModal("resetModal"); }
+
+// The server answers the same whether or not the address has an account, and so does this.
+async function askForMail() {
+  const email = ($("mailEmail").value || "").trim();
+  hideEl("mailError");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showEl("mailError", "请输入有效的邮箱地址。");
+  const btn = $("mailSubmit");
+  btn.disabled = true; btn.textContent = "发送中…";
+  try {
+    await api.forgotPassword(email);
+    $("mailForm").hidden = true;
+    showEl("mailDone", `如果 ${email} 在这里有账户，几分钟内会收到一封邮件。请尽快打开里面的链接，它很快会失效。没有收到的话，请看看垃圾邮件，或者向站点所有者要一个重置链接。`);
+    $("mailDone").focus();
+  } catch (e) {
+    showEl("mailError", e.status ? e.message : "网络似乎断开了，请再试一次。");
+  } finally {
+    btn.disabled = false; btn.textContent = "发送邮件";
+  }
+}
 
 async function doResetPassword() {
   const phone = ($("resetPhone").value || "").trim();

@@ -1,5 +1,5 @@
 // ===========================================================================
-// join.js — where a one-time link of the site owner leads (access.py):
+// join.js — where a one-time link leads (access.py), copied by the site owner or sent by email:
 //
 //   /login#invite=<secret>   create the account the invitation is for, and be signed in
 //   /login#reset=<secret>    set a new password, and sign in with it
@@ -13,7 +13,7 @@ import { esc, skeletonCard } from "../components.js";
 import { renderErrorState } from "../errors.js";
 import { loadChangelogState, loadMeta, setAccount, state } from "../state.js";
 import { NOTICE, NOTICE_MORE } from "../usage.js";
-import { closeLoginModal, openLoginModal } from "./auth.js";
+import { closeLoginModal, openLoginModal, openResetModal, passwordByEmail } from "./auth.js";
 
 const TEXT = {
   invite: { title: "创建你的账户", send: "创建账户", sending: "创建中…",
@@ -52,8 +52,12 @@ export async function mount(el, { params: { kind, token }, navigate }) {
   const box = el.querySelector("[data-part]");
 
   const gone = (e) => {
-    box.innerHTML = message("链接不能用了", e.message,
-      `<a class="ghost-btn" href="/" data-nav>回到首页</a>`);
+    const again = kind === "reset" && passwordByEmail();     // the seller can get another one alone
+    box.innerHTML = message("链接不能用了", again
+      ? "这个链接可能已经用过，或者过期了。可以马上再要一封邮件。" : e.message,
+    `${again ? `<button type="button" class="run-btn" data-again>再发一封邮件</button> ` : ""
+    }<a class="ghost-btn" href="/" data-nav>回到首页</a>`);
+    if (again) box.querySelector("[data-again]").addEventListener("click", () => openResetModal());
   };
 
   async function send(form, notice) {

@@ -6,9 +6,11 @@ import * as api from "../api.js";
 import { esc } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
 import { state } from "../state.js";
+import { passwordByEmail } from "./auth.js";
 
 const HTML = (email) => `<section class="card"><h3 class="acq-h">修改密码</h3>
-      <p class="muted">修改后，其他设备会退出登录，这台设备不受影响。忘记了现在的密码，请向站点所有者要一个重置链接。</p>
+      <p class="muted">修改后，其他设备会退出登录，这台设备不受影响。忘记了现在的密码，${passwordByEmail()
+    ? "请退出登录，再在登录框点「忘记密码？」。" : "请向站点所有者要一个重置链接。"}</p>
       <form>
         <input type="email" value="${esc(email)}" autocomplete="username" readonly hidden>
         <label class="field-label" for="pwOld">现在的密码</label>
