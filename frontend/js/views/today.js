@@ -261,7 +261,7 @@ function sourcesHTML(sources) {
 
 function emptyHTML() {
   return `<div class="empty">
-      <div class="empty-icon">🗓️</div>
+      <div class="empty-icon" aria-hidden="true"></div>
       <div class="empty-title">还没有可跟踪的事项</div>
       <p class="empty-lead">在跨境财务上传对账、应收、三流合一等文件后，这里会列出今天最该处理的事项，并在之后每次上传时自动更新。</p>
       <a class="run-btn" href="/cross-border" data-nav>去跨境财务上传文件</a>

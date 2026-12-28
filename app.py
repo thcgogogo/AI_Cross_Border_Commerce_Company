@@ -5838,47 +5838,49 @@ def onboarding_schedule():
 # ---------------------------------------------------------------------------
 # HELP CENTER & CHANGELOG (Phase 10)
 # ---------------------------------------------------------------------------
-_PUBLIC_CSS = (
-    # Explicit light theme: these pages must look the same regardless of the
-    # browser's prefers-color-scheme (no UA dark-mode surprises).
-    "html{background:#fff;color-scheme:light}"
-    "body{font-family:system-ui,'PingFang SC','Microsoft YaHei',Arial,sans-serif;"
-    "background:#fff;"
-    "max-width:780px;margin:0 auto;padding:28px 18px 90px;color:#1f2937;line-height:1.75}"
-    "h1{font-size:24px;margin:8px 0 4px}h2{font-size:18px;margin:26px 0 8px}"
-    "h3{font-size:15px;margin:18px 0 6px}"
-    "p{margin:8px 0}ul,ol{margin:8px 0;padding-left:22px}li{margin:4px 0}"
-    "code{background:#f3f4f6;border-radius:5px;padding:1px 6px;font-size:13px}"
-    "a{color:#1d6f5c}hr{border:0;border-top:1px solid #e5e7eb;margin:22px 0}"
-    "blockquote{border-left:3px solid #1D9E75;margin:10px 0;padding:2px 12px;color:#4b5563}"
-    ".topnav{display:flex;gap:10px;flex-wrap:wrap;align-items:center;"
-    "border-bottom:1px solid #e5e7eb;padding-bottom:12px;margin-bottom:10px;font-size:14px}"
-    ".topnav a{text-decoration:none;padding:5px 10px;border-radius:8px;border:1px solid #e5e7eb}"
-    ".topnav a.active{background:#1D9E75;border-color:#1D9E75;color:#fff}"
-    ".topnav .home{margin-left:auto}"
-)
-
-
-def _public_page(title, body_html, active=None, extra_nav=""):
-    """A standalone server-rendered page (help docs, changelog) with the shared
-    top nav (which links to the project's issue tracker)."""
+def _public_page(title, body_html, active=None, extra_nav="", status=200):
+    """A standalone server-rendered page (help docs, changelog, an unknown address) in the look
+    of the app (style.css, .doc), with the shared top nav, which links to the project's issue
+    tracker."""
     nav_links = "".join(
         '<a href="/help/%s"%s>%s</a>'
-        % (d["slug"], ' class="active"' if d["slug"] == active else "", _h(d["title"]))
+        % (d["slug"], ' class="active" aria-current="page"' if d["slug"] == active else "",
+           _h(d["title"]))
         for d in helpdocs.list_help_docs())
-    nav = ('<nav class="topnav">' + nav_links
+    nav = ('<header class="doc-top"><a class="brand" href="/">' + _BRAND_MARK
+           + "<span>" + _h(config.product_name()) + "</span></a>"
+           '<a class="ghost-btn" href="/">← 返回控制台</a></header>'
+           '<nav class="doc-nav" aria-label="帮助">' + nav_links
            + '<a href="/changelog"%s>更新日志</a>'
-             % (' class="active"' if active == "changelog" else "")
+             % (' class="active" aria-current="page"' if active == "changelog" else "")
            + extra_nav
            + '<a href="%s" target="_blank" rel="noopener">问题反馈</a>' % _h(config.issues_url())
-           + '<a class="home" href="/">← 返回控制台</a></nav>')
+           + "</nav>")
     return Response(
-        "<!doctype html><html lang=zh><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width, initial-scale=1'>"
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="theme-color" content="#05070d">'
         "<title>" + _h(title) + " · " + _h(config.product_name()) + "</title>"
-        "<style>" + _PUBLIC_CSS + "</style></head><body>"
-        + nav + body_html + "</body></html>",
-        mimetype="text/html; charset=utf-8")
+        '<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">'
+        '<link rel="stylesheet" href="/style.css"></head><body class="doc">'
+        + nav + '<main class="report-body">' + body_html + "</main></body></html>",
+        status=status, mimetype="text/html; charset=utf-8")
+
+
+# The mark of the app: a curve and the line that touches it (as in frontend/index.html).
+_BRAND_MARK = (
+    '<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 26 26" fill="none" '
+    'stroke-width="2.2" stroke-linecap="round"><path d="M3 24A15 15 0 0 1 25 12.5" '
+    'stroke="#edf3ff"/><path d="M1 13.4 24 3" stroke="#a9caff"/></svg></span>')
+
+
+@app.errorhandler(404)
+def _unknown_page(e):
+    """An address nobody serves, opened as a page. Files and the API keep their plain answer."""
+    if request.method != "GET" or request.path.startswith("/api/") or "." in request.path:
+        return e
+    return _public_page("没有这个页面", "<h1>没有这个页面</h1><p>地址可能写错了，或者页面已经搬走。</p>"
+                        '<p><a class="run-btn" href="/">回到首页</a></p>', status=404)
 
 
 @app.route("/help")
@@ -5892,8 +5894,8 @@ def help_doc(slug):
     """One markdown help doc, rendered server-side. Unknown slug → 404."""
     md = helpdocs.load_help_doc(slug)
     if md is None:
-        return Response("404 — 没有这篇帮助文档。", status=404,
-                        mimetype="text/plain; charset=utf-8")
+        return _public_page("没有这篇帮助文档", "<h1>没有这篇帮助文档</h1><p>请从上面选一篇。</p>",
+                            status=404)
     title = helpdocs.help_doc_title(slug) or "帮助"
     return _public_page(title, helpdocs.render_markdown(md), active=slug)
 

@@ -58,7 +58,7 @@ docker compose up -d --build
 docker compose logs -f app
 ```
 
-Open `http://<server-ip>/` and click **创建所有者账户** — the first account is the
+Open `http://<server-ip>/` and click **开始使用** — the first account is the
 owner. Do this right away: until the owner exists, anyone who reaches the page can
 claim it. To put a domain + HTTPS in front, terminate TLS at your load balancer, or add
 a `443` server block + certs to `nginx.conf`.

@@ -14,7 +14,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { state } from "../state.js";
-import { cny, esc, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
+import { cny, esc, glide, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 import { pollJobStatus } from "../poll.js";
 
 const CLASSIFY_OPTS = [
@@ -142,7 +142,7 @@ async function mountResult(el, ctx, runId) {
   let r;
   try { r = await api.getReconResult(runId); } catch (e) {
     el.innerHTML = `<div class="page page-narrow"><div class="empty">
-        <div class="empty-icon">📄</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">对账 #${esc(runId)}</div>
         <p class="empty-lead">${esc((e.data && e.data.error) || e.message)}</p>
         <button type="button" class="ghost-btn" id="rvBack">返回对账</button>
@@ -163,7 +163,7 @@ async function mountResult(el, ctx, runId) {
      </div>`).join("");
 
   const bridgeBanner = (r.bridge_ok === false)
-    ? `<div class="audit-banner"><div class="ab-title">⚠️ 桥式核对未平</div>
+    ? `<div class="audit-banner"><div class="ab-title">桥式核对未平</div>
          <p>平台结算单内部金额不一致（应收 − 优惠 ≠ 平台应结），请人工复核。</p></div>` : "";
 
   const attrHTML = (r.attributions || []).filter((a) => Number(a.amount)).map((a) =>
@@ -189,8 +189,8 @@ async function mountResult(el, ctx, runId) {
     </div>
 
     <div class="report-actions">
-      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">⬇ 下载 PDF</a>` : ""}
-      ${r.ledger_url ? `<a class="ghost-btn" href="${esc(r.ledger_url)}">⬇ 导出对账明细 (Excel)</a>` : ""}
+      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">下载 PDF</a>` : ""}
+      ${r.ledger_url ? `<a class="ghost-btn" href="${esc(r.ledger_url)}">导出对账明细 (Excel)</a>` : ""}
     </div>
 
     <section class="card recon-worklist" id="reconWorklist">
@@ -208,7 +208,7 @@ async function mountResult(el, ctx, runId) {
       const det = el.querySelector("#reconSources");
       if (det) det.open = true;
       if (row) {
-        row.scrollIntoView({ behavior: "smooth", block: "center" });
+        row.scrollIntoView({ behavior: glide(), block: "center" });
         row.classList.add("flash");
         setTimeout(() => row.classList.remove("flash"), 1600);
       }
@@ -227,7 +227,7 @@ function sourcesHTML(r) {
         <td>${esc(sr.claim_cn || "—")}</td>
         <td>${esc(sr.source_file || "—")}</td>
         <td>${esc(sr.source_detail || "—")}</td>
-        <td>${sr.computed_by === "recon_engine" ? '<span class="verify-badge">⚙ 对账引擎</span>' : esc(sr.computed_by || "—")}</td>
+        <td>${sr.computed_by === "recon_engine" ? '<span class="verify-badge">对账引擎</span>' : esc(sr.computed_by || "—")}</td>
       </tr>`).join("");
     return `<details class="sources-block" id="reconSources" open>
         <summary>数据来源与核验（${rows.length}）</summary>

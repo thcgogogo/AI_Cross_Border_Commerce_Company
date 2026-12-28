@@ -119,6 +119,14 @@ export function closeOnboarding() {
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
+function drawSteps() {
+  const bar = $("obSteps");
+  if (!bar) return;
+  bar.innerHTML = obStepsBarHTML();
+  const now = bar.querySelector(".ob-step.active");       // a phone shows two of the six
+  if (now) now.scrollIntoView({ block: "nearest", inline: "center" });
+}
+
 function obStepsBarHTML() {
   const st = (obState && obState.steps) || {};
   return [1, 2, 3, 4, 5, 6].map((n) => {
@@ -133,8 +141,7 @@ function renderOnboard() {
   // (step ④ re-mounts a fresh flow below; the run feed keeps its own element
   // check, so it survives only until its captured list leaves the DOM).
   obStopImport();
-  const bar = $("obSteps");
-  if (bar) bar.innerHTML = obStepsBarHTML();
+  drawSteps();
   const body = $("onboardBody");
   if (!body) return;
   const builders = { 1: obStep1HTML, 2: obStep2HTML, 3: obStep3HTML,
@@ -255,7 +262,7 @@ function obStep5HTML() {
     const hasRunId = obSnap.run_id != null && obSnap.run_id !== "";
     const report = !hasRunId && obShowReport && obSnap.final_report
       ? `<div class="ob-report-preview report-body">${renderMarkdown(obSnap.final_report)}</div>` : "";
-    action = `<p class="ob-ok">✅ 第一份报告已生成！</p>
+    action = `<p class="ob-ok">第一份报告已生成！</p>
       <div class="ob-actions">
         <button id="obViewReport" class="run-btn" type="button">${!hasRunId && obShowReport ? "收起报告" : "查看完整报告"}</button>
         <button id="obNext5" class="run-btn" type="button">下一步：设置每周定时 →</button>
@@ -290,7 +297,7 @@ function obStep6HTML() {
   if (obScheduleDone) {
     const channelLabel = (c) => ({ email: "邮件", wechat: "企业微信", service_account: "服务号" }[c] || c);
     return `
-      <h2 class="ob-h">完成 🎉</h2>
+      <h2 class="ob-h">完成</h2>
       <div class="ob-card ob-done">
         <h3>每周一早上 8 点，周报自动送达</h3>
         <p class="ob-sub">已创建定时任务「每周经营周报」（${(obScheduleDone.channels || []).map(channelLabel).map(esc).join(" + ") || "邮箱"}）。
@@ -363,8 +370,7 @@ async function obImportFinished() {
   // re-render (that would clobber the import progress panel).
   try { obState = await api.onboardingState(); } catch (e) { /* fine */ }
   if (!obOpen) return;
-  const bar = $("obSteps");
-  if (bar) bar.innerHTML = obStepsBarHTML();
+  drawSteps();
   if (obStep !== 4) return;
   const body = $("onboardBody");
   const next = body && body.querySelector("#obImportNext");

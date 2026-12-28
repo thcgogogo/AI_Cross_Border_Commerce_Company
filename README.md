@@ -77,7 +77,7 @@ python app.py
 ```
 Open **http://localhost:8000**. Press **Control+C** in the Terminal to stop.
 
-**First use:** click **创建所有者账户** (top-right). The first account on an install is the
+**First use:** click **开始使用** on the front page. The first account on an install is the
 owner; after that sign-up is closed, except for emails you list in `SIGNUP_ALLOWED_EMAILS`
 in `.env`. Forgot a password? Run `python scripts/reset_password.py you@example.com`. The
 app opens on **聊天**; drop in a report, or click a ready-made question. For the weekly report, open

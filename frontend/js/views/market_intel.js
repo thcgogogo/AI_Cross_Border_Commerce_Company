@@ -16,7 +16,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { state } from "../state.js";
-import { esc, pageHead, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
+import { esc, glide, pageHead, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 import { pollJobStatus } from "../poll.js";
 
 const BASE = "/markets";
@@ -153,7 +153,7 @@ async function mountDashboard(el, ctx) {
   }
   function toggleEditor(open) {
     $("miEditor").hidden = !open;
-    if (open) { renderEditor(); $("miEditor").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    if (open) { renderEditor(); $("miEditor").scrollIntoView({ behavior: glide(), block: "center" }); }
   }
   const collect = () => {
     const body = { category: ($("mi_category").value || "").trim() };
@@ -303,7 +303,7 @@ async function mountResult(el, ctx, runId) {
   let r;
   try { r = await api.getMarketIntelResult(runId); } catch (e) {
     el.innerHTML = `<div class="page page-narrow"><div class="empty">
-        <div class="empty-icon">📄</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">跨境市场情报日报 #${esc(runId)}</div>
         <p class="empty-lead">${esc((e.data && e.data.error) || e.message)}</p>
         <button type="button" class="ghost-btn" id="miBack">返回</button>
@@ -345,7 +345,7 @@ async function mountResult(el, ctx, runId) {
     </div>
 
     <div class="report-actions">
-      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">⬇ 下载 PDF</a>` : ""}
+      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">下载 PDF</a>` : ""}
     </div>
   </div>`;
 
@@ -356,6 +356,6 @@ async function mountResult(el, ctx, runId) {
     const want = chip.dataset.sec;
     const head = [...el.querySelectorAll("#miBody h1, #miBody h2")]
       .find((h) => h.textContent.trim() === want);
-    if (head) head.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (head) head.scrollIntoView({ behavior: glide(), block: "start" });
   });
 }

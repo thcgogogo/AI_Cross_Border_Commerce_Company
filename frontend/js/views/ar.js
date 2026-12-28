@@ -12,7 +12,7 @@
 //                   only displays them. Fed by the customer-safe /api/ar/* endpoints.
 // ===========================================================================
 import * as api from "../api.js";
-import { cny, esc, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
+import { cny, esc, glide, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 import { pollJobStatus } from "../poll.js";
 
 const CLASSIFY_OPTS = [
@@ -150,7 +150,7 @@ async function mountResult(el, ctx, runId) {
   let r;
   try { r = await api.getArResult(runId); } catch (e) {
     el.innerHTML = `<div class="page page-narrow"><div class="empty">
-        <div class="empty-icon">📄</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">应收 #${esc(runId)}</div>
         <p class="empty-lead">${esc((e.data && e.data.error) || e.message)}</p>
         <button type="button" class="ghost-btn" id="avBack">返回应收</button>
@@ -177,7 +177,7 @@ async function mountResult(el, ctx, runId) {
        <div class="ab-v">${esc(cny(s[b]))}</div></div>`).join("");
 
   const bridgeBanner = (r.bridge_ok === false)
-    ? `<div class="audit-banner"><div class="ab-title">⚠️ 应收核算未平</div>
+    ? `<div class="audit-banner"><div class="ab-title">应收核算未平</div>
          <p>应收账款总额与「已核销 + 未结」不一致，请人工复核数据源。</p></div>` : "";
 
   el.innerHTML = `<div class="page page-narrow recon-result">
@@ -198,8 +198,8 @@ async function mountResult(el, ctx, runId) {
     </div>
 
     <div class="report-actions">
-      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">⬇ 下载 PDF</a>` : ""}
-      ${r.ledger_url ? `<a class="ghost-btn" href="${esc(r.ledger_url)}">⬇ 导出应收明细 (Excel)</a>` : ""}
+      ${r.download_url ? `<a class="run-btn dl-btn" href="${esc(r.download_url)}">下载 PDF</a>` : ""}
+      ${r.ledger_url ? `<a class="ghost-btn" href="${esc(r.ledger_url)}">导出应收明细 (Excel)</a>` : ""}
     </div>
 
     <section class="card recon-worklist">
@@ -224,7 +224,7 @@ async function mountResult(el, ctx, runId) {
       const det = el.querySelector("#arSources");
       if (det) det.open = true;
       if (row) {
-        row.scrollIntoView({ behavior: "smooth", block: "center" });
+        row.scrollIntoView({ behavior: glide(), block: "center" });
         row.classList.add("flash");
         setTimeout(() => row.classList.remove("flash"), 1600);
       }
@@ -244,7 +244,7 @@ function sourcesHTML(r) {
         <td>${esc(sr.claim_cn || "—")}</td>
         <td>${esc(sr.source_file || "—")}</td>
         <td>${esc(sr.source_detail || "—")}</td>
-        <td>${sr.computed_by === "ar_aging_engine" ? '<span class="verify-badge">⚙ 应收引擎</span>' : esc(sr.computed_by || "—")}</td>
+        <td>${sr.computed_by === "ar_aging_engine" ? '<span class="verify-badge">应收引擎</span>' : esc(sr.computed_by || "—")}</td>
       </tr>`).join("");
     return `<details class="sources-block" id="arSources" open>
         <summary>数据来源与核验（${rows.length}）</summary>
@@ -389,7 +389,7 @@ function dunCardHTML(m) {
   const dismissed = m.state === "dismissed";
   const body = esc(m.body || "");
   const warn = m.audit_warning
-    ? `<div class="audit-banner small"><div class="ab-title">⚠️ 自动核验提示（仅审核可见）</div>
+    ? `<div class="audit-banner small"><div class="ab-title">自动核验提示（仅审核可见）</div>
          <pre class="dun-audit">${esc(m.audit_warning)}</pre></div>` : "";
   const stateBadge = sent ? `<span class="dun-state sent">已发送</span>`
     : dismissed ? `<span class="dun-state">已忽略</span>`

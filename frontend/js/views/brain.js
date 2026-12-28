@@ -100,7 +100,7 @@ async function refreshHero(hero, ctx) {
   // must see a retry state, never the 等待第一份报告 CTA (Phase 7 A3).
   if (loadFailed) {
     hero.innerHTML = `<div class="card"><div class="empty" style="border:none;padding:26px 10px;">
-        <div class="empty-icon">⚠️</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">暂时无法加载</div>
         <p class="empty-lead">企业大脑数据暂时取不回来，可能是网络波动。稍等片刻再试一次。</p>
         <button type="button" class="run-btn" id="brainRetry">重试</button>
@@ -117,7 +117,7 @@ async function refreshHero(hero, ctx) {
   const isEmpty = !(s.metrics_count || s.kpi_count || s.glossary_count || s.preferences_count);
   if (isEmpty) {
     hero.innerHTML = `<div class="card"><div class="empty" style="border:none;padding:26px 10px;">
-        <div class="empty-icon">🧠</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">大脑正在等待第一份报告</div>
         <p class="empty-lead">生成第一份报告后，这里会出现你公司的指标全景与趋势小图 —
           也可以先在下方「历史数据导入」里导入过去 6–12 个月的表格，第一份报告就带趋势对比。</p>
@@ -138,7 +138,7 @@ async function refreshHero(hero, ctx) {
       </div>
     </div>
     ${kpis.length ? `<div class="card" style="margin-top:14px;">
-      <h3 class="card-title">📈 KPI 趋势</h3>
+      <h3 class="card-title">KPI 趋势</h3>
       <div class="kpi-grid">${kpis.map(kpiTileHTML).join("")}</div>
     </div>` : ""}`;
 }

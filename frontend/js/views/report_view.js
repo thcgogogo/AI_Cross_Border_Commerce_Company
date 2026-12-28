@@ -8,7 +8,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { state } from "../state.js";
-import { esc, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
+import { esc, glide, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 
 const fbKey = (runId, section) => `tangent-fb-${runId}-${section || "报告开头"}`;
 const termsKey = (runId) => `tangent-terms-${runId}`;
@@ -66,8 +66,8 @@ function feedbackBarHTML(runId, title) {
   }
   return `<div class="fb-bar" data-section="${esc(section)}">
       <span class="fb-q">这一节有用吗？</span>
-      <button type="button" class="fb-vote" data-vote="up" title="有用" aria-label="有用">👍</button>
-      <button type="button" class="fb-vote" data-vote="down" title="需要改进" aria-label="需要改进">👎</button>
+      <button type="button" class="fb-vote" data-vote="up" title="有用" aria-label="有用">有用</button>
+      <button type="button" class="fb-vote" data-vote="down" title="需要改进" aria-label="需要改进">需要改进</button>
       <input type="text" class="fb-comment" placeholder="可选：补充说明，例如「以后把退款放第一节」">
       <button type="button" class="fb-submit">提交</button>
       <span class="fb-msg" hidden></span>
@@ -75,7 +75,7 @@ function feedbackBarHTML(runId, title) {
 }
 
 const computedByCN = (v) => (v === "trend_engine"
-  ? '<span class="verify-badge">⚙ 机器核验</span>' : "数据分析");
+  ? '<span class="verify-badge">机器核验</span>' : "数据分析");
 
 function sourcesHTML(report) {
   const st = report.sources_status;
@@ -129,7 +129,7 @@ function termsBannerHTML(runId, terms) {
 function unavailableHTML(runId, message, downloadUrl) {
   return `<div class="page page-narrow">
       <div class="empty" style="margin-top:30px;">
-        <div class="empty-icon">📄</div>
+        <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">报告 #${esc(runId)}</div>
         <p class="empty-lead">${esc(message || "报告内容不可用。")}</p>
         ${downloadUrl ? `<a class="run-btn" style="display:block;max-width:280px;margin:18px auto 0;text-decoration:none;text-align:center;" href="${esc(downloadUrl)}">下载 PDF</a>` : ""}
@@ -171,7 +171,7 @@ export async function mount(el, ctx) {
     if (isAuditSection(sec)) {
       const inner = sec.md.split("\n").slice(1).join("\n"); // banner carries its own title
       return `<div class="audit-banner" id="sec-${i}">
-          <div class="ab-title">⚠️ 数据核验提示</div>
+          <div class="ab-title">数据核验提示</div>
           ${renderMarkdown(inner, { anchors: true })}
           <p class="ab-foot">其余数字均已通过自动核验，详见文末「数据来源与核验」。</p>
         </div>`;
@@ -198,7 +198,7 @@ export async function mount(el, ctx) {
       </nav>` : ""}
       <div class="report-inner">
         ${report.final_report ? `<div class="report-body" id="rvBody">${bodyHTML}</div>`
-          : `<div class="empty"><div class="empty-icon">⏳</div>
+          : `<div class="empty"><div class="empty-icon" aria-hidden="true"></div>
                <div class="empty-title">报告内容尚未生成</div>
                <p class="empty-lead">这次运行没有产出可在线阅读的内容。${report.has_pdf ? "可尝试下载 PDF。" : ""}</p>
              </div>`}
@@ -206,7 +206,7 @@ export async function mount(el, ctx) {
         ${sourcesHTML(report)}
         <div class="report-actions">
           ${report.download_url
-            ? `<a class="run-btn dl-btn" href="${esc(report.download_url)}">⬇ 下载 PDF</a>
+            ? `<a class="run-btn dl-btn" href="${esc(report.download_url)}">下载 PDF</a>
                <p class="forward-hint">下载后可直接在企业微信里转发给同事 — 每个数字都可溯源。</p>`
             : `<p class="muted">该报告暂无 PDF 文件。</p>`}
         </div>
@@ -253,14 +253,14 @@ export async function mount(el, ctx) {
     const src = (report.sources || []).find((s) => Number(s.anchor) === n);
     const details = $("rvSources");
     if (!src) { // no parsed row — at least reveal the appendix
-      if (details) { details.open = true; details.scrollIntoView({ behavior: "smooth", block: "center" }); }
+      if (details) { details.open = true; details.scrollIntoView({ behavior: glide(), block: "center" }); }
       return;
     }
     if (window.matchMedia("(max-width: 720px)").matches) { openSheet(src); return; }
     if (details) details.open = true;
     const row = el.querySelector(`#src-${CSS.escape(String(src.anchor))}`);
     if (row) {
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.scrollIntoView({ behavior: glide(), block: "center" });
       row.classList.add("flash");
       setTimeout(() => row.classList.remove("flash"), 1600);
     }
@@ -275,7 +275,7 @@ export async function mount(el, ctx) {
     if (tocLink) {
       e.preventDefault();
       const sec = el.querySelector(`#sec-${CSS.escape(tocLink.dataset.sec)}`);
-      if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (sec) sec.scrollIntoView({ behavior: glide(), block: "start" });
       el.querySelectorAll("#rvToc a").forEach((a) => a.classList.toggle("active", a === tocLink));
       return;
     }
@@ -300,7 +300,7 @@ export async function mount(el, ctx) {
       msg.textContent = t; msg.hidden = false;
       msg.classList.toggle("ok", !!ok); msg.classList.toggle("err", !ok);
     };
-    if (!sel) { setMsg("请选择 👍 或 👎。", false); return; }
+    if (!sel) { setMsg("请先选「有用」或「需要改进」。", false); return; }
     const btn = bar.querySelector(".fb-submit");
     btn.disabled = true; btn.textContent = "提交中…";
     try {
