@@ -196,8 +196,9 @@ class CrossBorderRunner:
         self.memory.set_run_id(run_id)
 
     def _tally(self, model, input_tokens, output_tokens):
-        from . import config
+        from . import config, usage
         self._run_cost += config.cost_cny(model, input_tokens, output_tokens)
+        usage.model_call(self.run_id, model, input_tokens, output_tokens)
 
     def _review(self, result):
         """Fusion prioritizes evidence to inspect. Render the selected engine rows verbatim."""

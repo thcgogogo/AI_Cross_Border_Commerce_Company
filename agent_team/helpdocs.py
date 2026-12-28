@@ -12,7 +12,7 @@ Three small jobs:
                             **bold**, `code`, [text](http/https/mailto//-links),
                             > quotes, --- rules, paragraphs.
   list/load help docs       the registry of docs/help/<slug>.md pages (快速上手,
-                            常见问题, 数据安全说明, 发票说明). Files are re-read
+                            常见问题, 数据安全说明, 使用记录和你的数据). Files are re-read
                             per request — content stays hot-editable like the
                             industry packs.
   changelog entries         CHANGELOG.md parsed into entries (one per '## '
@@ -35,6 +35,7 @@ HELP_DOCS = (
     ("quickstart", "快速上手"),
     ("faq", "常见问题"),
     ("data-security", "数据安全说明"),
+    ("usage-records", "使用记录和你的数据"),
 )
 _SLUGS = {slug for slug, _ in HELP_DOCS}
 

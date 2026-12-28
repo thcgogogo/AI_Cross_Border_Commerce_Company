@@ -39,7 +39,8 @@ Five surfaces, all sign-in required. The first is the front page, the others are
 
 `/` is the landing page for visitors; a signed-in seller always starts at 聊天. There is **no menu**: a new page
 goes into `pages` in `chat.yaml` (全部页面 beside the chat), or nobody finds it. **设置** (`/settings`) is in the
-account area. The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
+account area. The owner of the install also has **Owner page** (`/owner`), the only screen in English: how every
+account uses the app (see "Usage records"). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
 
 ## Commands
@@ -67,7 +68,7 @@ python scripts/reset_password.py you@example.com    # forgotten password (asks t
 
 # Server
 docker compose up -d                    # nginx → gunicorn app + scheduler worker + Postgres 16 + redis
-alembic upgrade head                    # Postgres schema; head = 0025_discover
+alembic upgrade head                    # Postgres schema; head = 0026_usage_records
 ```
 
 There is **no configured linter/formatter**; match the surrounding style. `pytest` and
@@ -80,7 +81,8 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
   the `/api/*` JSON API (auth, runs + `/api/status`, `/api/company-brain/*`,
   `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
   `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`,
-  `/api/acquisition*`, `/api/chat*`, `/api/model-keys*`), the help pages and
+  `/api/acquisition*`, `/api/chat*`, `/api/model-keys*`, `/api/usage*`, `/api/account/*`,
+  `/api/owner/*`), the help pages and
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
@@ -164,7 +166,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
 - **SQLite (default, zero-config):** `db.init_db` drops the retired SaaS-era tables and
   columns (`RETIRED_TABLES` / `RETIRED_COLUMNS`, rebuilding tables with Alembic batch
   ops), then `create_all`, then adds missing columns. Must run before the first insert.
-- **Postgres:** Alembic only (`migrations/versions/`, head `0025_discover`).
+- **Postgres:** Alembic only (`migrations/versions/`, head `0026_usage_records`).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
@@ -497,6 +499,23 @@ after that only emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
 off, `/api/send-code` and `/api/reset-password` return 404 `sms_disabled` and passwords
 are reset with `scripts/reset_password.py`.
 
+### Usage records
+使用记录 on screen; `docs/usage-records.md` has the rules and the reasons. What accounts do with the app, for the
+owner of the install (`CustomerStore.owner_id`: `OWNER_EMAIL`, else the first account) on `/owner` (`owner.js`,
+`usage_report.py`, `/api/owner/usage*`). `usage.py` writes four tables: `usage_choices`, `usage_events`,
+`usage_model_calls`, `sales_totals`. **Nothing is recorded before the account has seen the current notice** (sign-up form,
+or a bar on top for an older account: `js/usage.js`), nor while its switch in 设置 → 我的数据 (`my_data.js`) is off; a change
+of what is recorded needs a new `notice` date in `usage.yaml`. Only names from `usage.yaml` are stored, never what was
+typed, a file name or the message of an error. **A new route that is no GET must be listed there** (`areas` or `ignored`),
+and a new page in `pages`; `tests/test_usage_catalogue.py` fails otherwise. `app._record_request` (after every request),
+`metrics_store.finish_run` and the `cost_listener` of each writer (`usage.model_call(run_id, …)`) do the recording; a fault in it
+never reaches the seller (`usage.quietly`). `sales_totals.py` works out sales by month, platform and currency again from the
+stored rows after each upload: sources are never added together, and an unknown figure is None. `account_data.py` makes the copy
+(`GET /api/account/export`) and deletes an account (`POST /api/account/delete`, with the password; never the owner's): **a new
+table or per-account folder needs an answer in `_mine` / `_places`**, or `tests/test_account_data.py` fails. The `companies` row
+of a deleted account stays without its data, so that its number is never given again. A nightly job deletes what is older than
+`USAGE_KEEP_DAYS`. The wording of the notice has not been checked by a lawyer.
+
 ### Frontend
 `frontend/` is a vanilla-JS ES-module SPA with no build step: `index.html` + `style.css`
 + `js/` (router and shell in `js/main.js`, every server call in `js/api.js`, shared state in
@@ -504,7 +523,8 @@ are reset with `scripts/reset_password.py`.
 product's sections as in-page tabs (workbench / report_new / reports / schedule / brain);
 the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-select a tab. That page, not
 signing in, opens the 新手引导 wizard the first time. `settings.js` is 设置: `model_keys.js`, a link to the
-产品成本表, 自动收取文件 and 今日晨报. Each page is mounted into an element of its own inside `#view`, thrown away
+产品成本表, 自动收取文件, 今日晨报 and 我的数据. `usage.js` runs beside every page; `main.js` may import new modules but not use a new
+name while it starts, because `tests/test_page_shell.py` runs it with a fixed set. Each page is mounted into an element of its own inside `#view`, thrown away
 when it is left; what a view adds to `document` or `window` it must remove itself.
 `landing.js` renders its own nav/footer (`body.landing-mode`).
 
@@ -525,7 +545,8 @@ product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok S
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理, 本周行动, 效果追踪);
 商品素材 (Listing 改进, 商品图片, 商品视频); 聊天 (the front page, eleven topics, work buttons, report / finance / photo / new-product files, PDF);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
-(own keys for 聊天 and the writers of 商品素材 and 获客). Planned (no code
+(own keys for 聊天 and the writers of 商品素材 and 获客); usage records with the owner page, a copy of an account's data and its
+deletion. Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.
@@ -551,5 +572,5 @@ invoicing, the "Experience Architecture", a setup wizard for keys, an action led
 ## Where to read more
 
 `README.md` (overview, quick start, the 8-stage loop) · `docs/ops.md` (deploy, backup,
-restore, monitoring) · `docs/connector-architecture.md` (planned platform connectors) ·
+restore, monitoring) · `docs/connector-architecture.md` (planned platform connectors) · `docs/usage-records.md` (what is recorded about accounts) ·
 `docs/product-brief.md` (positioning) · `CHANGELOG.md` (rendered at `/changelog`).

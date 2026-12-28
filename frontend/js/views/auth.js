@@ -11,6 +11,7 @@
 import * as api from "../api.js";
 import { state, setAccount, loadChangelogState, loadMeta, bus } from "../state.js";
 import { esc } from "../components.js";
+import { NOTICE, NOTICE_MORE } from "../usage.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -278,6 +279,7 @@ function signupModalHTML() {
           </div>
         </div>
         <div id="suPhoneBlock"></div>
+        <p class="modal-hint" id="suNotice" hidden></p>
         <p id="signupError" class="form-error" hidden></p>
         <button type="submit" class="run-btn" id="signupSubmit">创建账户</button>
       </form>
@@ -285,6 +287,9 @@ function signupModalHTML() {
     </div>
   </div>`;
 }
+
+// 使用记录: the version of the notice this install shows, or null when it records nothing.
+const usageNotice = () => (state.meta && state.meta.usage && state.meta.usage.notice) || null;
 
 function phoneBlockHTML() {
   if (!phoneVerifyOn()) return "";
@@ -314,6 +319,8 @@ export function openSignupModal() {
   $("signupTitle").textContent = SIGNUP_COPY[mode].title;
   $("signupSub").textContent = SIGNUP_COPY[mode].sub;
   if (form) form.hidden = mode === "closed";
+  $("suNotice").hidden = !usageNotice();
+  $("suNotice").innerHTML = `${NOTICE} 注册后可以随时在「设置」里关闭、下载或删除。${NOTICE_MORE}`;
   // The phone block depends on META (loaded by now); render it fresh each open.
   $("suPhoneBlock").innerHTML = phoneBlockHTML();
   const send = $("suSendCode");
@@ -349,7 +356,9 @@ async function doSignup() {
   btn.disabled = true; btn.textContent = "创建中…";
   try {
     // The server sets the session cookie and returns the new account.
-    const data = await api.signup({ name, company, email, password, phone, code });
+    // `notice`: the version of the notice that was on the screen. Without it nothing is recorded.
+    const data = await api.signup({ name, company, email, password, phone, code,
+      notice: $("suNotice").hidden ? null : usageNotice() });
     await loadMeta();   // the sign-up mode changes once the owner exists
     setAccount(data.customer);
     closeSignupModal();

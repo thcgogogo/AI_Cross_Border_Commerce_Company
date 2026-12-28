@@ -476,6 +476,27 @@ def signup_allowed_emails():
     return frozenset(e.strip().lower() for e in raw.split(",") if e.strip())
 
 
+def usage_records():
+    """Whether this install keeps 使用记录 at all (USAGE_RECORDS, default on). It is kept only
+    for accounts that have seen the notice and left the switch on."""
+    return (_env("USAGE_RECORDS") or "1").lower() in _TRUE
+
+
+def usage_keep_days():
+    """How long 使用记录 are kept (USAGE_KEEP_DAYS, default 365 days)."""
+    return _env_int("USAGE_KEEP_DAYS", 365) or 365
+
+
+def owner_email():
+    """Whose account is the owner's, who sees /owner. Blank means the first account created."""
+    return _env("OWNER_EMAIL").lower()
+
+
+def site_contact():
+    """What the notice says about who runs this site and how to reach them (SITE_CONTACT)."""
+    return _env("SITE_CONTACT")[:200]
+
+
 def app_base_url():
     """The public base URL of this deployment (no trailing slash). Used for the
     links in delivered reports and emails."""

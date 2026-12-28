@@ -21,7 +21,7 @@ import threading
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from . import db, security
+from . import config, db, security
 from .models import ACCOUNT_ACTIVE, Account
 
 # Any constant works; it only has to be the same in every worker.
@@ -85,6 +85,16 @@ class CustomerStore:
         """How many accounts exist (0 on a fresh install)."""
         with db.session_scope() as s:
             return int(s.query(Account.id).count())
+
+    def owner_id(self):
+        """The id of the owner's account: the one of OWNER_EMAIL, else the first one created.
+        None when OWNER_EMAIL names no account, so a typing error shows /owner to nobody."""
+        email = config.owner_email()
+        with db.session_scope() as s:
+            q = s.query(Account.id)
+            row = (q.filter(Account.email == email).first() if email else
+                   q.order_by(Account.created_at, Account.id).first())
+            return row[0] if row else None
 
     # ---- look up -----------------------------------------------------------
     def get_by_id(self, customer_id):

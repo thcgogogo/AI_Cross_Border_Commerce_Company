@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import and_, or_
 
-from . import acq_writer, config, crypto, metrics_store
+from . import acq_writer, config, crypto, metrics_store, usage
 from .acq_costs import ProductError
 from .db import session_scope
 from .models import (ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING,
@@ -103,12 +103,13 @@ def claim(company_id, draft_id, title, minutes, busy="已经在写了，请等�
     return run_id
 
 
-def meter():
-    """(a list that holds the cost in ¥, the listener that adds to it)."""
+def meter(run_id):
+    """(a list that holds the cost in ¥ of a run, the listener that adds to it)."""
     cost = [0.0]
 
     def tally(name, input_tokens, output_tokens):
         cost[0] += config.cost_cny(name, input_tokens, output_tokens)
+        usage.model_call(run_id, name, input_tokens, output_tokens)
 
     return cost, tally
 

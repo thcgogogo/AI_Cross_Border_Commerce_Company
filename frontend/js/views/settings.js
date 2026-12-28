@@ -5,14 +5,16 @@
 //   产品成本表     where it is, and what is still missing in it
 //   自动收取文件   the folder the app watches, what it is waiting for and what it ran
 //   今日晨报       the facts of 今日 by email or 企业微信 each morning
+//   我的数据       what is recorded about the account, its copy and its end (my_data.js)
 //
-// The last two come from /api/today/*: Python decides everything, this page shows it and sends
+// The folder and the email come from /api/today/*: Python decides everything, this page shows it and sends
 // the seller's choice back. Neither calls a model.
 // ===========================================================================
 import * as api from "../api.js";
 import { esc, pageHead, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { mountKeys } from "./model_keys.js";
+import { mountMyData } from "./my_data.js";
 import { fmtNextRun } from "./schedule.js";
 import { when } from "./today.js";
 
@@ -112,7 +114,8 @@ export async function mount(el) {
     "填好一次就不用再管。密钥的费用由服务商直接向你收取，这里不收钱，也不加价。")}
     <h2 class="set-h">模型密钥</h2><div data-part="keys">${skeletonCard()}</div>
     <h2 class="set-h">店铺和文件</h2>
-    <div data-part="costs"></div><div data-part="pickup"></div><div data-part="digest"></div></div>`;
+    <div data-part="costs"></div><div data-part="pickup"></div><div data-part="digest"></div>
+    <h2 class="set-h">我的数据</h2><div data-part="mine">${skeletonCard()}</div></div>`;
   const page = el.firstElementChild;
   const part = (name) => page.querySelector(`[data-part="${name}"]`);
   let timer = 0;
@@ -190,7 +193,7 @@ export async function mount(el) {
       if (page.isConnected) renderErrorState(part(name), e, () => load(name, call, show));
     }
   };
-  const [stopKeys] = await Promise.all([mountKeys(part("keys")),
+  const [stopKeys] = await Promise.all([mountKeys(part("keys")), mountMyData(part("mine")),
     load("costs", api.getAcquisition, (d) => { part("costs").innerHTML = costsHTML(d); }),
     load("pickup", api.getTodayPickup, showPickup),
     load("digest", api.getTodayDigest, (d) => { part("digest").innerHTML = digestHTML(d); })]);

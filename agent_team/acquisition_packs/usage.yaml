@@ -1,0 +1,178 @@
+# 使用记录 — everything the app may write down about how an account uses it. Content, not code.
+# What is not listed here is never recorded. The names are in English because only the owner of
+# the site reads them (/owner). All rules are ours.
+
+# The version of the notice the seller reads (docs/help/usage-records.md and the short text beside
+# the switch). When more is recorded, or for something new, change the notice and this version
+# together: until an account has answered the new one, nothing is recorded for it.
+notice: "2026-12-28"
+
+visit_gap_minutes: 30     # a longer pause ends a visit. Time in the app is an estimate from this.
+last_step_minutes: 1      # what the last step of a visit counts for: nobody sees when they left
+
+# Addresses without their numbers. Any other address is not recorded.
+pages:
+  /chat: Chat
+  /fusion: Fusion
+  /today: Today
+  /acquisition: Win customers
+  /acquisition/amazon: Win customers - Amazon
+  /acquisition/tiktok: Win customers - TikTok Shop
+  /acquisition/discover: Find new products
+  /studio: Product content
+  /studio/listing: Listing text
+  /studio/pictures: Product pictures
+  /studio/videos: Product videos
+  /workflow: Workflows
+  /agents: Report team
+  /new: New report
+  /reports: Reports
+  /schedule: Schedules and delivery
+  /brain: Company brain
+  /markets: Market news
+  /markets/settings: Market news - delivery
+  /cross-border: Finance
+  /cross-border/cash: Finance - cash
+  /cross-border/recon: Finance - reconciliation
+  /cross-border/ar: Finance - unpaid invoices
+  /cross-border/threeflow: Finance - three-way match
+  /cross-border/invoice: Finance - invoice check
+  /cross-border/rebate: Finance - tax refund
+  /cross-border/vatexempt: Finance - tax-free goods
+  /settings: Settings
+
+# area → what was done: its name, then the functions of app.py that do it. A function alone means
+# every request to it but GET. "GET name" is a download. "name@x" is one kind of a shared route.
+# tests/test_usage_catalogue.py checks that no function is forgotten.
+areas:
+  Account:
+    sign_up: [Signed up, signup]
+    sign_in: [Signed in, login]
+    password_reset: [Reset the password, reset_password]
+    model_key: [Entered or removed a model key, model_key_save, model_key_delete, model_key_check]
+  Chat:
+    chat_question: [Asked a typed question, chat_ask]
+    chat_report: [Opened a ready-made report, chat_ready]
+    chat_files: [Dropped files into the chat, chat_upload]
+    chat_pdf: [Saved an answer as PDF, GET chat_pdf]
+    chat_delete: [Deleted a chat, chat_one]
+  Fusion:
+    fusion_question: [Asked Fusion, fusion_chat]
+    fusion_file: [Attached a file, fusion_conversation_attach]
+    fusion_report: [Turned a conversation into a report, fusion_conversation_handoff]
+    fusion_manage: [Arranged conversations, fusion_conversation_create, fusion_conversation_update, fusion_conversation_delete]
+    fusion_download: [Downloaded from Fusion, GET fusion_conversation_export, GET fusion_attachment_download]
+  Today:
+    today_decide: [Settled an item, today_decide, today_confirm_held, today_reject_held]
+    today_later: [Put an item off or took a decision back, today_snooze, today_undo]
+    today_setup: [Set up the morning email or the watched folder, today_digest, today_pickup]
+    today_check: [Checked the watched folder, today_pickup_check]
+  Win customers:
+    costs_save: [Entered product costs, acquisition_save_product, acquisition_save_tiktok, acquisition_delete_product]
+    costs_file: [Uploaded a cost sheet, acquisition_import]
+    costs_template: [Downloaded the cost sheet, GET acquisition_template]
+    ads_file: [Uploaded ad reports, acquisition_ads_import]
+    ads_export: [Downloaded the ad changes, GET acquisition_ads_export]
+    ads_setup: [Entered brand words, acquisition_brand_words]
+    ads_clear: [Deleted ad reports, acquisition_ads_clear]
+    buyers_file: [Uploaded a traffic or search report, acquisition_traffic_import]
+    buyers_clear: [Deleted a traffic or search report, acquisition_traffic_delete]
+    creators_file: [Uploaded creator orders, acquisition_creators_import]
+    creators_export: [Downloaded the creator list, GET acquisition_creators_export]
+    creators_samples: [Entered samples sent, acquisition_creator_samples]
+    creators_clear: [Deleted creator orders, acquisition_creators_clear]
+    advice_answer: [Answered a suggestion, acquisition_decide, acquisition_undo]
+    outreach_plan: [Followed up creators, acquisition_outreach_add, acquisition_outreach_creator, acquisition_outreach_sent, acquisition_outreach_text, acquisition_outreach_facts, acquisition_outreach_quota]
+    outreach_write: [Had a creator message written, acquisition_outreach_draft]
+  Find new products:
+    ideas_list: [Worked on a list of searches, acquisition_ideas_save, acquisition_ideas_delete, acquisition_ideas_word, acquisition_ideas_trends, acquisition_ideas_settings]
+    ideas_sort: [Had searches sorted, acquisition_ideas_sort]
+    idea_save: [Entered a new product idea, acquisition_save_candidate, acquisition_delete_candidate]
+    idea_check: [Checked a new product idea, acquisition_candidate_trends, acquisition_candidate_rules, acquisition_candidate_recalls, acquisition_candidate_market, acquisition_candidate_launches]
+    idea_test: [Tested or handed over a new product, acquisition_candidate_test, acquisition_candidate_costs]
+  Product content:
+    content_product: [Added or changed a product, studio_add, studio_product]
+    listing_save: [Saved listing text or facts, acquisition_listing, acquisition_listing_text]
+    listing_write: [Had listing text written, acquisition_listing_draft, acquisition_listing_facts]
+    listing_live: [Put listing text live, acquisition_listing_live]
+    pictures_edit: [Worked on product pictures, acquisition_photo_add, acquisition_photo, acquisition_photo_outline, acquisition_picture_details, acquisition_pictures_delete]
+    pictures_download: [Downloaded product pictures, GET acquisition_picture_set]
+    videos_edit: [Added or removed video clips, studio_clips, studio_clip_delete, studio_videos_delete]
+    videos_make: [Made a product video, studio_video_make]
+  Finance:
+    recon_run: [Ran a reconciliation, recon_run]
+    ar_run: [Ran the unpaid invoices, ar_run]
+    threeflow_run: [Ran the three-way match, crossborder_run@threeflow]
+    invoice_run: [Ran the invoice check, crossborder_run@invoice]
+    rebate_run: [Ran the tax refund, crossborder_run@rebate]
+    vatexempt_run: [Ran the tax-free goods check, crossborder_run@vatexempt]
+    cash_run: [Ran the cash forecast, cash_run]
+    cash_try: [Tried out a cash plan, cash_solve, cash_scenario]
+    finance_decide: [Settled a finance item, recon_classify, ar_flag_classify, crossborder_flag_classify]
+    dunning: [Worked on payment reminders, ar_dunning_edit, ar_dunning_approve, ar_dunning_dismiss, ar_dunning_reconcile]
+    dunning_send: [Sent a payment reminder, ar_dunning_send]
+    finance_setup: [Changed the finance settings, cross_border_settings, cash_settings_save, crossborder_schedule]
+    finance_download: [Downloaded a finance table, GET recon_ledger, GET ar_ledger]
+  Reports and news:
+    report_run: [Had a report written, run]
+    report_files: [Changed the files for reports, uploads_modify]
+    report_download: [Downloaded a report, GET download_report_pdf, GET download_file]
+    report_feedback: [Gave feedback on a report, submit_feedback, feedback_save_preference, glossary_confirm]
+    report_schedule: [Set up scheduled work, scheduled_jobs, scheduled_jobs_update, scheduled_jobs_delete, delivery_test]
+    brain_edit: [Changed the company brain, brain_profile, brain_branding, brain_glossary, brain_glossary_update, brain_glossary_delete, brain_preferences, brain_preferences_toggle, brain_preferences_delete]
+    brain_import: [Imported older files, brain_import_start, brain_import_retry]
+    news_run: [Had a market news report written, market_intel_run, market_intel_collect]
+    news_setup: [Set up market news, market_intel_watchlist_save, market_intel_delivery_save]
+    first_steps: [Went through the first steps, onboarding_company, onboarding_upload, onboarding_demo_data, onboarding_kpi_confirm, onboarding_generate, onboarding_schedule]
+
+# Never recorded, although they are no GET. Signing out, one step on the way to another action,
+# and what the seller does with these records themselves.
+ignored: [logout, logout_all, send_code, onboarding_start, onboarding_skip, brain_import_estimate,
+  brain_experience, usage_page, usage_choose, usage_clear, account_delete]
+
+# After one of these the monthly sales totals are worked out again.
+sales_actions: [chat_files, ads_file, ads_clear, buyers_file, buyers_clear, creators_file, creators_clear]
+
+# Work in the background (runs.kind), and what a model wrote (acq_drafts.kind, fusion).
+work:
+  report: Report
+  import: Import of older files
+  recon: Reconciliation
+  ar: Unpaid invoices
+  crossborder: Export finance checks
+  cash_position: Cash forecast
+  market_intel: Market news report
+  mi_collect: Collection of market news
+  fusion_seed: Report from a Fusion conversation
+  fusion: Fusion conversation
+  acq_draft: AI writing or sorting
+  chat: Answer in the chat
+  listing: Listing text
+  invite: Message to a creator
+  reminder: Message to a creator
+  checkin: Message to a creator
+  ideas: Sorting of searches
+
+# What a file dropped into the chat was (chat_files, chat_work). Elsewhere only the file ending is
+# kept, and only one of these.
+file_kinds:
+  costs: Cost sheet
+  ads: Search term report
+  products: Advertised products report
+  traffic: Traffic report
+  queries: Search query report
+  orders: Creator orders
+  finance: Finance export
+  photo: Product photo
+  trend: Google Trends file
+  niche: Amazon niche file
+  rising: Rising searches
+file_endings: [csv, xlsx, xls, tsv, txt, md, json, pdf, docx, png, jpg, jpeg, webp, gif, svg, mp4, mov]
+
+# Where a sales figure comes from, and what it leaves out.
+sources:
+  reconciliation: [Reconciliation, Orders in the settlement files the seller reconciled. Refunded orders are unknown in results from before this feature.]
+  creator_orders: [Creator orders, TikTok Shop orders that came through creators. Sales from the shop itself or from ads are not in this file.]
+  ads: [Ad sales, Amazon sales that Amazon credits to ads. All other sales are missing.]
+  traffic: [Traffic report, Amazon sales in the period the seller typed in. The file has no days and no order count.]
+platforms: {amazon: Amazon, tiktok: TikTok Shop, shopify: Shopify, generic: Another platform}

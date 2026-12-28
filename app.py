@@ -30,8 +30,8 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from html import escape as _h
 
-from flask import (Flask, Response, g, jsonify, redirect, request, send_file,
-                   send_from_directory, session)
+from flask import (Flask, Response, g, got_request_exception, jsonify, redirect, request,
+                   send_file, send_from_directory, session)
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from limits import RateLimitItemPerMinute
@@ -48,6 +48,7 @@ from agent_team import config  # noqa: E402 — first, so .env loads before the 
 config.load_env()
 
 from agent_team import (  # noqa: E402
+    account_data,
     acq_actions,
     acq_costs,
     acq_creators,
@@ -63,6 +64,7 @@ from agent_team import (  # noqa: E402
     chat,
     chat_facts,
     chat_files,
+    chat_work,
     commerce_workflows,
     config,
     crossborder_orchestrator,
@@ -89,11 +91,14 @@ from agent_team import (  # noqa: E402
     operator_items,
     operator_today,
     providers,
+    sales_totals,
     security,
     settlement_templates,
     sms,
     studio,
     trends,
+    usage,
+    usage_report,
     workflow_chassis,
     workspace,
 )
@@ -101,6 +106,7 @@ from agent_team.customers import CustomerStore, SignupClosed
 from agent_team.file_tools import parse_file
 from agent_team.memory import SharedMemory
 from agent_team.models import (
+    AUDIT_ADMIN,
     AUDIT_DOWNLOAD,
     AUDIT_LOGIN,
     AUDIT_PASSWORD_CHANGE,
@@ -351,6 +357,59 @@ def _request_log(response):
     return response
 
 
+# 使用记录 — what a request was, when it is on the list in usage.yaml (docs/usage-records.md).
+@got_request_exception.connect_via(app)
+def _note_exception(_sender, exception, **_extra):
+    g.exception_class = type(exception).__name__      # the class only: its text may quote a file
+
+
+@app.after_request
+def _usage_after(response):
+    # Not signed in, or too many requests: those would only fill the table.
+    if request.path.startswith("/api/") and response.status_code not in (401, 429):
+        _record_request(response)
+    return response
+
+
+@usage.quietly
+def _record_request(response):
+    """Write down an action, or a request of another kind that failed inside the app."""
+    status, files = response.status_code, request.__dict__.get("files")     # only if it was read
+    name = usage.action_of(request.method, request.endpoint, (request.view_args or {}).get("kind"))
+    if name is None and status < 500:
+        return
+    answer = response.get_json(silent=True) if response.is_json else None
+    answer = answer if isinstance(answer, dict) else {}
+    if name == "chat_files" and "ask" in answer:    # nothing was stored: the files come again
+        return
+    customer, company_id = _brain_company()
+    if not customer or not company_id:
+        return
+    what = {"status": status, "reason": answer.get("code") or g.get("exception_class"),
+            "took_ms": round((time.perf_counter() - g.request_started) * 1000)}
+    if name is None:
+        usage.error(company_id, request.endpoint, **what)
+        return
+    sent = [f.filename for _, f in (files.items(multi=True) if files else ()) if f.filename]
+    usage.action(company_id, name, files=len(sent), file_bytes=request.content_length,
+                 file_kinds=(_chat_file_kinds(answer) if name == "chat_files" and status < 400 else
+                             {os.path.splitext(n)[1].lstrip(".").lower() for n in sent}), **what)
+    if status >= 400:
+        return
+    if name in usage.pack()["sales_actions"]:
+        sales_totals.refresh(company_id)
+    if name == "fusion_question" and answer.get("conversation_id"):
+        usage.joint_answer(company_id, customer["id"], answer["conversation_id"])
+
+
+def _chat_file_kinds(chat_view):
+    """What the files of the newest turn of a chat were, from the labels in its answer. A label
+    that no kind has is the name of a finance check."""
+    kinds = {label: kind for kind, label in {**chat_files.LABELS, **chat_work.LABELS}.items()}
+    read = ((chat_view.get("turns") or [{}])[-1].get("answer") or {}).get("read") or []
+    return {kinds.get(line["label"], chat_work.FINANCE) for line in read}
+
+
 # Keep running jobs in memory so /api/status is instant. We also persist every
 # job to memory_store/ so nothing is lost if the server restarts mid-run.
 JOBS = {}
@@ -404,6 +463,7 @@ def _validate_industry_packs_or_exit():
         disc_test.validate_pack()
         model_keys.validate_pack()
         chat_facts.validate_pack()
+        usage.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -615,6 +675,7 @@ def company_brain_page():
 @app.route("/brain")
 @app.route("/today")
 @app.route("/settings")
+@app.route("/owner")
 @app.route("/model-keys")
 @app.route("/acquisition")
 @app.route("/acquisition/<tab>")
@@ -655,6 +716,9 @@ def meta():
         "phone_verification": config.phone_verification_required(),
         # Where 问题反馈 links point (ISSUES_URL, default: the project's GitHub Issues).
         "issues_url": config.issues_url(),
+        # 使用记录: which notice the sign-up form has to show, None when nothing is recorded.
+        "usage": {"notice": usage.pack()["notice"] if config.usage_records() else None,
+                  "keep_days": config.usage_keep_days(), "contact": config.site_contact()},
     })
 
 
@@ -1310,6 +1374,13 @@ def _execute_scheduled_job(job, llm=None):
 SCHEDULER = ReportScheduler(_execute_scheduled_job)
 
 
+def _run_usage_nightly():
+    """Every night: delete 使用记录 that are too old, and work out the monthly sales again."""
+    usage.prune()
+    for company_id in usage.asked():
+        sales_totals.refresh(company_id)
+
+
 def register_system_jobs(scheduler, wrap=None):
     """Add the built-in jobs that are not 定时任务 rows. The in-process scheduler below and
     the Docker worker (root scheduler.py) both call this, so a job added here runs in both.
@@ -1323,6 +1394,8 @@ def register_system_jobs(scheduler, wrap=None):
         # account's cadence (weekly→Mondays, daily→every day); the job applies the cadence and
         # the cash_position feature gate. ON by default (reads the brain, no external backend).
         ("cash-position-cadence", _run_cash_position_cadence, config.cash_position_cron()),
+        # 使用记录 — delete what is too old, work out the sales totals again. Figures only.
+        ("usage-nightly", _run_usage_nightly, "20 4 * * *"),
     )
     for name, func, cron in jobs:
         scheduler.add_system_job(name, wrap(name, func), cron)
@@ -1708,6 +1781,10 @@ def signup():
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     _login_session(customer)                  # log them straight in (rotated session)
+    if data.get("notice") == usage.pack()["notice"]:    # the form showed the notice of 使用记录
+        company_id = _brain_company()[1]
+        if company_id:
+            usage.choose(company_id, True, usage.AT_SIGN_UP)
     return jsonify({"customer": CUSTOMERS.public_view(customer)})
 
 
@@ -4054,6 +4131,139 @@ def model_key_delete(provider):
 
 
 # ---------------------------------------------------------------------------
+# 使用记录 and 我的数据 — what is recorded about an account and who decides that (usage.py), a copy
+# of all its data and its deletion (account_data.py), and what the owner of the site reads
+# (usage_report.py). Design: docs/usage-records.md.
+# ---------------------------------------------------------------------------
+def _is_owner(customer):
+    return bool(customer) and customer["id"] == CUSTOMERS.owner_id()
+
+
+def _usage_view(customer, company_id):
+    return jsonify({**usage.standing(company_id), "is_owner": _is_owner(customer)})
+
+
+@app.route("/api/usage")
+def usage_standing():
+    """Whether this account is recorded, and what the notice has to say."""
+    company_id, err = _today_company()
+    return err or _usage_view(_current_customer(), company_id)
+
+
+@app.route("/api/usage", methods=["POST"])
+def usage_choose():
+    """{recording, place}: the seller's answer to the notice, or the switch in 设置."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    data = _json_dict()
+    if not isinstance(data.get("recording"), bool) or data.get("place") not in (
+            usage.ON_NOTICE, usage.IN_SETTINGS):
+        return jsonify({"error": "请求格式不对，请刷新页面。"}), 400
+    usage.choose(company_id, data["recording"], data["place"])
+    sales_totals.refresh(company_id)
+    return _usage_view(_current_customer(), company_id)
+
+
+@app.route("/api/usage", methods=["DELETE"])
+def usage_clear():
+    """Delete everything recorded so far."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    usage.clear(company_id)
+    return _usage_view(_current_customer(), company_id)
+
+
+@app.route("/api/usage/page", methods=["POST"])
+@limiter.limit("120 per minute", key_func=_run_rate_key)
+def usage_page():
+    """{path}: the seller opened a page."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    usage.page(company_id, _json_dict().get("path"))
+    return "", 204
+
+
+@app.route("/api/account/export")
+@limiter.limit("6 per hour", key_func=_run_rate_key)
+def account_export():
+    """Everything this install keeps about the account, as a ZIP file."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return send_file(account_data.export(_current_customer(), company_id),
+                     mimetype="application/zip", as_attachment=True,
+                     download_name=f"tangent-my-data-{operator_items.business_today()}.zip")
+
+
+@app.route("/api/account/delete", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def account_delete():
+    """{password}: delete the account and everything it owns, for good."""
+    customer, company_id = _brain_company()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    if not company_id:
+        return jsonify({"error": "功能暂不可用。"}), 503
+    password = _json_dict().get("password")
+    if not isinstance(password, str) or not CUSTOMERS.verify_login(customer["email"], password):
+        return jsonify({"error": "密码不对，没有删除任何东西。", "code": "wrong_password"}), 403
+    try:
+        left = account_data.delete(customer, company_id)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    for job_id, memory in list(JOBS.items()):
+        if memory.snapshot().get("owner_account_id") == customer["id"]:
+            JOBS.pop(job_id, None)
+    for job_id, job in list(IMPORT_JOBS.items()):
+        if job.get("customer_id") == customer["id"]:
+            IMPORT_JOBS.pop(job_id, None)
+    session.clear()
+    SCHEDULER.reload()
+    metrics_store.write_audit(None, AUDIT_ADMIN, detail=f"account of company {company_id} deleted")
+    if left:
+        logging.getLogger("tangent").warning("files of deleted company %s are left: %s",
+                                             company_id, left)
+    return jsonify({"ok": True, "left": len(left)})
+
+
+def _for_owner(build):
+    """The answer of `build`, for the owner of the site alone."""
+    customer = _current_customer()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    if not _is_owner(customer):
+        return jsonify({"error": "只有站点所有者可以打开这个页面。", "code": "owner_only"}), 403
+    return build()
+
+
+@app.route("/api/owner/usage")
+def owner_usage():
+    """How every account uses the app in the last `days`; with `account`, one of them."""
+    def build():
+        data = usage_report.overview(request.args.get("days", 30, type=int),
+                                     request.args.get("account", type=int))
+        return jsonify(data) if data else (jsonify({"error": "There is no such account."}), 404)
+    return _for_owner(build)
+
+
+@app.route("/api/owner/usage/csv")
+def owner_download():
+    """One `table` of /owner as a CSV file."""
+    def build():
+        table = request.args.get("table")
+        if table not in usage_report.TABLES:
+            return jsonify({"error": "There is no such table."}), 404
+        days = request.args.get("days", 30, type=int)
+        return Response(usage_report.download(table, days), mimetype="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="usage-{table}-'
+                                   f'{operator_items.business_today()}.csv"'})
+    return _for_owner(build)
+
+
+# ---------------------------------------------------------------------------
 # 商品素材 — the products whose text and pictures are made on /studio. The work itself is under
 # /api/acquisition/listing (acq_listing) and /api/acquisition/pictures (acq_pictures).
 # ---------------------------------------------------------------------------
@@ -6043,7 +6253,7 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
             job["cost"] += config.cost_cny(model, input_tokens, output_tokens)
         except Exception:
             pass
-
+        usage.model_call(run_id, model, input_tokens, output_tokens)
 
     try:
         # kind="import": back-fills never appear in 历史报告 (Phase 6 B1).

@@ -23,7 +23,8 @@ Accounts and operations:
   changelog_seen      which CHANGELOG entry each account last viewed (新功能 badge)
 
 The workflows (对账, 应收账款 + 催收, 跨境财务, 市场情报, 现金位置), AI 获客 and Fusion chat
-have their own tables further down; each section says what it stores.
+have their own tables further down; each section says what it stores. The last section is
+使用记录: what the owner of the site may see about how each account uses the app.
 
 Written in the classic-declarative style so the same code runs on SQLAlchemy
 1.4 and 2.x. Each model subclasses the shared Base from db.py.
@@ -32,6 +33,7 @@ Written in the classic-declarative style so the same code runs on SQLAlchemy
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Date,
@@ -1381,3 +1383,94 @@ class DiscMarketRow(Base):
     as_of = Column(Date, nullable=True)                 # "Last updated on" in the file
     digest = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ===========================================================================
+# 使用记录 — what the owner of the site may see about each account (docs/usage-records.md).
+# Migration 0026 creates all four tables. usage.py writes the first three and sales_totals.py
+# the last. They hold no text a seller typed, no file or product name, no buyer and no key, and
+# nothing at all for an account that has not seen the notice or has switched recording off.
+# ===========================================================================
+USAGE_PAGE = "page"                # the seller opened a page
+USAGE_ACTION = "action"            # the seller did something: an entry of usage.yaml
+USAGE_RUN = "run"                  # work in the background ended (runs.kind), also on a schedule
+USAGE_ERROR = "error"              # a request of no action failed inside the app
+USAGE_KINDS = (USAGE_PAGE, USAGE_ACTION, USAGE_RUN, USAGE_ERROR)
+
+
+class UsageChoice(Base):
+    """What one account was told and chose, append-only: the newest row is in force. No row, or
+    one of an older notice, means that nothing is recorded."""
+    __tablename__ = "usage_choices"
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    notice = Column(String(16), nullable=False)         # the version of the notice they saw
+    recording = Column(Boolean, nullable=False)
+    place = Column(String(16), nullable=False)          # signup | notice | settings
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class UsageEvent(Base):
+    """One thing that happened. `name` is a key of usage.yaml, the address of a page, or
+    runs.kind. Files are counted and weighed and their kinds noted, never named."""
+    __tablename__ = "usage_events"
+    __table_args__ = (Index("ix_usage_events_company_day", "company_id", "day"),
+                      Index("ix_usage_events_day", "day"))
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False)
+    kind = Column(String(8), nullable=False)            # USAGE_KINDS
+    name = Column(String(64), nullable=False)
+    ok = Column(Boolean, nullable=False, default=True)
+    status = Column(Integer, nullable=True)             # the answer's HTTP status
+    reason = Column(String(64), nullable=True)          # the app's own code, or an exception's class
+    took_ms = Column(Integer, nullable=True)
+    files = Column(Integer, nullable=True)
+    file_bytes = Column(BigInteger, nullable=True)      # the size of the whole request
+    file_kinds = Column(String(255), nullable=True)     # of usage.yaml, or file endings
+    day = Column(Date, nullable=False)                  # the seller's day (APP_TIMEZONE)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class UsageModelCall(Base):
+    """One answer of a model that was paid for. `cost_cny` is at catalogue prices and NULL when
+    the catalogue has no price for the model: unknown, not free."""
+    __tablename__ = "usage_model_calls"
+    __table_args__ = (Index("ix_usage_model_calls_company_day", "company_id", "day"),
+                      Index("ix_usage_model_calls_day", "day"))
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False)
+    work = Column(String(32), nullable=False)           # runs.kind, or the kind of draft
+    provider = Column(String(32), nullable=True)        # NULL when several answered together
+    model = Column(String(64), nullable=False)
+    own_key = Column(Boolean, nullable=False, default=False)    # paid by the seller's own key
+    input_tokens = Column(Integer, nullable=False, default=0)
+    output_tokens = Column(Integer, nullable=False, default=0)
+    cost_cny = Column(Numeric(12, 6), nullable=True)
+    day = Column(Date, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class SalesTotal(Base):
+    """What one kind of file says an account sold in one month (or in the period of a traffic
+    report, which has no days). `source` says which sales the file knows of. Two sources see the
+    same orders, so they are never added up. NULL means that the file does not say."""
+    __tablename__ = "sales_totals"
+    __table_args__ = (UniqueConstraint("company_id", "source", "platform", "currency",
+                                       "date_from", "date_to", name="uq_sales_total"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    source = Column(String(16), nullable=False)         # a key of `sources` in usage.yaml
+    platform = Column(String(32), nullable=False)
+    currency = Column(String(8), nullable=False)
+    month = Column(Date, nullable=True)                 # its first day; NULL for a period
+    date_from = Column(Date, nullable=False)            # the first and last day with a figure
+    date_to = Column(Date, nullable=False)
+    sales = Column(Numeric(16, 2), nullable=True)
+    orders = Column(Integer, nullable=True)
+    units = Column(Integer, nullable=True)
+    refunds = Column(Numeric(16, 2), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)

@@ -15,9 +15,10 @@ export const state = {
   fusionModels: [],      // Fusion picker list (names + availability, no pricing)
   fusionModelCap: 5,     // models per Fusion turn, from the server (FUSION_MODEL_CAP)
   changelogHasNew: false, // drives the 更新日志 “新功能” badge
+  usage: null,           // /api/usage — is this account recorded, was it asked, is it the owner
 };
 
-// Event bus: emits "account" (login/logout), "meta", "changelog".
+// Event bus: emits "account" (login/logout), "meta", "changelog", "usage".
 export const bus = new EventTarget();
 export const emit = (name) => bus.dispatchEvent(new Event(name));
 
@@ -49,7 +50,26 @@ export async function loadChangelogState() {
 
 export function setAccount(customer) {
   state.account = customer || null;
+  usageAsked = null;
+  setUsage(null);
   emit("account");
+}
+
+// 使用记录 of the account that is signed in; asked for once, whoever needs it first.
+let usageAsked = null;
+export function loadUsage() {
+  const who = state.account;
+  if (!who) return Promise.resolve(null);
+  usageAsked = usageAsked || api.getUsage().catch(() => null).then((usage) => {
+    if (state.account === who) setUsage(usage);
+    return state.usage;
+  });
+  return usageAsked;
+}
+
+export function setUsage(usage) {
+  state.usage = usage;
+  emit("usage");
 }
 
 // ---- lazy catalogs ----------------------------------------------------------

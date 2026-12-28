@@ -98,6 +98,12 @@ def _path(owner, provider):
     return os.path.join(folder(), f"{hashlib.sha256(owner.encode()).hexdigest()[:32]}.{provider}")
 
 
+def files(company_id):
+    """The key files of one account, for deleting the account."""
+    owner = _owner(company_id)
+    return [path for path in (_path(owner, p) for p in config.PROVIDERS) if os.path.isfile(path)]
+
+
 def _read(path):
     try:
         with open(path, "rb") as f:
