@@ -5,36 +5,52 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 11 (active)
+## Version 12 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v11` |
-| Commit | `aa37a8e479b45168519e88c6c21c712846311aef` |
-| Regression tests | 2838 |
-| Approval | Bruce Tang, 2026-12-28 |
+| Version | `v12` |
+| Commit | `39f5e05a635d8a94a43d019d4fc13ff88863ef22` |
+| Regression tests | 3000 |
+| Approval | Bruce Tang, 2026-12-29 |
 
-Version 11 promotes accounts and passwords (PR #48): one-time links to invite a seller and
-for a new password, blocking, a password change and the history of each account, with
-migration `0027_account_access`. It also holds the new look and its fixes (#46, #47).
+Version 12 promotes password links, invitations and notices by email (PR #52) and the rule
+that each seller's own key pays for the AI they use (#53). It also holds the evaluator in four
+parts (#50) and two tests that no longer fail by chance (#51). There is no new migration.
 
-Two protected places changed, as approved. `run_council` in `agent_team/fusion_runtime.py`
-hands the caller's context to its threads, so that they use the caller's own model keys.
-`HEAD` in `tests/test_migration_0020.py` names the new migration.
+The pinned inventory adds 162 tests in 4 new modules: 75 in `tests/test_sellers_pay.py`, 48 in
+`tests/test_account_mail.py`, 23 in `tests/test_sellers_pay_timed.py` and 16 in
+`tests/test_sellers_pay_pages.py`. No test was removed, renamed or skipped.
 
-The pinned inventory adds 135 tests: 132 in 6 new modules, and 3 in
-`tests/test_account_data.py`, which has one test for each table. So a new table changes the
-inventory by itself, and the change that adds it cannot be measured against this version.
-No test was removed or skipped. The commit is part of `main`.
+Protected changes since v11, each approved before it was made:
+
+- `improvement/runner.py` runs the pinned suite in four parts and keeps the full test names
+  under pytest 9.2 (#50). The pass rules did not change.
+- One test each in `tests/test_acquisition_titles.py` and `tests/test_model_keys.py` has a new
+  body under the same name (#51). Both looked for a short word that random data can hold.
+
+The protected application code is unchanged. The commit is the merge of #51 in `main`, because
+no commit of a single branch holds all four pull requests.
+
+`tests/test_account_data.py` has one test for each table. So a new table changes the inventory
+by itself, and the change that adds it cannot be measured against this version.
 
 Do not measure across 00:00 Shanghai time (16:00 UTC): some tests read the date once, and
 one needs its files to be two minutes old on the same day.
 
 In one process the suite took about 14 min 45 s on 2026-12-28, and `runner.child` stops a
 process at 15 minutes. So the evaluator deals the test files into four fixed parts (`PARTS` in
-`runner.py`) and runs them at the same time: the slowest part took 4 min 50 s that day. A part
-that is stopped or lost gives `INCONCLUSIVE`, never a result from the other three. When the
-slowest part comes near 10 minutes, change `PARTS` before the next promotion.
+`runner.py`) and runs them at the same time. The slowest part took 4 min 50 s that day, and
+5 min 42 s with the 3000 tests of v12 on 2026-12-29 (about 8 min 30 s while another
+comparison ran on the same computer). A part that is stopped or lost gives `INCONCLUSIVE`,
+never a result from the other three. When the slowest part comes near 10 minutes on a quiet
+computer, change `PARTS` before the next promotion.
+
+## Version 11 (archived)
+
+`archive/v11.json` records accounts and passwords with migration `0027_account_access` (PR
+#48) and the new look with its fixes (#46, #47). Its source commit is
+`aa37a8e479b45168519e88c6c21c712846311aef` (2838 tests).
 
 ## Version 10 (archived)
 
