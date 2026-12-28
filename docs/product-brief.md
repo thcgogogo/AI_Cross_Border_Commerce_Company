@@ -90,8 +90,9 @@ benefits every install that pulls it.
 engine.
 
 ### What follows from these rules
-- **Never auto-act on money or people.** 催收 drafts are only sent from the human
-  `/send` route; the cash solver suggests, it does not order stock.
+- **Never auto-act on money or people.** 催收 drafts go out only by a human's hand: the
+  `/send` route, or on a server the seller's own mailbox. The cash solver suggests, it does
+  not order stock.
 - **Degrade, don't fabricate.** A failed search, a missing column or an unreachable model
   yields "no data" with a visible flag, never a plausible-looking guess.
 - **The seller's data stays theirs.** Files live on the seller's machine or server and

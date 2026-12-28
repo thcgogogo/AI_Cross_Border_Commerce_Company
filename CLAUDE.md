@@ -111,8 +111,15 @@ share `workflow_chassis.finish_workflow_run` (branded PDF + run record):
 - **对账** — `settlement_engine` + `settlement_orchestrator` + `settlement_templates`
   (`templates_platforms/*/pack.yaml`); `/api/recon/*`; `recon.js`.
 - **应收账款 + 催收** — `ar_aging_engine` + `dunning` + `ar_orchestrator` + `ar_templates`
-  (`templates_ar/*`); `/api/ar/*`; `ar.js`. 催收 drafts are **never auto-sent**: only the
-  human `/api/ar/dunning/<id>/send` route reaches 'sent'.
+  (`templates_ar/*`); `/api/ar/*`; `ar.js`. 催收 drafts are **never auto-sent**: only a human
+  reaches 'sent'. `config.own_mailbox_for_reminders()` (`OWN_MAILBOX_FOR_REMINDERS`, else on with
+  `APP_ENV=production`) says how: with it `/api/ar/dunning/<id>/send` refuses email with 403 `own_mailbox` for everybody
+  but the owner, because a complaint would freeze the site's mail address and every password link with it. The seller
+  copies the text or opens it in their own mail program (`mail_link.js`: above 1,800 characters only the subject goes into the link)
+  and clicks 标记为已发送 (`/mark-sent`, channel `by_hand`, with the text the page showed; it sets `sent_at` like a sent mail).
+  `/undo-sent` takes back only such a mark, and only while nothing newer is there about that customer. The group of 企业微信 is the
+  seller's own and stays. **Whatever sends mail must take an account's own address** and be listed in `SENDERS` in
+  `tests/test_own_mailbox.py`.
 - **跨境财务 hub** — `crossborder_orchestrator` + `crossborder_adapters` + `threeflow_engine`
   + `invoice_audit_engine` + `rebate_engine` + `vatexempt_engine`; `/api/crossborder*`;
   `cross_border.js` + `cb_engine.js` (贸易方式 selector + sub-tabs; 对账/AR re-homed here).

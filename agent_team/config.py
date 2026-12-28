@@ -526,6 +526,15 @@ def sellers_pay():
     return _env("SELLERS_PAY_FOR_AI").lower() in _TRUE if _env("SELLERS_PAY_FOR_AI") else is_production()
 
 
+def own_mailbox_for_reminders():
+    """Whether every seller sends payment reminders (催收) from their own mailbox
+    (OWN_MAILBOX_FOR_REMINDERS). Then the mail address of this site never writes to their customers,
+    and only the owner's account keeps the send button. Blank means yes on a server
+    (APP_ENV=production) and no elsewhere."""
+    return (_env("OWN_MAILBOX_FOR_REMINDERS").lower() in _TRUE if _env("OWN_MAILBOX_FOR_REMINDERS")
+            else is_production())
+
+
 def site_contact():
     """What the notice says about who runs this site and how to reach them (SITE_CONTACT)."""
     return _env("SITE_CONTACT")[:200]

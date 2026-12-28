@@ -146,6 +146,10 @@ export const reconcileArDunning = (id, received) =>
   postJSON(`/api/ar/dunning/${id}/reconcile`, { received });
 export const sendArDunning = (id, payload) =>
   postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/send`, payload);
+export const markArDunningSent = (id, body) =>
+  postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/mark-sent`, { body });
+export const undoArDunningSent = (id) =>
+  postJSON(`/api/ar/dunning/${encodeURIComponent(id)}/undo-sent`, {});
 
 // ---- 现金位置 / 资金跑道 (cash position + runway — the 跨境财务 capstone) -----------
 export const getCashSettings = () => getJSON("/api/cash/settings");
