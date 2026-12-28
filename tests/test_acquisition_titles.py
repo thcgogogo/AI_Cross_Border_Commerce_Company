@@ -552,7 +552,7 @@ def test_the_suppliers_text_is_encrypted_when_the_install_has_keys(client, use, 
     _save(client, supplier=SUPPLIER)
     _find(client)
     with db.session_scope() as s:
-        assert "TPE" not in s.query(AcqDraft).one().facts_json
+        assert "183*61" not in s.query(AcqDraft).one().facts_json   # encrypted text has no "*"
     assert client.get(PAGE_URL).get_json()["found"]["facts"]
 
 

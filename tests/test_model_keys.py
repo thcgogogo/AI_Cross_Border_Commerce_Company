@@ -214,7 +214,8 @@ def test_replacing_and_deleting(client, provider):
 def test_the_file_is_encrypted_and_private(client, tmp_path, monkeypatch, install_has_keys):
     if install_has_keys:
         monkeypatch.setenv("FERNET_KEYS", Fernet.generate_key().decode())
-    _put(client)
+    end = "-xyz"                    # no random ID or hash can hold it, as it can the end of KEY
+    _put(client, KEY + end)
     files = _files()
     assert len(files) == (1 if install_has_keys else 2)                 # with our own secret
     for path in files:
@@ -224,7 +225,7 @@ def test_the_file_is_encrypted_and_private(client, tmp_path, monkeypatch, instal
         assert b"example.com" not in os.path.basename(path).encode()
     assert stat.S_IMODE(os.stat(model_keys.folder()).st_mode) == 0o700
     for path in tmp_path.glob("brain.db*"):
-        assert KEY.encode() not in path.read_bytes() and KEY[-4:].encode() not in path.read_bytes()
+        assert KEY.encode() not in path.read_bytes() and end.encode() not in path.read_bytes()
 
 
 def test_nothing_is_logged(client, provider, caplog):
