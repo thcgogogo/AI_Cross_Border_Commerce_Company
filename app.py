@@ -748,7 +748,7 @@ def run():
 
     goal = (request.form.get("goal") or "").strip()
     if not goal:
-        return jsonify({"error": "Please describe what you want the team to do."}), 400
+        return jsonify({"error": "请写明想让团队做什么。"}), 400
 
     # Per-run industry override from the task form. "" / "auto" means "use the
     # company profile's industry"; it's resolved to a concrete pack just below.
@@ -1534,7 +1534,7 @@ def status(job_id):
         # id exists or not, so unguessable ids can't be confirmed from outside.
         if not customer:
             return jsonify({"error": "请先登录。"}), 401
-        return jsonify({"error": "Unknown job id."}), 404
+        return jsonify({"error": "找不到这个任务。"}), 404
     snap = memory.snapshot()
     # Phase 4 — a job owned by a company is only pollable by that company.
     if snap.get("company_id") or snap.get("owner_account_id"):
@@ -1563,14 +1563,14 @@ def download_file(job_id, filename):
     FERNET is unset); sent as an attachment so a downloaded .svg can't execute in
     our origin."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id or ""):
-        return jsonify({"error": "Bad job id."}), 400
+        return jsonify({"error": "任务编号不对。"}), 400
     # Phase 4 — files of a company-owned job require that company's session.
     refusal, code = _job_owner_check(job_id)
     if refusal is not None:
         return refusal, code
     path = safe_join(os.path.join(OUTPUT_DIR, job_id), filename)
     if not path or not os.path.isfile(path):
-        return jsonify({"error": "File not found."}), 404
+        return jsonify({"error": "找不到这个文件。"}), 404
     _cust = _current_customer()
     metrics_store.write_audit((_cust or {}).get("id"), AUDIT_DOWNLOAD, _client_ip(),
                               detail="file %s/%s" % (job_id, os.path.basename(path)))
@@ -1715,7 +1715,7 @@ def send_code():
     data = request.get_json(silent=True) or {}
     purpose = (data.get("purpose") or CODE_SIGNUP).strip().lower()
     if purpose not in (CODE_SIGNUP, CODE_RESET):
-        return jsonify({"error": "Unknown code purpose."}), 400
+        return jsonify({"error": "验证码的用途不对。"}), 400
 
     phone = _normalize_phone(data.get("phone"))
     # Reset by verified email: look up the account's phone to text the code to.
@@ -1753,11 +1753,11 @@ def signup():
     phone = _normalize_phone(data.get("phone"))
     code = (data.get("code") or "").strip()
     if not name:
-        return jsonify({"error": "Please enter your name."}), 400
+        return jsonify({"error": "请填写姓名。"}), 400
     if not _valid_email(email):
-        return jsonify({"error": "Please enter a valid email address."}), 400
+        return jsonify({"error": "请输入有效的邮箱地址。"}), 400
     if len(password) < 8:
-        return jsonify({"error": "Password must be at least 8 characters."}), 400
+        return jsonify({"error": "密码至少 8 位。"}), 400
 
     # Policy before the SMS check, so a closed site never spends an SMS code.
     invited = email.lower() in config.signup_allowed_emails()
@@ -1797,7 +1797,7 @@ def login():
     password = data.get("password") or ""
     customer = CUSTOMERS.verify_login(email, password)
     if not customer:
-        return jsonify({"error": "Email or password is incorrect."}), 401
+        return jsonify({"error": "邮箱或密码不正确。"}), 401
     _login_session(customer)
     metrics_store.write_audit(customer["id"], AUDIT_LOGIN, _client_ip())
     return jsonify({"customer": CUSTOMERS.public_view(customer)})
@@ -1817,7 +1817,7 @@ def logout_all():
     then clear THIS session too. Must be logged in."""
     customer = _current_customer()
     if not customer:
-        return jsonify({"error": "Please log in first."}), 401
+        return jsonify({"error": "请先登录。"}), 401
     CUSTOMERS.rotate_session_token(customer["id"])
     session.clear()
     return jsonify({"ok": True})
@@ -1840,7 +1840,7 @@ def reset_password():
     code = (data.get("code") or "").strip()
     new_password = data.get("new_password") or data.get("password") or ""
     if len(new_password) < 8:
-        return jsonify({"error": "Password must be at least 8 characters."}), 400
+        return jsonify({"error": "密码至少 8 位。"}), 400
 
     # Resolve which account + which phone the code was sent to.
     phone = _normalize_phone(data.get("phone"))

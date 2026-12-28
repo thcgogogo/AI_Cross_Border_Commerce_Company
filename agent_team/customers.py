@@ -52,9 +52,9 @@ class CustomerStore:
         Raises ValueError for a missing email/password or a taken email."""
         email_norm = (email or "").strip().lower()
         if not email_norm:
-            raise ValueError("Please enter a valid email address.")
+            raise ValueError("请输入有效的邮箱地址。")
         if not password:
-            raise ValueError("Password must not be empty.")
+            raise ValueError("密码不能为空。")
         # Hash OUTSIDE the lock — key-stretching is deliberately slow.
         password_hash = security.hash_password(password)
         acc_id = "cus_" + secrets.token_hex(6)
@@ -66,7 +66,7 @@ class CustomerStore:
                         if s.query(Account.id).first() is not None:
                             raise SignupClosed()
                     if s.query(Account.id).filter(Account.email == email_norm).first():
-                        raise ValueError("An account with that email already exists.")
+                        raise ValueError("这个邮箱已经注册过，请直接登录。")
                     s.add(Account(
                         id=acc_id,
                         name=(name or "").strip() or "Customer",
@@ -78,7 +78,7 @@ class CustomerStore:
                     ))
         except IntegrityError:
             # A concurrent signup won the unique-email race between our check and commit.
-            raise ValueError("An account with that email already exists.")
+            raise ValueError("这个邮箱已经注册过，请直接登录。")
         return self.get_by_id(acc_id)
 
     def count_accounts(self):
@@ -147,7 +147,7 @@ class CustomerStore:
         then by email. Returns the updated record, or None if no such account.
         Raises ValueError on an empty password."""
         if not new_password:
-            raise ValueError("Password must not be empty.")
+            raise ValueError("密码不能为空。")
         ident = (customer_id_or_email or "").strip()
         if not ident:
             return None
