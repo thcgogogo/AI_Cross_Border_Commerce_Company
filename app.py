@@ -3542,7 +3542,8 @@ def recon_ledger(run_id):
 # 应收账款管理 + 催收 (AR aging + dunning) — a NEW, additive route group that
 # PARALLELS /api/recon/* (对账 is untouched). Same auth/upload
 # screening + customer-safe payloads. The aging report can auto-deliver; 催收 messages
-# NEVER auto-send — only the human-gated /api/ar/dunning/<id>/send route reaches 'sent'.
+# NEVER auto-send — only a human reaches 'sent': by /api/ar/dunning/<id>/send, or by marking one
+# they sent from their own mailbox (/mark-sent).
 # ===========================================================================
 _AR_ROLE_FIELDS = commerce_workflows.AR_ROLES
 _AR_ROLE_CN = commerce_workflows.AR_LABELS
@@ -3757,7 +3758,8 @@ def ar_dunning_list():
     run_id = request.args.get("run_id", type=int)
     state = (request.args.get("state") or "").strip() or None
     return jsonify({"messages": metrics_store.list_dunning_messages(
-        company_id, run_id=run_id, state=state)})
+        company_id, run_id=run_id, state=state),
+        "own_mailbox": not _site_mails_customers_of(customer)})
 
 
 @app.route("/api/ar/dunning/<int:msg_id>/edit", methods=["POST"])
@@ -3803,18 +3805,15 @@ def ar_dunning_dismiss(msg_id):
     return jsonify({"ok": True, "message": updated})
 
 
-@app.route("/api/ar/dunning/<int:msg_id>/send", methods=["POST"])
-def ar_dunning_send(msg_id):
-    """THE BLOCKING human approve-then-send action — the ONLY path that marks a 催收
-    message 'sent'. The orchestrator + scheduler NEVER reach this. Sends the (edited or
-    drafted) body over email (to a confirmed recipient) or the 企业微信 group relay,
-    logs a deliveries row, then stamps sent_at (the cadence anchor for no-double-dun)."""
-    customer, company_id = _brain_company()
-    if not customer:
-        return jsonify({"error": "请先登录。"}), 401
-    if not company_id:
-        return jsonify({"error": "功能暂不可用。"}), 503
-    msg = metrics_store.get_dunning_message(company_id, msg_id)
+def _site_mails_customers_of(customer):
+    """Whether the mail address of this site may write to the customers of this account. Where every
+    seller uses their own mailbox (config.own_mailbox_for_reminders), only for the owner: a mail
+    service freezes the address when a stranger complains, and with it every password link."""
+    return not config.own_mailbox_for_reminders() or _is_owner(customer)
+
+
+def _reminder_is_closed(msg):
+    """Why this 催收 message cannot be sent, or marked as sent, any more: an answer, or None."""
     if not msg:
         return jsonify({"error": "无权操作该草稿，或草稿不存在。"}), 404
     if msg.get("tier") == DUNNING_TIER_HANDOFF or not (msg.get("body") or "").strip():
@@ -3823,12 +3822,36 @@ def ar_dunning_send(msg_id):
         return jsonify({"error": "上一笔发送尚未确认，请核实送达情况后再处理。"}), 409
     if msg.get("state") == DUNNING_STATE_SENT:
         return jsonify({"error": "该催收消息已发送，请勿重复发送。"}), 409
+    if msg.get("state") == DUNNING_STATE_DISMISSED:
+        return jsonify({"error": "该催收草稿已忽略。"}), 409
+    return None
+
+
+@app.route("/api/ar/dunning/<int:msg_id>/send", methods=["POST"])
+def ar_dunning_send(msg_id):
+    """THE BLOCKING human approve-then-send action — the ONLY path that sends a 催收
+    message. The orchestrator + scheduler NEVER reach this. Sends the (edited or
+    drafted) body over email (to a confirmed recipient, and only for an account whose
+    customers this site may write to) or the 企业微信 group relay, logs a deliveries row,
+    then stamps sent_at (the cadence anchor for no-double-dun)."""
+    customer, company_id = _brain_company()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    if not company_id:
+        return jsonify({"error": "功能暂不可用。"}), 503
+    msg = metrics_store.get_dunning_message(company_id, msg_id)
+    closed = _reminder_is_closed(msg)
+    if closed:
+        return closed
 
     # Validate the send target BEFORE claiming, so a bad request never burns the claim.
     data = request.get_json(silent=True) or {}
     channel = (data.get("channel") or "email").strip()
     body = msg.get("body") or ""
     if channel == "email":
+        if not _site_mails_customers_of(customer):
+            return jsonify({"error": "本站的邮箱不会写信给你的客户。请刷新页面，复制文字或用你的邮箱打开，"
+                            "自己发出后再点「标记为已发送」。", "code": "own_mailbox"}), 403
         to = (data.get("to") or "").strip()
         if not to:
             return jsonify({"error": "请填写收件人邮箱。"}), 400
@@ -3865,6 +3888,38 @@ def ar_dunning_send(msg_id):
         return jsonify({"ok": False, "error": err or "发送失败"}), 502
     updated = metrics_store.finalize_dunning_sent(
         company_id, msg_id, channel=channel, delivery_id=did, claimed_at=claim["claimed_at"])
+    return jsonify({"ok": True, "message": updated})
+
+
+@app.post("/api/ar/dunning/<int:msg_id>/mark-sent")
+def ar_dunning_mark_sent(msg_id):
+    """The seller sent this 催收 message from their own mailbox. Nothing is sent here: it is
+    recorded like one that was, so that the customer is not reminded again too soon."""
+    customer, company_id = _brain_company()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    if not company_id:
+        return jsonify({"error": "功能暂不可用。"}), 503
+    updated = metrics_store.mark_dunning_sent(
+        company_id, msg_id, (request.get_json(silent=True) or {}).get("body"))
+    if not updated:
+        return _reminder_is_closed(metrics_store.get_dunning_message(company_id, msg_id)) or (
+            jsonify({"error": "还没有标记：这封催收消息刚刚在别处改过。请核对现在的文字和你发出的是否一样，"
+                              "再标记一次。", "code": "text_changed"}), 409)
+    return jsonify({"ok": True, "message": updated})
+
+
+@app.post("/api/ar/dunning/<int:msg_id>/undo-sent")
+def ar_dunning_undo_sent(msg_id):
+    """Take back a mark set by mistake. Never for a message that the app itself sent."""
+    customer, company_id = _brain_company()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    if not company_id:
+        return jsonify({"error": "功能暂不可用。"}), 503
+    updated = metrics_store.undo_dunning_mark(company_id, msg_id)
+    if not updated:
+        return jsonify({"error": "不能撤回：只有你自己标记的可以撤回，而且这位客户后来不能有新的催收记录。"}), 409
     return jsonify({"ok": True, "message": updated})
 
 

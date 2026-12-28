@@ -293,7 +293,7 @@ class AROrchestrator:
         self.memory.log(
             "ceo",
             f"已生成 {drafted} 封催收草稿、{handoff} 项转人工/法务，"
-            f"{locked} 个客户在催收间隔内暂不重复。所有草稿均需人工确认后才会发送。",
+            f"{locked} 个客户在催收间隔内暂不重复。所有草稿都由你审核后发出，系统绝不自动发送。",
             type="success")
 
     def _write_dunning_draft(self, facts, pack):

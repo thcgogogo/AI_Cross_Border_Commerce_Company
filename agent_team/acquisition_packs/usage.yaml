@@ -110,8 +110,8 @@ areas:
     cash_run: [Ran the cash forecast, cash_run]
     cash_try: [Tried out a cash plan, cash_solve, cash_scenario]
     finance_decide: [Settled a finance item, recon_classify, ar_flag_classify, crossborder_flag_classify]
-    dunning: [Worked on payment reminders, ar_dunning_edit, ar_dunning_approve, ar_dunning_dismiss, ar_dunning_reconcile]
-    dunning_send: [Sent a payment reminder, ar_dunning_send]
+    dunning: [Worked on payment reminders, ar_dunning_edit, ar_dunning_approve, ar_dunning_dismiss, ar_dunning_reconcile, ar_dunning_undo_sent]
+    dunning_send: [Sent a payment reminder, ar_dunning_send, ar_dunning_mark_sent]
     finance_setup: [Changed the finance settings, cross_border_settings, cash_settings_save, crossborder_schedule]
     finance_download: [Downloaded a finance table, GET recon_ledger, GET ar_ledger]
   Reports and news:

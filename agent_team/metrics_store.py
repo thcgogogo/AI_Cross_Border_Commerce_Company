@@ -28,7 +28,8 @@ import secrets
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import func
+from sqlalchemy import case, exists, func, or_
+from sqlalchemy.orm import aliased
 
 from . import config, crypto, db
 from .models import (
@@ -51,6 +52,8 @@ from .models import (
     DUNNING_STATE_SENT,
     DUNNING_STATE_SENDING,
     DUNNING_STATE_UNKNOWN,
+    DUNNING_BY_HAND,
+    DUNNING_TIER_HANDOFF,
     DUNNING_STATE_DISMISSED,
     RUN_FAILED,
     RUN_KIND_REPORT,
@@ -2747,13 +2750,44 @@ def mark_dunning_unknown(company_id, message_id, claimed_at):
 
 def reconcile_dunning(company_id, message_id, received):
     """A human verified the destination. A confirmed non-delivery allows a later explicit send."""
-    from sqlalchemy import or_
     cutoff = datetime.utcnow() - timedelta(minutes=5)
     eligible = or_(DunningMessage.state == DUNNING_STATE_UNKNOWN, DunningMessage.updated_at < cutoff)
     return _transition_dunning(company_id, message_id, (DUNNING_STATE_UNKNOWN, DUNNING_STATE_SENDING), {
         "state": DUNNING_STATE_SENT if received else DUNNING_STATE_APPROVED,
         "sent_at": datetime.utcnow() if received else None,
     }, (eligible,))
+
+
+def mark_dunning_sent(company_id, message_id, shown):
+    """The seller sent this reminder from their own mailbox and says so. It counts like one the app
+    sent: `sent_at` holds back the next one. `shown` is the text on the seller's page. When the
+    saved one is another by now (a second tab), nothing is marked, because nobody knows which of
+    the two went out. Returns the message, or None."""
+    if not isinstance(shown, str) or not shown.strip():
+        return None
+    now = datetime.utcnow()
+    saved = func.coalesce(func.nullif(DunningMessage.edited_body, ""), DunningMessage.draft_body)
+    return _transition_dunning(company_id, message_id, _DUNNING_OPEN, {
+        "state": DUNNING_STATE_SENT, "sent_at": now, "channel": DUNNING_BY_HAND,
+        "approved_at": func.coalesce(DunningMessage.approved_at, now),
+    }, (saved == shown, DunningMessage.tier != DUNNING_TIER_HANDOFF))
+
+
+def undo_dunning_mark(company_id, message_id):
+    """Take back a mark that was set by mistake: the reminder is an open draft again and holds
+    nothing back. Only a mark set by hand, never a reminder the app itself sent, and only while
+    there is nothing newer about that customer, or two drafts would wait for the same one.
+    Returns the message, or None."""
+    newer = aliased(DunningMessage)
+    superseded = exists().where(
+        newer.company_id == DunningMessage.company_id,
+        newer.customer_key == DunningMessage.customer_key,
+        or_(newer.id > DunningMessage.id, newer.run_id > DunningMessage.run_id))
+    edited = func.coalesce(DunningMessage.edited_body, "") != ""
+    return _transition_dunning(company_id, message_id, (DUNNING_STATE_SENT,), {
+        "state": case((edited, DUNNING_STATE_EDITED), else_=DUNNING_STATE_DRAFT),
+        "sent_at": None, "approved_at": None, "channel": None,
+    }, (DunningMessage.channel == DUNNING_BY_HAND, ~superseded))
 
 
 # ===========================================================================

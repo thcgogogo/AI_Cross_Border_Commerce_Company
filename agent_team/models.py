@@ -510,7 +510,8 @@ DUNNING_TIER_HANDOFF = "handoff"        # 转人工/法务
 DUNNING_TIERS = (DUNNING_TIER_REMINDER, DUNNING_TIER_URGE, DUNNING_TIER_FINAL,
                  DUNNING_TIER_HANDOFF)
 
-# 催收 draft lifecycle. The ONLY edge into SENT is a human approve-then-send action.
+# 催收 draft lifecycle. The ONLY edges into SENT are a human's: the send button, or the seller's
+# word that they sent it from their own mailbox (channel DUNNING_BY_HAND).
 DUNNING_STATE_DRAFT = "draft"
 DUNNING_STATE_EDITED = "edited"
 DUNNING_STATE_APPROVED = "approved"
@@ -520,6 +521,7 @@ DUNNING_STATE_SENT = "sent"
 DUNNING_STATE_DISMISSED = "dismissed"
 DUNNING_STATES = (DUNNING_STATE_DRAFT, DUNNING_STATE_EDITED, DUNNING_STATE_APPROVED,
                   DUNNING_STATE_SENT, DUNNING_STATE_DISMISSED, DUNNING_STATE_SENDING, DUNNING_STATE_UNKNOWN)
+DUNNING_BY_HAND = "by_hand"             # beside email | wechat, which the app itself sent
 
 
 class ARReport(Base):
@@ -630,7 +632,7 @@ class CrossBorderFlag(Base):
 class DunningMessage(Base):
     """One 催收 draft (per customer/invoice/tier). The no-double-dun sent-state: `sent_at`
     is the cadence anchor a re-run reads to decide NEW / ESCALATED / LOCKED. The ONLY
-    edge into state='sent' is a human approve-then-send action — the orchestrator and
+    edges into state='sent' are a human's (see DUNNING_BY_HAND) — the orchestrator and
     scheduler never send. `facts_json` carries the engine-injected verbatim numbers;
     `draft_body` is the LLM wording, `edited_body` the human edit. No 对账 analog."""
     __tablename__ = "dunning_messages"
@@ -644,7 +646,7 @@ class DunningMessage(Base):
     customer_key = Column(String(128), nullable=False, index=True)
     invoice_key = Column(String(128), nullable=True)   # NULL = account-level (all overdue)
     tier = Column(String(16), nullable=False)          # DUNNING_TIER_*
-    channel = Column(String(16), nullable=True)        # email | wechat (picked at send)
+    channel = Column(String(16), nullable=True)        # email | wechat (picked at send) | by_hand
     grade = Column(String(8), nullable=True)           # 确定 | 疑似 snapshot at draft time
     state = Column(String(16), nullable=False, default=DUNNING_STATE_DRAFT,
                    server_default=DUNNING_STATE_DRAFT)

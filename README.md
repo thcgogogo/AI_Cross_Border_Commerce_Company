@@ -124,6 +124,7 @@ Everything is optional except one model key. The full list with comments is in
 | `OWNER_EMAIL`, `SITE_CONTACT` | Who may open the owner page (default: the first account), and whom sellers can ask about their data |
 | `USAGE_RECORDS=0`, `USAGE_KEEP_DAYS` | Record nothing about how the app is used, or keep it for another time than 365 days |
 | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, … | Email: password links, invitations and scheduled reports |
+| `OWN_MAILBOX_FOR_REMINDERS` | `1`: every seller except the owner sends payment reminders (催收) from their own mailbox, and the address in `SMTP_FROM` never writes to their customers. `0`: the app sends them for everybody. Left out: `1` with `APP_ENV=production`, else `0` |
 | `MI_ENABLED=1`, `MI_SEARCH_API_KEY` | Turn on the daily 市场情报 report (博查 web search) |
 | `PICKUP_DIR` | Where 自动收取文件 (on the 设置 page) looks for your exports (default: `data/pickup`) |
 | `FERNET_KEYS` | Encrypt uploads, PDFs and Fusion chats at rest |

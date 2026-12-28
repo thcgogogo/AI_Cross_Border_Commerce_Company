@@ -8,11 +8,16 @@
 //                   aging buckets, the source-verified 账龄报告 with 【N】 anchors, a PDF +
 //                   audit-ready Excel download, the 逾期/异常 worklist (确定/疑似) with
 //                   one-tap classify, and the 催收 draft worklist (edit / approve /
-//                   SEND=blocking / dismiss). Every number is the engine's; this view
-//                   only displays them. Fed by the customer-safe /api/ar/* endpoints.
+//                   SEND=blocking / dismiss). On a server a seller has no send button: they
+//                   copy the text or open it in their own mail program, send it themselves
+//                   and mark it (`own_mailbox` in the answer of /api/ar/dunning). Every
+//                   number is the engine's; this view only displays them. Fed by the
+//                   customer-safe /api/ar/* endpoints.
 // ===========================================================================
 import * as api from "../api.js";
+import { copyFrom } from "../clipboard.js";
 import { cny, esc, glide, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
+import { mailLink } from "../mail_link.js";
 import { pollJobStatus } from "../poll.js";
 
 const CLASSIFY_OPTS = [
@@ -58,7 +63,7 @@ async function mountForm(el, ctx) {
     <header class="page-head">
       <h1>应收账款管理 + 催收</h1>
       <p class="muted">上传发票台账、回款记录与客户主数据，AI 团队会算清「谁欠多少、哪些逾期」，
-        生成可溯源的账龄报告，并为逾期客户起草可发送的催收消息（需人工确认后才会发送）。</p>
+        生成可溯源的账龄报告，并为逾期客户起草催收消息，由你审核后发出，系统绝不自动发送。</p>
     </header>
 
     <form id="arForm" class="card recon-form">
@@ -211,7 +216,7 @@ async function mountResult(el, ctx, runId) {
     <section class="card recon-worklist">
       <h2>催收草稿</h2>
       <p class="muted">系统已按账龄与金额自动判定催收级别，并注入真实金额/到期日。
-        每封都需你审核、确认后才会发送 — 系统绝不自动发送。</p>
+        <span id="arDunHow"></span>系统绝不自动发送。</p>
       <div id="arDunList">${skeleton({ lines: 3 })}</div>
     </section>
   </div>`;
@@ -313,17 +318,33 @@ function flagRowHTML(it, justDone) {
 }
 
 // ---- 催收 draft worklist ---------------------------------------------------
-async function renderDunning(el, runId) {
-  const host = el.querySelector("#arDunList");
-  let msgs = [];
-  try { msgs = (await api.getArDunning({ run_id: runId })).messages || []; }
-  catch (e) { host.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; return; }
+const SUBJECT = "应收账款付款提醒";
+const OPEN_MAIL = "用我的邮箱打开";
+const AFTER = "发出以后，请回到这里点「标记为已发送」，以免很快又提醒同一位客户。";
 
-  if (!msgs.length) {
+async function renderDunning(el, runId) {
+  const host = el.querySelector("#arDunList"), how = el.querySelector("#arDunHow");
+  let found;
+  try { found = await api.getArDunning({ run_id: runId }); }
+  catch (e) { host.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; return; }
+  const own = Boolean(found.own_mailbox);          // the seller sends it, not this site
+  const msgs = new Map((found.messages || []).map((m) => [String(m.id), m]));
+  how.textContent = own
+    ? "请你审核后，用自己的邮箱发给客户，再标记为已发送。" : "每封都需你审核、确认后才会发送。";
+
+  if (!msgs.size) {
     host.innerHTML = `<p class="muted">本期暂无需催收的客户。</p>`;
     return;
   }
-  host.innerHTML = msgs.map(dunCardHTML).join("");
+  host.innerHTML = [...msgs.values()].map((m) => dunCardHTML(m, own)).join("");
+
+  const cardOf = (id) => host.querySelector(`.dun-card[data-id="${CSS.escape(id)}"]`);
+  const buttons = (card) => [...card.querySelectorAll("button[data-act]")];
+  // Only the card that changed is drawn again: another one may hold an edit that is not saved yet.
+  const show = (m) => {
+    msgs.set(String(m.id), m);
+    cardOf(String(m.id)).outerHTML = dunCardHTML(m, own);
+  };
 
   host.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-act]");
@@ -331,51 +352,74 @@ async function renderDunning(el, runId) {
     const card = btn.closest(".dun-card");
     const id = card.dataset.id;
     const act = btn.dataset.act;
-    const errEl = card.querySelector(".dun-err");
-    errEl.hidden = true;
+    const text = msgs.get(id).body;                // what is saved, and what the card shows
+    const note = card.querySelector(".dun-note");
+    card.querySelector(".dun-err").hidden = true;
+
+    if (act === "edit") {
+      const ta = card.querySelector(".dun-body");
+      ta.removeAttribute("readonly");
+      ta.focus();
+      btn.dataset.act = "save"; btn.textContent = "保存";
+      // Nothing may leave with the older wording while a newer one is being typed.
+      buttons(card).forEach((b) => { b.disabled = b !== btn; });
+      if (note) note.textContent = "先保存改动，再复制或打开邮件。";
+      return;
+    }
+    if (act === "copy") {
+      const done = await copyFrom(btn, text);
+      note.textContent = (done ? "文字已复制，请粘贴到你的邮箱里发给客户。"
+        : "没能自动复制，请选中上面的文字，手动复制。") + AFTER;
+      return;
+    }
+    if (act === "mail") {
+      const link = mailLink(SUBJECT, text);
+      // Copy before the mail program comes to the front: a page behind it may not copy.
+      const done = link.whole || await copyFrom(btn, text, [OPEN_MAIL, "文字已复制", OPEN_MAIL]);
+      Object.assign(document.createElement("a"), { href: link.href }).click();
+      note.textContent = (link.whole ? "邮件没有打开？点「复制」，再粘贴到你的邮箱里。"
+        : done ? "文字较长，已经替你复制：请粘贴到打开的邮件里。邮件没有打开的话，粘贴到你的邮箱里也一样。"
+          : "文字较长，没能自动复制：请手动复制上面的文字，粘贴到打开的邮件里。") + AFTER;
+      return;
+    }
+
+    const were = buttons(card).filter((b) => !b.disabled);
+    were.forEach((b) => { b.disabled = true; });   // a double click is one click
     try {
-      if (act === "edit") {
-        const ta = card.querySelector(".dun-body");
-        ta.removeAttribute("readonly");
-        ta.focus();
-        btn.dataset.act = "save"; btn.textContent = "保存";
-      } else if (act === "save") {
-        const body = card.querySelector(".dun-body").value;
-        await api.editArDunning(id, body);
-        await reloadDunning(el, runId);
-      } else if (act === "approve") {
-        await api.approveArDunning(id);
-        await reloadDunning(el, runId);
-      } else if (act === "dismiss") {
-        await api.dismissArDunning(id);
-        await reloadDunning(el, runId);
-      } else if (act === "received" || act === "not-received") {
-        await api.reconcileArDunning(id, act === "received");
-        await reloadDunning(el, runId);
-      } else if (act === "send") {
+      let res;
+      if (act === "save") res = await api.editArDunning(id, card.querySelector(".dun-body").value);
+      else if (act === "approve") res = await api.approveArDunning(id);
+      else if (act === "dismiss") res = await api.dismissArDunning(id);
+      else if (act === "mark") res = await api.markArDunningSent(id, text);
+      else if (act === "undo") res = await api.undoArDunningSent(id);
+      else if (act === "received" || act === "not-received") {
+        res = await api.reconcileArDunning(id, act === "received");
+      } else if (act === "group") res = await api.sendArDunning(id, { channel: "wechat" });
+      else if (act === "send") {
         const channel = card.querySelector(".dun-channel").value;
         const to = (card.querySelector(".dun-to").value || "").trim();
         if (channel === "email" && !to) { throw new Error("请填写收件人邮箱。"); }
-        await api.sendArDunning(id, { channel, to });
-        await reloadDunning(el, runId);
-      }
+        res = await api.sendArDunning(id, { channel, to });
+      } else return;
+      show(res.message);
     } catch (ex) {
+      were.forEach((b) => { b.disabled = false; });
+      if (ex.status === 409) {                     // it changed meanwhile: show how it stands now
+        try {
+          const now = (await api.getArDunning({ run_id: runId })).messages.find((m) => String(m.id) === id);
+          if (now) show(now);
+        } catch (e2) { /* the error below still says what happened */ }
+      }
+      const errEl = cardOf(id).querySelector(".dun-err");
       errEl.hidden = false; errEl.textContent = ex.message;
     }
   });
 }
 
-async function reloadDunning(el, runId) {
-  const host = el.querySelector("#arDunList");
-  host.innerHTML = skeleton({ lines: 2 });
-  // replace the listener-bearing node to avoid stacking listeners
-  const fresh = host.cloneNode(false);
-  host.replaceWith(fresh);
-  fresh.id = "arDunList";
-  await renderDunning(el, runId);
-}
+// The day a UTC time of the server fell on, where the seller is.
+const day = (utc) => new Date(`${String(utc).replace(" ", "T")}Z`).toLocaleDateString("zh-CN");
 
-function dunCardHTML(m) {
+function dunCardHTML(m, own) {
   const tier = TIER_CN[m.tier] || m.tier;
   if (m.tier === "handoff") {
     return `<div class="dun-card handoff" data-id="${esc(m.id)}">
@@ -391,7 +435,9 @@ function dunCardHTML(m) {
   const warn = m.audit_warning
     ? `<div class="audit-banner small"><div class="ab-title">自动核验提示（仅审核可见）</div>
          <pre class="dun-audit">${esc(m.audit_warning)}</pre></div>` : "";
-  const stateBadge = sent ? `<span class="dun-state sent">已发送</span>`
+  const byHand = sent && m.channel === "by_hand";
+  const stateBadge = byHand ? `<span class="dun-state sent">已发送（${esc(day(m.sent_at))} 由你标记）</span>`
+    : sent ? `<span class="dun-state sent">已发送</span>`
     : dismissed ? `<span class="dun-state">已忽略</span>`
     : m.state === "approved" ? `<span class="dun-state ok">已批准</span>`
     : m.state === "edited" ? `<span class="dun-state">已编辑</span>` : "";
@@ -400,7 +446,23 @@ function dunCardHTML(m) {
       <button class="ghost-btn" data-act="received">已核实送达</button>
       <button class="ghost-btn" data-act="not-received">已核实未送达</button>`
     : m.state === "sending" ? "<p>发送处理中，请稍后刷新。</p>"
-    : (sent || dismissed) ? "" : `
+    : byHand ? `
+      <div class="dun-actions">
+        <button type="button" class="ghost-btn" data-act="undo">其实没有发出，撤回标记</button>
+      </div>`
+    : (sent || dismissed) ? "" : own ? `
+      <div class="dun-actions">
+        <button type="button" class="ghost-btn" data-act="edit">编辑</button>
+        <button type="button" class="ghost-btn" data-act="dismiss">忽略</button>
+        <button type="button" class="ghost-btn" data-act="group">发到企业微信（内部群）</button>
+      </div>
+      <div class="dun-actions">
+        <button type="button" class="run-btn" data-act="copy">复制</button>
+        <button type="button" class="ghost-btn" data-act="mail">${OPEN_MAIL}</button>
+        <button type="button" class="ghost-btn" data-act="mark">标记为已发送</button>
+      </div>
+      <p class="dun-note muted" role="status">本站不会替你发给客户。复制或打开邮件，用你的邮箱发出，再标记为已发送。</p>`
+    : `
       <div class="dun-actions">
         <button type="button" class="ghost-btn" data-act="edit">编辑</button>
         <button type="button" class="ghost-btn" data-act="approve">批准</button>

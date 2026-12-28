@@ -203,6 +203,17 @@ Without a mail service the app sends nothing, and everything above works with co
 - **After every new password** the account gets a short note, without a link.
 - The weekly reports and 今日晨报 that sellers switch on use the same mail service.
 
+**It writes to people with an account and to those you invite, and to nobody else a seller names.**
+On a server (`APP_ENV=production`) a payment reminder (催收) to a seller's customer does not go through
+your mail service. The seller copies it or opens it in their own mail program, sends it from there and
+clicks 标记为已发送; that click holds back the next reminder, as a sent mail does. A mark set by
+mistake can be taken back. `OWN_MAILBOX_FOR_REMINDERS=0` lets every account send reminders from your address
+again, `1` turns the rule on elsewhere. The reason: Alibaba allows mail only to people who signed up or
+agreed, and when somebody complains it freezes the sending addresses of the whole account, which would stop
+password links too ([Alibaba's rules](https://help.aliyun.com/zh/direct-mail/getting-started/email-types-supported-by-directmail),
+read on 2026-12-28). **Your own account keeps the send button**, so the same can happen with a reminder of
+yours. To be safe, send your reminders from your own mailbox as well.
+
 Anybody can type an address on the sign-in page. So one address gets at most 5 password links in 24
 hours (`RESET_MAILS_PER_ADDRESS`) and the whole site sends at most 50 (`RESET_MAILS_PER_DAY`). When a limit is
 reached, the owner page says so and the visitor is not told. Invitations, notes and reports do not

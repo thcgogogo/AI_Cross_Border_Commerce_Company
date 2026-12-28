@@ -14,8 +14,8 @@ Python assembles the whole page from the lasting items (`operator_items`) and th
 
 Each action calls the existing worklist classify function, so learned rules keep working
 and the old worklist pages stay in step. Nothing here sends a message or moves money:
-催收 reaches 'sent' only through the human /api/ar/dunning/<id>/send route, which this
-page only links to. Amounts are never added across sources.
+催收 reaches 'sent' only through what a human clicks on the 应收 page, which this page
+only links to. Amounts are never added across sources.
 """
 
 from datetime import datetime, timedelta, timezone
