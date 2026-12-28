@@ -5,7 +5,9 @@ The genuinely NEW part of the AR workflow (对账 has no analog). Pure Python, n
 the escalation TIER is decided here from days-overdue + amount + the prior-sent tier +
 the 确定/疑似 grade; only the message WORDING is the LLM's job (see config.dunning_writer
 + ar_orchestrator). Every amount/date/invoice-no in a draft is INJECTED from the engine
-via build_account_facts; the writer may never produce one.
+via build_account_facts; the writer may never produce one. Each fact carries a mark, 【1】, for
+the check of the figures. The customer never sees it: metrics_store keeps every open draft
+without_marks, and unknown_figures compares what is left with the facts.
 
 Two pure functions own the two decisions, kept separate so each is unit-testable:
   - assign_tier(...)      -> what tier does the DATA warrant (ignores timing).
@@ -14,7 +16,9 @@ Two pure functions own the two decisions, kept separate so each is unit-testable
                              HANDOFF. Only NEW and ESCALATED produce a draft.
 """
 
+import re
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 from . import ar_templates as templates
 
@@ -204,3 +208,35 @@ def build_account_facts(customer, invoices, tier):
         "tier": tier, "tier_cn": TIER_CN.get(tier, tier),
         "facts_block": facts, "source_rows": rows, "known_numbers": known,
     }
+
+
+# ---------------------------------------------------------------------------
+# The letter as the customer reads it
+# ---------------------------------------------------------------------------
+# 【3】, 【1】【2】 or 【1、2】. Three digits at most: an invoice number may hold a year, XS【2026】015.
+_MARK = r"(?:【\s*(?:N|\d{1,3}(?:\s*[,，、-]\s*\d{1,3})*)\s*】)+"
+_MARKS = re.compile(rf"(?<![ \t])[ \t]+{_MARK}(?=[\s，。；、：！？,.;:!?（）()]|$)|{_MARK}")
+_DATE = re.compile(r"(?<!\d)(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)(?:\s*日)?")
+_LIST_NUMBER = re.compile(r"^[ \t]*\d{1,2}[.、)）](?!\d)", re.MULTILINE)
+_FIGURE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|[A-Za-z\d]+(?:[-_/.][A-Za-z\d]+)*")
+_NUMBER = re.compile(r"(?!0\d)\d[\d,]*(?:\.\d+)?")
+
+
+def without_marks(text):
+    """The text without the marks of the figure check, which mean nothing to a customer."""
+    return _MARKS.sub("", text or "")
+
+
+def _figures(text):
+    """{what it stands for: as written} of every number, date and invoice number in a text."""
+    text = _DATE.sub(lambda d: f" {d[1]}-{int(d[2]):02d}-{int(d[3]):02d} ", without_marks(text))
+    found = [f for f in _FIGURE.findall(_LIST_NUMBER.sub("", text)) if re.search(r"\d", f)]
+    # 500 and 500.00 are the same amount; an invoice number counts only as it is written.
+    return {Decimal(f.replace(",", "")) if _NUMBER.fullmatch(f) else f: f for f in found}
+
+
+def unknown_figures(text, facts):
+    """The amounts, dates, invoice numbers and other numbers of a draft that its facts do not hold,
+    as written. It does not notice two invoices whose amounts were swapped."""
+    known = _figures("\n".join([*facts["facts_block"], str(facts["customer_name"])]))
+    return [written for figure, written in _figures(text).items() if figure not in known]

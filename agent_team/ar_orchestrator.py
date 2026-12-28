@@ -297,7 +297,8 @@ class AROrchestrator:
             type="success")
 
     def _write_dunning_draft(self, facts, pack):
-        """Draft from engine facts, then audit. Return the body and reviewer-only warning.
+        """Draft from engine facts, then audit. Return the body and reviewer-only warning. The body
+        still has its marks 【N】, which the checks need; record_dunning_draft takes them off.
         Without a model, or when the seller's key is refused, it is the fixed letter: every
         figure in it is the engine's."""
         if self.llm is None:
@@ -327,7 +328,11 @@ class AROrchestrator:
         try:
             audit = workflow_chassis.audit_numbers(
                 body, set(facts.get("known_numbers") or []), self.llm, step="ar.draft_audit")
-            warning = verification.build_audit_result_warning(audit)
+            # The model is not told the due dates and invoice numbers, so Python looks at every figure.
+            warning = verification.build_audit_warning(list(dict.fromkeys(
+                dunning.unknown_figures(body, facts) + audit["unverified"])))
+            if audit["status"] == "not_checked":
+                warning = verification.build_audit_result_warning(audit) + warning
             if getattr(self.llm, "fusion_enabled", False):
                 self.memory.record_workflow_check("draft_audit", audit["status"])
                 if audit["status"] != "passed":
