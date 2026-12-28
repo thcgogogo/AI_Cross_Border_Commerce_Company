@@ -224,7 +224,9 @@ def child(files, *, suite=None):
             }}).encode()
         else:
             output = home / "results.xml"
+            # pytest 9.2 shortens the names of tests with long values. The pinned names are in full.
             cmd.extend(["pytest", "-q", "--tb=short", "-p", "no:cacheprovider",
+                        "-o", "parametrize_long_str_id_strategy=legacy",
                         "--junitxml", str(output), *suite])
             payload = b""
         result = subprocess.run(cmd, input=payload, cwd=source, env=env, timeout=900 if suite else 60,
