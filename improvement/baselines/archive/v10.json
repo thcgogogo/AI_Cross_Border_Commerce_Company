@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "v10",
+  "commit": "72d64a8d0696ceb89149b21086779a657bea900d",
+  "test_inventory_sha256": "607d8e91b5946c2cb6aba77d14eab5ad80b4c1174155d616765fb02b7e3b6853",
+  "regression_test_count": 2703,
+  "approved": true,
+  "approved_by": "Bruce Tang",
+  "approved_at": "2026-12-28",
+  "approval_note": "Usage records: the owner page, sales totals by month, and a seller's copy and deletion of their data, with migration 0026_usage_records (PR #44). Approved on 2026-12-28 before it was built; it takes effect when the pull request that holds this file is merged. Promoted after BASELINE_OK, the 2703-test suite and the evaluator and Company Lab self-tests passed. The pinned inventory adds 150 tests in 6 new modules. One line of one pinned test changed, as approved: HEAD in tests/test_migration_0020.py names the new migration. No test was removed or skipped. The protected architecture is unchanged. v1-v9 are archived."
+}
