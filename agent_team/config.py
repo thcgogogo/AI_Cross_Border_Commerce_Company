@@ -486,6 +486,24 @@ def reset_link_hours():
     return _env_int("RESET_LINK_HOURS", 24) or 24
 
 
+def reset_mail_minutes():
+    """How long the link works that a seller gets by email after 忘记密码 (RESET_MAIL_MINUTES,
+    default 30 minutes)."""
+    return _env_int("RESET_MAIL_MINUTES", 30) or 30
+
+
+def reset_mails_per_address():
+    """How many of those mails one address gets in 24 hours (RESET_MAILS_PER_ADDRESS, default 5).
+    Anybody can ask for them, so this keeps a stranger from filling a seller's mailbox."""
+    return _env_int("RESET_MAILS_PER_ADDRESS", 5) or 5
+
+
+def reset_mails_per_day():
+    """How many of those mails the whole site sends in 24 hours (RESET_MAILS_PER_DAY, default 50),
+    so that a stranger cannot use up what the mail service allows."""
+    return _env_int("RESET_MAILS_PER_DAY", 50) or 50
+
+
 def usage_records():
     """Whether this install keeps 使用记录 at all (USAGE_RECORDS, default on). It is kept only
     for accounts that have seen the notice and left the switch on."""

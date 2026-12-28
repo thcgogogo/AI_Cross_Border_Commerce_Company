@@ -60,7 +60,8 @@ as good as the readers. No real file of a seller has been through this feature.
 `/owner`, linked in 全部页面 beside the chat for the owner alone; everyone else gets a 403 from
 `/api/owner/*`. The card on top, "Who can sign in", is about accounts and not about usage records (`access.py`,
 `docs/ops.md` §2). It shows the last sign-in and a history from the audit log for every account, also when
-its records are switched off; the help page says so. The notice itself was not changed for it. The owner is the account named in `OWNER_EMAIL`, else the first account of the
+its records are switched off; the help page says so. Since email can be set up it also says whether an address
+is confirmed and when somebody asked for a password link by email. The notice itself was not changed for it. The owner is the account named in `OWNER_EMAIL`, else the first account of the
 install. When `OWNER_EMAIL` names no account, nobody gets in. `usage_report.py` adds everything up on each
 request. Visits end after a pause of 30 minutes, so the minutes are an estimate. Every table can be
 downloaded as CSV; a name that starts like a formula is made harmless.
@@ -87,6 +88,8 @@ would give the number, and with it any folder left behind, to the next account. 
 ## Before you invite anyone
 
 - Set `OWNER_EMAIL` and `SITE_CONTACT`.
+- If you set up email, the mail service sees the address of every seller it writes to and the text of
+  each mail. `docs/help/data-security.md` says so to the sellers.
 - **Have a lawyer check the notice and the help page** (`docs/help/usage-records.md`). They were written by
   software, not by a lawyer. China's Personal Information Protection Law can apply to sellers in China even
   when the server is elsewhere. Its text could not be opened while this was built, so nothing here was

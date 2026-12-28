@@ -50,6 +50,7 @@ config.load_env()
 from agent_team import (  # noqa: E402
     access,
     account_data,
+    account_mail,
     acq_actions,
     acq_costs,
     acq_creators,
@@ -721,6 +722,8 @@ def meta():
         "signup": {"mode": _signup_mode()},
         # Whether sign-up and password reset use an SMS code (PHONE_VERIFICATION=1).
         "phone_verification": config.phone_verification_required(),
+        # Whether 忘记密码 sends a link by email; without it the owner makes one (/owner).
+        "password_by_email": account_mail.resets(),
         # Where 问题反馈 links point (ISSUES_URL, default: the project's GitHub Issues).
         "issues_url": config.issues_url(),
         # 使用记录: which notice the sign-up form has to show, None when nothing is recorded.
@@ -1694,8 +1697,10 @@ def _client_ip():
 #
 # Who may sign up: on a fresh install the first account is the owner; after that only
 # whoever the owner invites with a one-time link (access.py), and emails in
-# SIGNUP_ALLOWED_EMAILS. A forgotten password: the owner makes a reset link on /owner
-# (their own is reset on the server: python scripts/reset_password.py <email>).
+# SIGNUP_ALLOWED_EMAILS. A forgotten password: a link by email when the install can send
+# mail (account_mail.py), else the owner makes one on /owner (their own is reset on the
+# server: python scripts/reset_password.py <email>). Every new password is told to the
+# account by email.
 # SMS verification is OFF unless PHONE_VERIFICATION=1: then /api/send-code issues a
 # 6-digit code (stored only as a hash, 5-min expiry, max 3 sends/phone/hour) that
 # sign-up and reset verify (max 5 attempts, then the code is burned).
@@ -1823,6 +1828,29 @@ def _link_gone(_error=None):
                              "请向站点所有者要一个新链接。", "code": "link_gone"}), 410
 
 
+def _password_changed(customer):
+    """Tell the account by email, after the answer, that its password is a new one."""
+    if account_mail.on():
+        account_mail.later(account_mail.password_changed, customer)
+
+
+@app.route("/api/forgot", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def forgot_password():
+    """{email}: send a link for a new password to the account of this address. The answer is the
+    same whether or not there is one, and nothing is looked up before it has left. 404 email_off
+    when this install sends no mail."""
+    if not account_mail.resets():
+        return jsonify({"error": "这个站点没有设置邮件。忘记密码请向站点所有者要一个重置链接。",
+                        "code": "email_off"}), 404
+    email = _json_dict().get("email")
+    if not isinstance(email, str) or len(email) > 320 or not _valid_email(email):
+        return jsonify({"error": "请输入有效的邮箱地址。"}), 400
+    answer = jsonify({"ok": True})
+    answer.call_on_close(lambda: account_mail.later(account_mail.forgotten, CUSTOMERS, email))
+    return answer
+
+
 @app.route("/api/link", methods=["POST"])
 @limiter.limit(config.auth_rate_limit)
 def link_check():
@@ -1858,8 +1886,9 @@ def invite_accept():
 @app.route("/api/reset-link", methods=["POST"])
 @limiter.limit(config.auth_rate_limit)
 def reset_by_link():
-    """{token, password}: set a new password with a link of the owner. Every session ends, and
-    the seller signs in as usual, which is also where a blocked account is told so."""
+    """{token, password}: set a new password with a link of the owner or from an email. Every
+    session ends, and the seller signs in as usual, which is also where a blocked account is
+    told so."""
     data = _json_dict()
     password = data.get("password")
     if not isinstance(password, str) or len(password) < 8:
@@ -1870,6 +1899,7 @@ def reset_by_link():
         return _link_gone()
     metrics_store.write_audit(account["id"], AUDIT_PASSWORD_CHANGE, _client_ip(),
                               detail=access.BY_LINK)
+    _password_changed(account)
     return jsonify({"ok": True})
 
 
@@ -1951,10 +1981,11 @@ def reset_password():
     if not account:
         return jsonify({"error": "无法重置该账户，请确认信息后重试"}), 404
 
-    CUSTOMERS.set_password(account["id"], new_password)
+    CUSTOMERS.set_password(account["id"], new_password, within=access.end_password_links)
     CUSTOMERS.rotate_session_token(account["id"])   # invalidate all existing sessions
     metrics_store.write_audit(account["id"], AUDIT_PASSWORD_CHANGE, _client_ip(),
                               detail="password reset via SMS code")
+    _password_changed(account)
     return jsonify({"ok": True})
 
 
@@ -4302,10 +4333,11 @@ def account_password():
         return jsonify({"error": "新密码至少 8 位。"}), 400
     if not isinstance(password, str) or not CUSTOMERS.verify_login(customer["email"], password):
         return jsonify({"error": "现在的密码不对，没有修改。", "code": "wrong_password"}), 403
-    CUSTOMERS.set_password(customer["id"], new, sign_out=True)
+    CUSTOMERS.set_password(customer["id"], new, sign_out=True, within=access.end_password_links)
     _login_session(customer)
     metrics_store.write_audit(customer["id"], AUDIT_PASSWORD_CHANGE, _client_ip(),
                               detail=access.IN_SETTINGS)
+    _password_changed(customer)
     return jsonify({"ok": True})
 
 
@@ -4361,9 +4393,10 @@ def owner_usage():
 
 
 # Who may come in (access.py). Each change answers with the whole list and is written to the audit
-# log. A link stands in one answer, for the owner to copy, and nowhere else.
+# log. A link stands in one answer, for the owner to copy, or in one mail, and nowhere else.
 def _owner_does(act):
-    """Let the owner do one thing: `act(owner)` returns what the answer holds beside the list."""
+    """Let the owner do one thing: `act(owner)` returns what the answer holds beside the list and
+    the state of the mail."""
     owner = _current_customer()
 
     def build():
@@ -4371,7 +4404,7 @@ def _owner_does(act):
             more = act(owner) or {}
         except access.Refused as e:
             return jsonify({"error": str(e)}), e.status
-        answer = jsonify({**access.overview(owner["id"]), **more})
+        answer = jsonify({**access.overview(owner["id"]), "mail": account_mail.standing(), **more})
         answer.headers["Cache-Control"] = "no-store"
         return answer
     return _for_owner(build)
@@ -4407,11 +4440,32 @@ def owner_history():
 
 @app.route("/api/owner/invitations", methods=["POST"])
 def owner_invite():
-    """{email}: a one-time link to join. For an address with an open invitation, a new one."""
+    """{email, by_email}: a one-time link to join. For an address with an open invitation, a new
+    one. With `by_email` the app sends it, and the answer holds the link only when that failed: a
+    link that nobody else has seen proves that the address belongs to whoever uses it."""
     def act(owner):
-        made = access.invite(_json_dict().get("email"))
+        data = _json_dict()
+        by_email = data.get("by_email") is True
+        if by_email and not account_mail.on():
+            raise access.Refused(account_mail.NOT_SET_UP, 409)
+        made = access.invite(data.get("email"))
         access.record(owner, "invite", f"link:{made['id']}", _client_ip())
+        if by_email:
+            made["mail"] = account_mail.invitation(made)
+            if made["mail"]["sent"]:
+                del made["link"]
         return {"made": {**made, "kind": LINK_INVITE}}
+    return _owner_does(act)
+
+
+@app.route("/api/owner/mail/test", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def owner_mail_test():
+    """Send a test email to the owner's own address."""
+    def act(owner):
+        if not account_mail.on():
+            raise access.Refused(account_mail.NOT_SET_UP, 409)
+        return {"tested": account_mail.test(owner)}
     return _owner_does(act)
 
 

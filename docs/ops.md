@@ -128,19 +128,23 @@ there needs a file or a restart. Before you invite others, set in `.env`:
 
 What the owner can do:
 
-- **Invite**: type an email address, copy the link, send it to the seller yourself (the app sends
-  nothing). It works once, for 7 days (`INVITE_DAYS`). **New link** replaces it, **Withdraw** ends it.
+- **Invite**: type an email address, then either have the app send the invitation (once email is set up,
+  see below) or make a link and send it to the seller yourself. It works once, for 7 days
+  (`INVITE_DAYS`). **New link** replaces it, **Withdraw** ends it.
   The seller sets a name and a password; the address is that of the invitation. No SMS code is asked
   for, even with `PHONE_VERIFICATION=1`.
-- **Reset link**: for a seller who forgot the password. It works once, for 24 hours
+- **Reset link**: for a seller who forgot the password and gets no email. It works once, for 24 hours
   (`RESET_LINK_HOURS`), and signs the account out everywhere.
 - **Block**: the seller is signed out at once and cannot sign in, scheduled work stops, and work that is
   running ends without sending anything. All data stays. **Unblock** brings everything back. What fell
   due in between is not made up for.
-- **History**: sign-ins, password changes and what the owner did, from the audit log (§8.2).
+- **History**: sign-ins, password changes, password links asked for by email, and what the owner did,
+  from the audit log (§8.2) and the links themselves.
 
-A link is shown once. Whoever has it can use it, so send it only to the person it is for, and make a
-new one if it went astray. The server keeps a hash of it and never the link itself.
+A link you copy is shown once. Whoever has it can use it, so send it only to the person it is for, and make a
+new one if it went astray. The server keeps a hash of it and never the link itself. A link that was
+sent by email is not shown to you at all. So when it is used, the address belongs to that seller, and the
+account says **address confirmed**. A copied link proves nothing about the address.
 
 `SIGNUP_ALLOWED_EMAILS` (commas or spaces, case-insensitive) still works: those addresses can sign up
 on the site without a link. Edit `.env`, then `docker compose up -d` to apply.
@@ -151,6 +155,7 @@ on the site without a link. Edit `.env`, then `docker compose up -d` to apply.
   ```
   It asks for the new password twice (at least 8 characters), logs the account out of
   every browser and writes an audit-log row. A seller who still knows the password changes it in 设置.
+  With email set up, 忘记密码 on the sign-in page works for you too.
 - **How every account uses the app** is on the owner page too. `USAGE_RECORDS=0` records
   nothing; `USAGE_KEEP_DAYS` (365) is how long records stay. Details: `docs/usage-records.md`.
 - **Deleting an account** is done by its user in 设置 → 我的数据, with the password. It removes the
@@ -158,6 +163,64 @@ on the site without a link. Edit `.env`, then `docker compose up -d` to apply.
   restoring one brings the account back: delete it again.
 - Optional SMS verification for sign-up and reset: `PHONE_VERIFICATION=1` plus the
   `ALIYUN_SMS_*` keys (see `.env.example`). Without a provider, codes go to the log only.
+
+### Email
+
+Without a mail service the app sends nothing, and everything above works with copied links. With one:
+
+- **A forgotten password**: the seller clicks 忘记密码 on the sign-in page, types the address and gets a
+  link that works once, for 30 minutes (`RESET_MAIL_MINUTES`). The page says the same whether or not
+  the address has an account. A blocked account gets no mail.
+- **Invitations** can be sent from the owner page.
+- **After every new password** the account gets a short note, without a link.
+- The weekly reports and 今日晨报 that sellers switch on use the same mail service.
+
+Anybody can type an address on the sign-in page. So one address gets at most 5 password links in 24
+hours (`RESET_MAILS_PER_ADDRESS`) and the whole site sends at most 50 (`RESET_MAILS_PER_DAY`). When a limit is
+reached, the owner page says so and the visitor is not told. Invitations, notes and reports do not
+count, so stay well below what your mail service allows.
+
+**Setting it up.** Any mail service with SMTP works. You need a domain of your own. The steps for
+Alibaba's (邮件推送, "Direct Mail"), whose free allowance was 2,000 emails in all and 200 a day on
+2026-12-28. **Nobody has tried these steps with this app yet**; they were read on Alibaba's help pages:
+
+1. In Alibaba's console open 邮件推送 and add a sending domain (新建域名). A part of your domain
+   just for mail, such as `mail.your-domain.com`, keeps it apart from your other mail.
+2. The console shows a few DNS records (ownership, SPF, DKIM, DMARC, MX). Copy each one to where your
+   domain is managed, wait, and press the check in the console until all are green
+   ([Alibaba's page](https://help.aliyun.com/document_detail/29426.html)).
+3. Make a sender address (新建发信地址), such as `no-reply@mail.your-domain.com`, of the type 触发邮件,
+   and set its SMTP password (设置 SMTP 密码). Alibaba asks you to wait 10 minutes before the first
+   mail ([Alibaba's page](https://help.aliyun.com/document_detail/29427.html)).
+4. Put these lines into `.env`, with your own address and password. `SMTP_USER` and `SMTP_FROM` are the
+   same sender address:
+   ```ini
+   APP_BASE_URL=https://app.your-domain.com
+   SMTP_HOST=smtpdm.aliyun.com
+   SMTP_PORT=465
+   SMTP_SSL=1
+   SMTP_USER=no-reply@mail.your-domain.com
+   SMTP_PASS=the-smtp-password
+   SMTP_FROM=no-reply@mail.your-domain.com
+   ```
+   The host is that of the Hangzhou region; [others have their own](https://help.aliyun.com/zh/direct-mail/smtp-endpoints).
+   Port 25 is closed on Alibaba's servers.
+5. Restart: `docker compose up -d`, or stop and start `python app.py`.
+6. Open `/owner`, press **Send a test email** and check that it arrives, also in the spam folder. When it
+   fails, the page says which setting to look at.
+
+Good to know:
+
+- Without `APP_BASE_URL` the links in the mails open on the server only. On a server
+  (`APP_ENV=production`) 忘记密码 by email then stays off, and the owner page says why.
+- If your mail service offers to count opens or clicks, leave that off. It may put its own address in
+  front of the link and so get to see it.
+- Alibaba refuses texts that mention WeChat, QQ, QR codes, groups or file sharing, so the mails avoid
+  them. Keep such words out of `PRODUCT_NAME`, which stands in every mail. Its rules also ask for an
+  unsubscribe link. They do not say whether this includes password mails, and ours have none.
+- "Sent" means that the mail service took the mail. Whether it arrived, only its console can say.
+- What was not sent in the last 7 days is listed on the owner page, without the address. For a password
+  link, the history of the accounts shows whose address it was for.
 
 ---
 

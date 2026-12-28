@@ -63,12 +63,15 @@ export const ownerCsvURL = (table, days) => `/api/owner/usage/csv?table=${table}
 // ---- who may sign in: the one-time links of the owner, and what the owner does on /owner ---------
 export const checkLink = (kind, token) => postJSON("/api/link", { kind, token });
 export const acceptInvite = (payload) => postJSON("/api/invite", payload);
+export const forgotPassword = (email) => postJSON("/api/forgot", { email });
 export const resetByLink = (token, password) => postJSON("/api/reset-link", { token, password });
 export const changePassword = (password, new_password) =>
   postJSON("/api/account/password", { password, new_password });
 export const getOwnerAccounts = () => getJSON("/api/owner/accounts");
 export const getOwnerHistory = (id) => getJSON(`/api/owner/history?account=${encodeURIComponent(id)}`);
-export const inviteSeller = (email) => postJSON("/api/owner/invitations", { email });
+export const inviteSeller = (email, byEmail = false) =>
+  postJSON("/api/owner/invitations", { email, by_email: byEmail });
+export const sendTestMail = () => postJSON("/api/owner/mail/test");
 export const withdrawInvite = (id) => delJSON(`/api/owner/invitations/${id}`);
 export const makeResetLink = (id) => postJSON(`/api/owner/accounts/${encodeURIComponent(id)}/reset-link`);
 export const setBlocked = (id, blocked) =>

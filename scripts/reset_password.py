@@ -5,7 +5,8 @@ reset_password.py — set a new password for an account, on the server.
 For a self-hosted install without SMS (the default), this is how a forgotten
 password is reset: run it on the machine that holds the database. It asks for the
 new password twice (at least 8 characters), stores only its bcrypt hash, logs the
-account out of every browser, and writes an audit-log row.
+account out of every browser, writes an audit-log row and, when email is set up,
+tells the account by email.
 
 Usage:
     python scripts/reset_password.py you@example.com
@@ -36,7 +37,7 @@ def main(argv=None, prompt=getpass.getpass):
     args = parser.parse_args(argv)
 
     config.load_env()  # honour DATABASE_URL / COMPANY_BRAIN_DB from .env
-    from agent_team import db, metrics_store
+    from agent_team import access, account_mail, db, metrics_store
     from agent_team.customers import CustomerStore
     from agent_team.models import AUDIT_PASSWORD_CHANGE
 
@@ -56,12 +57,16 @@ def main(argv=None, prompt=getpass.getpass):
         print("The two entries do not match; nothing was changed.", file=sys.stderr)
         return 1
 
-    store.set_password(account["id"], password)
+    store.set_password(account["id"], password, within=access.end_password_links)
     store.rotate_session_token(account["id"])   # log out every existing session
     metrics_store.write_audit(account["id"], AUDIT_PASSWORD_CHANGE,
                               detail="password reset with scripts/reset_password.py")
     print(f"Password changed for {account['email']}. "
           f"Every browser signed in to this account has been logged out.")
+    if account_mail.on():
+        done = account_mail.password_changed(account)
+        print("The account was told by email." if done["sent"]
+              else f"The account was not told by email. {done['why']}")
     return 0
 
 

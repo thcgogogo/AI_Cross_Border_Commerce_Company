@@ -23,6 +23,7 @@ import smtplib
 import ssl
 import urllib.request
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 from urllib.parse import urlparse
 
 from . import config, crypto, fusion_tools, metrics_store, pdf_report
@@ -89,6 +90,10 @@ def send_email(to_addr, subject, body_text, attachment_path=None,
     msg["From"] = settings["from_addr"]
     msg["To"] = to_addr
     msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    # Without a domain, Python would put the name of this computer into the mail.
+    msg["Message-ID"] = make_msgid(
+        domain=parseaddr(settings["from_addr"])[1].rpartition("@")[2] or "localhost")
     msg.set_content(body_text)
     if attachment_path and os.path.isfile(attachment_path):
         try:

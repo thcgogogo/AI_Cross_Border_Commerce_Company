@@ -79,7 +79,8 @@ Open **http://localhost:8000**. Press **Control+C** in the Terminal to stop.
 
 **First use:** click **开始使用** on the front page. The first account on an install is the
 owner; after that sign-up is closed, and you let others in with a one-time link from the owner page
-(**全部页面 → Owner page**, in English). Forgot your own password? Run
+(**全部页面 → Owner page**, in English), or by email once you set that up
+([docs/ops.md](docs/ops.md), "Email"). Forgot your own password? Run
 `python scripts/reset_password.py you@example.com`. The
 app opens on **聊天**; drop in a report, or click a ready-made question. For the weekly report, open
 **全部页面 → 经营报告**: the **新手引导** wizard opens there the first time:
@@ -119,7 +120,7 @@ Everything is optional except one model key. The full list with comments is in
 | `SIGNUP_ALLOWED_EMAILS` | Who may sign up without an invitation link |
 | `OWNER_EMAIL`, `SITE_CONTACT` | Who may open the owner page (default: the first account), and whom sellers can ask about their data |
 | `USAGE_RECORDS=0`, `USAGE_KEEP_DAYS` | Record nothing about how the app is used, or keep it for another time than 365 days |
-| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, … | Email delivery of scheduled reports |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, … | Email: password links, invitations and scheduled reports |
 | `MI_ENABLED=1`, `MI_SEARCH_API_KEY` | Turn on the daily 市场情报 report (博查 web search) |
 | `PICKUP_DIR` | Where 自动收取文件 (on the 设置 page) looks for your exports (default: `data/pickup`) |
 | `FERNET_KEYS` | Encrypt uploads, PDFs and Fusion chats at rest |
@@ -254,7 +255,7 @@ your local `data/`.
 | 聊天 says 免费额度用完了 | Alibaba's free allowance for that model is used up and "stop when it is used up" is on. Turn that switch off for the model in Alibaba's console (the message links to it), or set `CHAT_MODEL` to another Qwen model. |
 | MiniMax `402 insufficient_balance` | Mainland API billing requires **实名认证** (real-name verification) on the MiniMax console — not just a top-up. |
 | Sign-up says it is closed | The owner account already exists. The owner makes an invitation link on `/owner`. |
-| Forgot a password | The owner makes a reset link on `/owner`. The owner's own, on the server: `python scripts/reset_password.py you@example.com` |
+| Forgot a password | 忘记密码 on the sign-in page sends a link when email is set up. Otherwise the owner makes a reset link on `/owner`. The owner's own, on the server: `python scripts/reset_password.py you@example.com` |
 | An invitation opens nothing on another computer | It starts with `127.0.0.1` or `localhost`. Set `APP_BASE_URL` in `.env` to the address of your site, restart, and make a new link. |
 | Fusion says no model is available | No model key is set: add one to `.env`, then click 重新检测. |
 | Port 8000 busy | `PORT=8001 python app.py` |
@@ -262,7 +263,7 @@ your local `data/`.
 | 商品视频 says ffmpeg is missing | It is a free video tool: `brew install ffmpeg` on a Mac, `apt-get install ffmpeg` on Linux; the Docker image has it. Then restart the app. |
 | Scheduled job didn't fire | The app (or the scheduler container) must be running; check cron validity and that the timezone is Asia/Shanghai. |
 | Chinese PDF shows □□□ | Restore the bundled `assets/fonts/NotoSansSC-Regular.ttf`. |
-| Email not sending | Set the `SMTP_*` vars in `.env`; unset SMTP is skipped on purpose. |
+| Email not sending | Open `/owner` and press **Send a test email**: it says which `SMTP_*` line in `.env` to look at. Without `SMTP_HOST` nothing is sent, on purpose. |
 
 ## Project layout
 

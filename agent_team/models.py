@@ -1485,24 +1485,24 @@ class SalesTotal(Base):
 # ===========================================================================
 LINK_INVITE = "invite"             # its address may create an account
 LINK_RESET = "reset"               # its account may set a new password
+LINK_FORGOT = "forgot"             # the same, asked for on the sign-in page and sent by email
 
 
 class AccountLink(Base):
-    """A one-time link the owner of the site hands out. Its secret is shown once and only the
-    SHA-256 hash is kept. A link works while it is unused, not withdrawn, in time, and the newest
-    of its kind for its address."""
+    """A one-time link to join or to set a new password. Its secret is shown or mailed once and
+    only the SHA-256 hash is kept. Which links work: access._works."""
     __tablename__ = "account_links"
 
     id = Column(Integer, primary_key=True)
-    kind = Column(String(16), nullable=False)           # LINK_INVITE | LINK_RESET
+    kind = Column(String(16), nullable=False)           # LINK_INVITE | LINK_RESET | LINK_FORGOT
     email = Column(String(320), nullable=False, index=True)         # in lower case
     account_id = Column(String(32), nullable=True, index=True)      # of an invitation: once used
     token_hash = Column(String(64), nullable=False, unique=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     expires_at = Column(DateTime, nullable=False)
     used_at = Column(DateTime, nullable=True)
-    cancelled_at = Column(DateTime, nullable=True)      # withdrawn by the owner
-    mailed_at = Column(DateTime, nullable=True)         # for step 2: the app sent it by email
+    cancelled_at = Column(DateTime, nullable=True)      # withdrawn, or the password changed
+    mailed_at = Column(DateTime, nullable=True)         # the mail server took it from the app
 
 
 class SupportMessage(Base):
