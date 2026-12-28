@@ -17,10 +17,15 @@ swap one for the other with no other changes. The router just looks at
 It also exposes `gateway_chat()` — the same dispatch, but taking a raw
 OpenAI-style `messages` list — which powers Fusion in app.py.
 
-SECURITY: provider keys come from environment variables (put them in .env), or from
-the account a call is made for (`own_keys`; model_keys.py stores those). This module
-never writes one to disk, never logs one and never returns one to a browser. A model
-whose key is absent fails with a clear "add KEY to .env" message instead of silently
+WHO PAYS: provider keys come from environment variables (put them in .env), or from
+the account a call is made for (`own_keys`; model_keys.py stores those). When every
+seller's own key pays (config.sellers_pay), the ones in .env work only inside `paid_by`
+with the owner's account: `server_key` is the one door to them, and a call that does not
+say for whom it runs is refused. For a seller, `payable` puts one of the models of
+model_keys.yaml in the place of a model that the seller's key cannot pay for.
+
+SECURITY: this module never writes a key to disk, never logs one and never returns one
+to a browser. A model whose key is absent fails with a clear message instead of silently
 doing nothing.
 """
 
@@ -33,11 +38,16 @@ from contextvars import ContextVar
 
 from . import config
 from .llm import (LLMClient, LLMError, WEB_SEARCH_TOOL, _serialize_blocks,  # noqa: F401
-                  _text_of, _count_tokens)
+                  _text_of, _count_tokens, clean_key)
 
 
 class ProviderKeyMissing(LLMError):
-    """Raised when a model's provider key is not present in the environment."""
+    """Raised when there is no key that may pay for a model."""
+
+
+class KeyRefused(LLMError):
+    """The seller's own key could not pay: there is none, or its provider refused it. The message
+    is Chinese, for the seller."""
 
 
 _REQUEST_DEADLINE = ContextVar("fusion_request_deadline", default=None)
@@ -70,6 +80,116 @@ def own_keys(keys):
 def own_providers():
     """The providers the current account has its own key for."""
     return set(_OWN_KEYS.get() or {})
+
+
+# ---------------------------------------------------------------------------
+# Who pays
+# ---------------------------------------------------------------------------
+NOBODY = "这次调用没有说明是为哪个账号做的，所以没有执行。"
+NO_KEY = "这项工作要用 AI，费用由你自己的阿里云（千问）密钥付。请先在「设置」页面填写密钥。"
+
+
+class Payer:
+    """Who pays for the model calls of one piece of work, and what became of them."""
+
+    def __init__(self, keys=None, *, server=False, missing=""):
+        self.keys = dict(keys or {})    # {provider id: (key, base URL)}, the account's own
+        self.server = server            # whether the server's keys may pay too: the owner's work
+        self.missing = missing          # why no model can work for this account, in Chinese
+        self.refused = ""               # why the provider refused the account's key, in Chinese
+        self.answered = False           # whether a model answered on that key
+
+
+_PAYER = ContextVar("model_payer", default=None)
+_SMALL_JOB = ContextVar("small_model_job", default=False)
+
+
+@contextmanager
+def paid_by(payer):
+    """Inside, model calls are for this payer (model_keys.payer makes one). A background thread
+    starts without it: open it again there."""
+    token = _PAYER.set(payer)
+    try:
+        with own_keys(payer.keys):
+            yield payer
+    finally:
+        _PAYER.reset(token)
+
+
+def current_payer():
+    return _PAYER.get()
+
+
+def server_pays():
+    """Whether the keys of the server may pay for a call made here and now."""
+    payer = _PAYER.get()
+    return not config.sellers_pay() or bool(payer and payer.server)
+
+
+def why_no_model():
+    """Why no model can work here, in the seller's words, or "" when one can."""
+    if server_pays():
+        return ""
+    payer = _PAYER.get()
+    return payer.missing if payer else NOBODY
+
+
+@contextmanager
+def small_job():
+    """Inside, a seller's calls go to the small model: reading figures out, checking numbers."""
+    token = _SMALL_JOB.set(True)
+    try:
+        yield
+    finally:
+        _SMALL_JOB.reset(token)
+
+
+def _rules(pid):
+    """What model_keys.yaml says about a provider."""
+    from . import acq_costs                     # not above: the database modules come with it
+    return acq_costs.load_yaml("model_keys")["providers"].get(pid, {})
+
+
+def payable(model_id, web_search=False):
+    """The model that does the work of `model_id` here. Itself where the server pays or the
+    account has a key for it; else the one of the account's provider for this kind of work."""
+    pid = config.provider_for(model_id)
+    if server_pays() or pid == "ollama" or pid in own_providers():
+        return model_id
+    kind = "search" if web_search else "small" if _SMALL_JOB.get() else "write"
+    return next((models[kind] for models in (_rules(p).get("models") for p in sorted(own_providers()))
+                 if models), model_id)
+
+
+def refusal(model_id, text):
+    """The entry of model_keys.yaml for a provider's error, or None when it is unknown."""
+    return next((one for one in _rules(config.provider_for(model_id)).get("refusals", ())
+                 if any(says.casefold() in text.casefold() for says in one["says"])), None)
+
+
+@contextmanager
+def _on_sellers_key(model_id):
+    """Around one call. Where a seller's own key pays, an error leaves in the seller's words and
+    without the key, and the payer learns whether the key worked."""
+    payer = _PAYER.get()
+    if server_pays():
+        yield
+        return
+    try:
+        yield
+    except ProviderKeyMissing as e:
+        raise KeyRefused(str(e)) from None
+    except Exception as e:  # noqa: BLE001 — every provider fails in its own way
+        why, said = refusal(model_id, str(e)), hide_keys(str(e))
+        if not why and isinstance(e, LLMError) and said == str(e):
+            raise
+        if not why:
+            raise LLMError(said) from None
+        if payer and not why.get("passes"):
+            payer.refused = why["tell"]
+        raise KeyRefused(why["tell"]) from None
+    if payer:
+        payer.answered = True
 
 
 def _request_options():
@@ -105,19 +225,21 @@ def _strip_reasoning(text):
     return _THINK_RE.sub("", text, count=1).strip()
 
 
-def server_key(pid):
-    """A provider's API key from the environment, cleaned — or None if absent.
-
-    Strips the whitespace/quotes a key often picks up when pasted into .env."""
+def _env_key(pid):
     env = config.PROVIDERS.get(pid, {}).get("env_key")
-    raw = os.environ.get(env, "") if env else ""
-    return (raw or "").strip().strip('"').strip("'").strip() or None
+    return clean_key(os.environ.get(env)) if env else None
+
+
+def server_key(pid):
+    """A provider's API key from .env, or None when there is none or it may not pay here. Every
+    use of a key of the server goes through this function."""
+    return _env_key(pid) if server_pays() else None
 
 
 def hide_keys(text):
     """`text` without any key a call could have used: a provider's error can quote one."""
     keys = [own[0] for own in (_OWN_KEYS.get() or {}).values()]
-    for key in keys + [server_key(pid) for pid in config.PROVIDERS]:
+    for key in keys + [_env_key(pid) for pid in config.PROVIDERS]:
         if key and len(key) >= 8:
             text = text.replace(key, "[已隐藏]")
     return text
@@ -129,7 +251,8 @@ def _base_url(pid):
 
 
 def provider_key(model_id):
-    """The key a call to this model uses: the account's own (`own_keys`), else the server's.
+    """The key a call to this model uses: the account's own (`own_keys`), else the server's
+    where it may pay.
 
     We return None (not "") so callers can do a simple truthiness check."""
     pid = config.provider_for(model_id)
@@ -149,6 +272,8 @@ def model_available(model_id):
 
 
 def _missing_key_message(model_id):
+    if not server_pays():
+        return why_no_model() or NO_KEY
     pid, p = _provider_cfg(model_id)
     label = p.get("label", pid)
     env = p.get("env_key", "the provider key")
@@ -167,6 +292,16 @@ def _qwen_options(model_id, web_search):
     if model_id in config.MODELS_TOLD_NOT_TO_THINK:
         body["enable_thinking"] = False
     return {"extra_body": body} if body else {}
+
+
+def _patience(max_retries):
+    """How long to wait for an answer, and how often to ask again. A call that is given up is
+    still charged for what was written by then, so a seller's waits longer and is repeated once.
+    Alibaba itself gives a call at least 300 seconds:
+    https://help.aliyun.com/zh/model-studio/stream (read on 2026-12-29)"""
+    if server_pays():
+        return {"timeout": 120.0, "max_retries": max_retries}
+    return {"timeout": 300.0, "max_retries": min(max_retries, 1)}
 
 
 def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False):
@@ -193,7 +328,7 @@ def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False
     client = openai.OpenAI(
         api_key=key,
         base_url=_base_url(pid),
-        **(_request_options() or {"timeout": 120.0, "max_retries": max_retries}),
+        **(_request_options() or _patience(max_retries)),
     )
     kwargs = {"model": model_id, "messages": messages, "max_tokens": max_tokens,
               **_qwen_options(model_id, web_search)}
@@ -375,8 +510,7 @@ def _openai_chat_with_tools(model_id, messages, tool_specs, executor, max_tokens
     if not key:
         raise ProviderKeyMissing(_missing_key_message(model_id))
     import openai
-    client = openai.OpenAI(api_key=key, base_url=_base_url(pid),
-                           timeout=120.0, max_retries=max_retries)
+    client = openai.OpenAI(api_key=key, base_url=_base_url(pid), **_patience(max_retries))
     tools = _anthropic_to_openai_tools(tool_specs)
     extra = _qwen_options(model_id, web_search)
     msgs, texts, in_tok, out_tok = list(messages), [], 0, 0
@@ -515,7 +649,10 @@ class ModelRouter:
         """The native Anthropic LLMClient, built on first use and reused thereafter.
 
         Raises LLMError (no ANTHROPIC_API_KEY) only if something actually routes to
-        an Anthropic model without a key — never just from constructing the router."""
+        an Anthropic model without a key — never just from constructing the router.
+        The client keeps the key it was built with, so it is asked each time who pays."""
+        if not server_pays():
+            raise KeyRefused(_missing_key_message(config.SONNET))
         if self._anthropic_obj is None:
             self._anthropic_obj = LLMClient(
                 api_key=self._api_key, cost_listener=self.cost_listener)
@@ -524,6 +661,7 @@ class ModelRouter:
     # -- mirror LLMClient.complete -----------------------------------------
     def complete(self, system_prompt, user_content, model=config.OPUS, effort="high",
                  max_tokens=8000, max_retries=3, web_search=False):
+        model = payable(model, web_search)
         if config.provider_for(model) == "anthropic":
             anthropic_client = self._anthropic_client()
             text = anthropic_client.complete(
@@ -542,8 +680,9 @@ class ModelRouter:
         # (Kimi/DeepSeek/…) have NO search switch here and silently ignore the flag —
         # config.effective_model() is the safety net that keeps requires_web_search agents
         # on a search-capable model (Qwen/Anthropic) so they never land here blind.
-        result = _openai_chat(model, messages, max_tokens, max_retries=max_retries,
-                              web_search=web_search)
+        with _on_sellers_key(model):
+            result = _openai_chat(model, messages, max_tokens, max_retries=max_retries,
+                                  web_search=web_search)
         inp, out = result["input_tokens"], result["output_tokens"]
         if self.cost_listener:
             self.cost_listener(model, inp, out)
@@ -554,6 +693,7 @@ class ModelRouter:
                             model=config.OPUS, effort="high", max_tokens=12000,
                             max_retries=3, max_iterations=12,
                             web_search=False):
+        model = payable(model, web_search)
         if config.provider_for(model) == "anthropic":
             anthropic_client = self._anthropic_client()
             text = anthropic_client.complete_with_tools(
@@ -570,9 +710,10 @@ class ModelRouter:
         self.last_stop_reason = None
         messages = [{"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_content}]
-        result = _openai_chat_with_tools(model, messages, tool_specs, tool_executor,
-                                         max_tokens, max_retries=max_retries, web_search=web_search,
-                                         max_iterations=max_iterations)
+        with _on_sellers_key(model):
+            result = _openai_chat_with_tools(
+                model, messages, tool_specs, tool_executor, max_tokens, max_retries=max_retries,
+                web_search=web_search, max_iterations=max_iterations)
         inp, out = result["input_tokens"], result["output_tokens"]
         if self.cost_listener:
             self.cost_listener(model, inp, out)

@@ -150,8 +150,8 @@ from agent_team.cash_position_orchestrator import (CashPositionOrchestrator,
                                                    assemble_cash_inputs)
 from agent_team.market_intel_orchestrator import MarketIntelOrchestrator
 from agent_team.orchestrator import Orchestrator
-from agent_team.providers import ModelRouter, own_keys
-from agent_team.workflow_fusion import workflow_enabled, workflow_router
+from agent_team.providers import ModelRouter
+from agent_team.workflow_fusion import workflow_enabled
 from agent_team.settlement_orchestrator import SettlementOrchestrator
 from agent_team.scheduler import ReportScheduler
 
@@ -361,6 +361,41 @@ def _request_log(response):
         }, ensure_ascii=False))
     response.headers["X-Request-Id"] = getattr(g, "request_id", "") or ""
     return response
+
+
+# Where every seller's own key pays (config.sellers_pay), the chat with several models at once is
+# for the owner of the site alone: one question there asks up to five providers on the server's keys.
+_COUNCIL_PATHS = ("/fusion", "/api/fusion/")
+
+
+@app.before_request
+def _council_for_the_owner():
+    """Refuse a seller the page and all its routes, and let the server's keys pay for the owner's
+    questions, which are answered inside the request."""
+    rule = request.url_rule.rule if request.url_rule else ""
+    if not rule.startswith(_COUNCIL_PATHS) or not config.sellers_pay():
+        return None
+    customer = _current_customer()
+    if _is_owner(customer):
+        g.paid_by = model_keys.account(_brain_company()[1])
+        g.paid_by.__enter__()
+        return None
+    if not rule.startswith("/api/"):
+        return _public_page("Fusion 只对站点所有者开放", "<h1>Fusion 只对站点所有者开放</h1>"
+                            "<p>Fusion 一次会问好几家服务商的模型，用的是站点自己的密钥。"
+                            "店铺的问题可以在「聊天」里问。</p>"
+                            '<p><a class="run-btn" href="/chat">去聊天</a></p>', status=403)
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    return jsonify({"error": "Fusion 只对站点所有者开放。", "code": "owner_only"}), 403
+
+
+@app.teardown_request
+def _council_done(_error):
+    """The thread goes on to the next request, of somebody else."""
+    opened = g.pop("paid_by", None)
+    if opened:
+        opened.__exit__(None, None, None)
 
 
 # 使用记录 — what a request was, when it is on the list in usage.yaml (docs/usage-records.md).
@@ -724,6 +759,8 @@ def meta():
         "phone_verification": config.phone_verification_required(),
         # Whether 忘记密码 sends a link by email; without it the owner makes one (/owner).
         "password_by_email": account_mail.resets(),
+        # Whether every account may open /fusion, or the owner alone.
+        "fusion": not config.sellers_pay(),
         # Where 问题反馈 links point (ISSUES_URL, default: the project's GitHub Issues).
         "issues_url": config.issues_url(),
         # 使用记录: which notice the sign-up form has to show, None when nothing is recorded.
@@ -755,6 +792,9 @@ def run():
     customer = _current_customer()
     if not customer:
         return jsonify({"error": "请先登录后再生成报告。"}), 401
+    refused = _needs_key(_brain_company()[1])
+    if refused:
+        return refused
 
     goal = (request.form.get("goal") or "").strip()
     if not goal:
@@ -874,27 +914,33 @@ def _resolve_industry(override, company_id):
     return ""
 
 
-def _run_team(memory, company_id=None, run_id=None, industry_key=None):
+def _run_for(company_id, memory, build):
+    """Run one piece of work in the background for an account, whose key pays for its model calls
+    (model_keys.payer). Whatever fails, even while the team is built, is shown on the page.
+    Returns the payer, which knows whether the key worked."""
+    who = None
     try:
-        Orchestrator(memory, company_id=company_id, run_id=run_id,
-                     industry_key=industry_key).run()
+        with model_keys.account(company_id) as who:
+            build().run()
     except Exception as e:
-        # Make sure any failure (even while building the team) is visible to the UI.
         if memory.snapshot().get("status") != "error":
             memory.set_error(f"{type(e).__name__}: {e}")
+    return who
+
+
+def _run_team(memory, company_id=None, run_id=None, industry_key=None):
+    """Background target for the report team."""
+    return _run_for(company_id, memory, lambda: Orchestrator(
+        memory, company_id=company_id, run_id=run_id, industry_key=industry_key))
 
 
 def _run_recon(memory, files_by_role, platform_key=None, period_label=None,
                company_id=None, run_id=None, account_id=None):
     """Background target for a 对账 run — the settlement-reconciliation sibling of
     _run_team."""
-    try:
-        SettlementOrchestrator(
-            memory, files_by_role, platform_key=platform_key, period_label=period_label,
-            company_id=company_id, run_id=run_id, account_id=account_id).run()
-    except Exception as e:
-        if memory.snapshot().get("status") != "error":
-            memory.set_error(f"{type(e).__name__}: {e}")
+    return _run_for(company_id, memory, lambda: SettlementOrchestrator(
+        memory, files_by_role, platform_key=platform_key, period_label=period_label,
+        company_id=company_id, run_id=run_id, account_id=account_id))
 
 
 def _run_ar(memory, files_by_role, format_key=None, period_label=None,
@@ -902,14 +948,9 @@ def _run_ar(memory, files_by_role, format_key=None, period_label=None,
     """Background target for an 应收账款 run — the AR sibling of _run_recon. Produces
     the aging report (auto-deliverable) + 催收 drafts that are NEVER auto-sent (human
     approve-then-send only)."""
-    try:
-        AROrchestrator(
-            memory, files_by_role, format_key=format_key, period_label=period_label,
-            company_id=company_id, run_id=run_id, account_id=account_id,
-            saved_on=saved_on).run()
-    except Exception as e:
-        if memory.snapshot().get("status") != "error":
-            memory.set_error(f"{type(e).__name__}: {e}")
+    return _run_for(company_id, memory, lambda: AROrchestrator(
+        memory, files_by_role, format_key=format_key, period_label=period_label,
+        company_id=company_id, run_id=run_id, account_id=account_id, saved_on=saved_on))
 
 
 def _run_market_intel_for_company(memory, pool, watchlist, *, company_name=None,
@@ -918,13 +959,9 @@ def _run_market_intel_for_company(memory, pool, watchlist, *, company_name=None,
     """Background target for ONE 跨境市场情报日报 run (PHASE B). The expensive web search
     already happened ONCE in the shared collection; this only slices `pool` to this
     account + words the prose."""
-    try:
-        MarketIntelOrchestrator(
-            memory, pool, watchlist, company_name=company_name, period_label=period_label,
-            company_id=company_id, run_id=run_id, account_id=account_id).run()
-    except Exception as e:
-        if memory.snapshot().get("status") != "error":
-            memory.set_error(f"{type(e).__name__}: {e}")
+    return _run_for(company_id, memory, lambda: MarketIntelOrchestrator(
+        memory, pool, watchlist, company_name=company_name, period_label=period_label,
+        company_id=company_id, run_id=run_id, account_id=account_id))
 
 
 def _collect_market_intel_pool():
@@ -952,6 +989,24 @@ def _timed_customer(company_id):
     email = metrics_store.get_company_account_email(company_id)
     customer = CUSTOMERS.find_by_email(email) if email else None
     return None if _is_blocked(customer) else customer
+
+
+def _tell_key(company_id, name, who, channels, *, job_id=None, done=True):
+    """After timed work: when the seller's own key paid for none of it, or not for all, the seller
+    hears of it once, until a key works again; 聊天 and 设置 say so for as long. `done` is whether
+    there is a report at all."""
+    why = who and (who.missing or who.refused)
+    if not why:
+        return
+    what = f"「{name}」这次{'缺少 AI 写的部分' if done else '没有生成'}。"
+    try:
+        new = model_keys.start_notice(company_id, what, why)
+        if new:
+            delivery.deliver_key_notice(
+                company_id=company_id, notice_id=new, channels=channels, what=what, why=why,
+                recipient_email=metrics_store.get_company_account_email(company_id), job_id=job_id)
+    except Exception:  # noqa: BLE001 — the work itself is done
+        app.logger.exception("the notice about the key of company %s failed", company_id)
 
 
 def _run_market_intel_daily():
@@ -984,7 +1039,7 @@ def _run_market_intel_daily():
             run_id = None
         memory.set_company_id(company_id)
         memory.set_run_id(run_id)
-        _run_market_intel_for_company(
+        who = _run_market_intel_for_company(
             memory, pool, wl, company_name=company_name, period_label=period_label,
             company_id=company_id, run_id=run_id, account_id=customer_id)
         # Deliver the finished report on the customer's channels (best-effort).
@@ -993,20 +1048,27 @@ def _run_market_intel_daily():
                                   occurrence=f"market_intel:{period_label}")
         except Exception as e:
             memory.log("ceo", f"日报送达跳过（{e}）。", type="info")
+        _tell_key(company_id, "跨境市场情报日报", who, _market_intel_channels(company_id))
+
+
+def _market_intel_channels(company_id):
+    """The customer's 送达设置 (profile 'mi_delivery_channels', default email); 企业微信 is dropped
+    if no group webhook is configured (it would silently fail otherwise)."""
+    chosen = (metrics_store.get_profile(company_id) or {}).get("mi_delivery_channels")
+    return _working_channels(company_id, chosen)
+
+
+def _working_channels(company_id, chosen):
+    webhook = (metrics_store.get_branding(company_id) or {}).get("wechat_webhook")
+    return [c for c in (chosen or ["email"]) if c != "wechat" or webhook] or ["email"]
 
 
 def _deliver_market_intel(company_id, run_id, company_name, memory, *, occurrence=None):
     """Email / 企业微信 delivery of a finished 跨境市场情报日报, reusing delivery.deliver_report.
-    Channels come from the customer's 送达设置 (profile 'mi_delivery_channels', default email);
-    企业微信 is dropped if no group webhook is configured (it would silently fail otherwise)."""
+    Channels: _market_intel_channels."""
     if not (company_id and run_id):
         return
-    profile = metrics_store.get_profile(company_id) or {}
-    branding = metrics_store.get_branding(company_id) or {}
-    channels = list(profile.get("mi_delivery_channels") or ["email"])
-    if "wechat" in channels and not branding.get("wechat_webhook"):
-        channels = [c for c in channels if c != "wechat"]
-    channels = channels or ["email"]
+    channels = _market_intel_channels(company_id)
     email = metrics_store.get_company_account_email(company_id)
     snap = memory.snapshot()
     if snap.get("status", "done") != "done" or not snap.get("final_report"):
@@ -1026,13 +1088,9 @@ def _run_crossborder(memory, kind, files_by_role, period_label=None,
                      company_id=None, run_id=None, account_id=None):
     """Background target for a 跨境财务 evidence-engine run (三流合一 / 退税 / 发票审核 /
     无票免税). The engine computes each number. Optional Fusion review ranks exceptions."""
-    try:
-        crossborder_orchestrator.CrossBorderRunner(
-            memory, kind, files_by_role, period_label=period_label,
-            company_id=company_id, run_id=run_id, account_id=account_id).run()
-    except Exception as e:
-        if memory.snapshot().get("status") != "error":
-            memory.set_error(f"{type(e).__name__}: {e}")
+    return _run_for(company_id, memory, lambda: crossborder_orchestrator.CrossBorderRunner(
+        memory, kind, files_by_role, period_label=period_label,
+        company_id=company_id, run_id=run_id, account_id=account_id))
 
 
 def _run_cash_position(memory, *, period_label=None, company_id=None, run_id=None,
@@ -1040,28 +1098,23 @@ def _run_cash_position(memory, *, period_label=None, company_id=None, run_id=Non
     """Background target for a 现金位置/资金跑道 run — the cash-capstone sibling of _run_recon.
     The capstone CONSUMES the 跨境财务 hub READ-ONLY (it reads persisted 对账/退税 results, never
     re-reconciling)."""
-    try:
-        CashPositionOrchestrator(
-            memory, period_label=period_label,
-            company_id=company_id, run_id=run_id, account_id=account_id).run()
-    except Exception as e:
-        if memory.snapshot().get("status") != "error":
-            memory.set_error(f"{type(e).__name__}: {e}")
+    return _run_for(company_id, memory, lambda: CashPositionOrchestrator(
+        memory, period_label=period_label,
+        company_id=company_id, run_id=run_id, account_id=account_id))
+
+
+def _cash_channels(company_id):
+    """The channels of the cash settings' prefs (default email), like _market_intel_channels."""
+    prefs = (metrics_store.get_cash_settings(company_id) or {}).get("prefs") or {}
+    return _working_channels(company_id, prefs.get("delivery_channels"))
 
 
 def _deliver_cash_position(company_id, run_id, company_name, memory, *, occurrence=None):
     """Email / 企业微信 delivery of a finished 现金位置/资金跑道 report, reusing delivery.deliver_report.
-    Channels come from the cash settings' prefs (default email); 企业微信 is dropped if no group
-    webhook is configured (it would silently fail otherwise). Mirrors _deliver_market_intel."""
+    Channels: _cash_channels. Mirrors _deliver_market_intel."""
     if not (company_id and run_id):
         return
-    settings = metrics_store.get_cash_settings(company_id) or {}
-    prefs = settings.get("prefs") or {}
-    branding = metrics_store.get_branding(company_id) or {}
-    channels = list(prefs.get("delivery_channels") or ["email"])
-    if "wechat" in channels and not branding.get("wechat_webhook"):
-        channels = [c for c in channels if c != "wechat"]
-    channels = channels or ["email"]
+    channels = _cash_channels(company_id)
     email = metrics_store.get_company_account_email(company_id)
     snap = memory.snapshot()
     if snap.get("status", "done") != "done" or not snap.get("final_report"):
@@ -1111,13 +1164,14 @@ def _run_cash_position_cadence():
             run_id = None
         memory.set_company_id(company_id)
         memory.set_run_id(run_id)
-        _run_cash_position(memory, company_id=company_id, run_id=run_id,
-                           account_id=customer_id)
+        who = _run_cash_position(memory, company_id=company_id, run_id=run_id,
+                                 account_id=customer_id)
         try:
             _deliver_cash_position(company_id, run_id, company_name, memory,
                                    occurrence=f"cash:{today.isoformat()}")
         except Exception as e:
             memory.log("ceo", f"现金位置送达跳过（{e}）。", type="info")
+        _tell_key(company_id, "现金位置与资金跑道", who, _cash_channels(company_id))
 
 
 # ---------------------------------------------------------------------------
@@ -1284,9 +1338,10 @@ def _execute_scheduled_job(job, llm=None):
         try:
             with tempfile.TemporaryDirectory(prefix="commerce-fire-") as staging:
                 files_by_role = _snapshot_schedule_files(job, staging)
-                crossborder_orchestrator.CrossBorderRunner(
-                    memory, engine_kind, files_by_role, period_label=None,
-                    company_id=company_id, run_id=run_id, account_id=customer["id"]).run()
+                with model_keys.account(company_id):
+                    crossborder_orchestrator.CrossBorderRunner(
+                        memory, engine_kind, files_by_role, period_label=None,
+                        company_id=company_id, run_id=run_id, account_id=customer["id"]).run()
         except Exception as e:
             if memory.snapshot().get("status") != "error":
                 memory.set_error("%s: %s" % (type(e).__name__, e))
@@ -1319,6 +1374,15 @@ def _execute_scheduled_job(job, llm=None):
         result["status"] = status
         return result
 
+    # A weekly report is written by models. Without a key of the seller's own there is none this
+    # time; the job stays switched on, and the seller is told once.
+    who, named = model_keys.payer(company_id), (job.get("name_cn") or "经营周报")[:60]
+    if who.missing and llm is None:
+        _tell_key(company_id, named, who, channels, job_id=job_id, done=False)
+        metrics_store.mark_job_run(job_id, "skipped_no_key")
+        result["status"] = "skipped_no_key"
+        return result
+
     # Gather this fire's input files (latest upload batch, or the pinned list).
     files = _scheduled_job_source_files(job, company_id)
 
@@ -1349,8 +1413,9 @@ def _execute_scheduled_job(job, llm=None):
     industry_key = _resolve_industry(job.get("industry_override"), company_id)
 
     try:
-        Orchestrator(memory, llm=llm, company_id=company_id, run_id=run_id,
-                     industry_key=industry_key).run()
+        with model_keys.account(company_id, who):
+            Orchestrator(memory, llm=llm, company_id=company_id, run_id=run_id,
+                         industry_key=industry_key).run()
     except Exception as e:
         if memory.snapshot().get("status") != "error":
             memory.set_error("%s: %s" % (type(e).__name__, e))
@@ -1364,7 +1429,9 @@ def _execute_scheduled_job(job, llm=None):
         except Exception:
             status = RUN_FAILED
 
-    if not run_id or status != RUN_SUCCEEDED or memory.snapshot().get("status") != "done":
+    done = bool(run_id) and status == RUN_SUCCEEDED and memory.snapshot().get("status") == "done"
+    _tell_key(company_id, named, who, channels, job_id=job_id, done=done)
+    if not done:
         metrics_store.mark_job_run(job_id, RUN_FAILED)
         result["status"] = RUN_FAILED
         return result
@@ -1483,9 +1550,14 @@ _SECRETISH_RE = re.compile(
     re.IGNORECASE)
 
 
+# These errors are already written for the seller (providers.KeyRefused).
+_SELLERS_WORDS_RE = re.compile(r"^(?:Hit an error: )?(?:KeyRefused: )?(?=[\u4e00-\u9fff])")
+
+
 def _public_run_error(text):
     """A run error safe to show: key-shaped substrings redacted, length capped."""
     msg = _SECRETISH_RE.sub("[redacted]", str(text or "").strip()) or "未知错误"
+    msg = _SELLERS_WORDS_RE.sub("", msg)
     if len(msg) > _RUN_ERROR_MAX_CHARS:
         msg = msg[:_RUN_ERROR_MAX_CHARS].rstrip() + "…"
     return msg
@@ -4212,6 +4284,13 @@ def _product_error(e):
 # 模型密钥 — the account's own API keys. A key goes in and never comes out: every answer
 # holds at most its last four characters.
 # ---------------------------------------------------------------------------
+def _needs_key(company_id):
+    """The refusal of work that a model does, for an account no key can pay for, else None. Asked
+    before the work starts and before its files are read."""
+    why = model_keys.missing(company_id)
+    return (jsonify({"error": why, "code": "no_models_configured"}), 400) if why else None
+
+
 def _model_keys(act=None, *args):
     """Do one thing with the account's keys, then answer with the whole page."""
     config.load_env()
@@ -4600,15 +4679,15 @@ def chat_ask():
         return err
     data = _json_dict()
     try:
-        keys = model_keys.of(company_id)
-        with own_keys(keys):
+        who = model_keys.payer(company_id, own=True)
+        with providers.paid_by(who):
             job = chat.begin(company_id, data.get("question"), _chat_id(data))
     except acq_drafts.NoModel as e:
         return jsonify({"error": str(e), "code": "no_models_configured"}), e.status
     except acq_costs.ProductError as e:
         return _product_error(e)
-    threading.Thread(target=_write_draft, kwargs={"module": chat, "keys": keys, "job": job},
-                     daemon=True).start()
+    threading.Thread(target=_write_draft, daemon=True, kwargs={
+        "module": chat, "company_id": company_id, "who": who, "job": job}).start()
     return jsonify(chat.read(company_id, job["chat_id"])), 202
 
 
@@ -4949,26 +5028,26 @@ def acquisition_listing(product_id):
         return _product_error(e)
 
 
-def _write_draft(module, keys, job):
-    with own_keys(keys):
+def _write_draft(module, company_id, who, job):
+    with model_keys.account(company_id, who):
         module.write(**job)
 
 
 def _start_draft(module, company_id, which, **what):
     """Claim the row, then let a model write in the background, with the account's own keys
-    where it has them. The keys are read once, so the whole draft is paid for by one. `what`
+    where it has them. Who pays is asked once, so the whole draft is paid for by one. `what`
     says which work, where a module has more than one."""
     try:
-        keys = model_keys.of(company_id)
-        with own_keys(keys):
+        who = model_keys.payer(company_id, own=True)
+        with providers.paid_by(who):
             job = module.begin(company_id, which, **what)
     except acq_costs.ProductError as e:
         body, status = _product_error(e)
         if isinstance(e, acq_drafts.NoModel):
             body = jsonify({"error": str(e), "code": "no_models_configured"})
         return body, status
-    threading.Thread(target=_write_draft, kwargs={"module": module, "keys": keys, "job": job},
-                     daemon=True).start()
+    threading.Thread(target=_write_draft, daemon=True, kwargs={
+        "module": module, "company_id": company_id, "who": who, "job": job}).start()
     return jsonify({"ok": True, "state": "writing"}), 202
 
 
@@ -6009,6 +6088,9 @@ def onboarding_generate():
         return jsonify({"error": "请先登录。"}), 401
     if not company_id:
         return jsonify({"error": "公司档案暂不可用。"}), 503
+    refused = _needs_key(company_id)
+    if refused:
+        return refused
 
     latest = metrics_store.latest_upload_dir(company_id)
     files = metrics_store.list_files(latest) if latest else []
@@ -6348,6 +6430,9 @@ def brain_import_estimate():
     customer, company_id = _brain_company()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
+    refused = _needs_key(company_id)
+    if refused:
+        return refused
     try:
         parsed = _parse_import_files(request.files.getlist("files"))
     except _ImportUploadRejected as e:
@@ -6355,8 +6440,10 @@ def brain_import_estimate():
     if not parsed:
         return jsonify({"error": "请上传至少一个文件。"}), 400
     total, items = 0.0, []
-    members = (fusion_runtime.workflow_models() if workflow_enabled("import")
-               else [config.extraction_model()])
+    with model_keys.account(company_id), providers.small_job():
+        members = (fusion_runtime.workflow_models()
+                   if workflow_enabled("import") and providers.server_pays()
+                   else [providers.payable(config.extraction_model())])
     if not members:
         return jsonify({"error": "历史导入没有可用模型，请先检查 Fusion 配置。"}), 503
     judge = config.fuser_fallback_model()
@@ -6385,6 +6472,9 @@ def brain_import_start():
         return jsonify({"error": "请先登录。"}), 401
     if not company_id:
         return jsonify({"error": "公司大脑暂不可用。"}), 503
+    refused = _needs_key(company_id)
+    if refused:
+        return refused
     try:
         parsed = _parse_import_files(request.files.getlist("files"))
     except _ImportUploadRejected as e:
@@ -6463,6 +6553,9 @@ def brain_import_retry(job_id):
     indices = [i for i, item in enumerate(files) if item.get("status") != "done"]
     if not indices:
         return jsonify({"error": "没有需要重试的文件。"}), 409
+    refused = _needs_key(company_id)
+    if refused:
+        return refused
     inputs = job.get("_inputs")
     if inputs is None or len(inputs) != len(files):
         return jsonify({"error": "导入输入已不可用（可能已过期或加密密钥变更），"
@@ -6482,8 +6575,14 @@ def brain_import_retry(job_id):
     return jsonify({"job_id": job_id, "retrying": len(indices)})
 
 
-def _run_import_job(job, customer_id, company_id, files, llm=None,
-                    onboarding_step=False, only_indices=None):
+def _run_import_job(job, customer_id, company_id, files, **how):
+    """_import_files, paid for by the account."""
+    with model_keys.account(company_id):
+        _import_files(job, customer_id, company_id, files, **how)
+
+
+def _import_files(job, customer_id, company_id, files, llm=None,
+                  onboarding_step=False, only_indices=None):
     """Extract metrics from each historical file into the company brain.
     Each call's ¥ cost is tallied
     on the job and recorded on its run row. `llm` is an injection seam for tests;
@@ -6518,8 +6617,9 @@ def _run_import_job(job, customer_id, company_id, files, llm=None,
     job["run_id"] = run_id
     _persist_import_job(job)
     try:
-        router = llm or workflow_router("import", company_id, run_id,
-                                        cost_listener=tally, legacy_factory=ModelRouter)
+        router = (llm or workflow_chassis.run_models(
+            "import", company_id, run_id, memory=None, cost_listener=tally,
+            legacy_factory=ModelRouter) or ModelRouter(cost_listener=tally))
     except Exception:
         job["status"] = "error"
         if run_id:

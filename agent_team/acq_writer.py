@@ -22,7 +22,7 @@ import json
 from . import acq_listing_engine as engine
 from . import acq_outreach_engine as outreach
 from . import disc_ideas_engine as ideas
-from . import acq_costs, config, fusion_runtime, providers
+from . import config, fusion_runtime, providers
 from .providers import ModelRouter
 
 EFFORT, MAX_TOKENS = "low", 12000
@@ -144,6 +144,9 @@ def model():
     if config.local_model_mode():
         return config.local_model_id()
     chosen, own = config.acq_writer_model(), providers.own_providers()
+    if not providers.server_pays():             # a seller's own key pays, or nothing does
+        chosen = providers.payable(chosen)
+        return chosen if providers.model_available(chosen) else None
     if own and config.provider_for(chosen) not in own:
         chosen = next((m["id"] for m in config.MODEL_CHOICES
                        if m.get("kind", "text") == "text" and m["provider"] in own), chosen)
@@ -155,15 +158,15 @@ def model():
 def _refusal(name, text):
     """Why the provider of a model refused, in the seller's words, or None when it is unknown.
     The reasons are beside the provider's other rules, in model_keys.yaml."""
-    known = acq_costs.load_yaml("model_keys")["providers"].get(config.provider_for(name), {})
-    return next((one["tell"] for one in known.get("refusals", ())
-                 if any(says.casefold() in text.casefold() for says in one["says"])), None)
+    return (providers.refusal(name, text) or {}).get("tell")
 
 
 def ask_json(llm, name, system, content, max_tokens=MAX_TOKENS):
     """One call, read as a JSON object."""
     try:
         text = llm.complete(system, content, model=name, effort=EFFORT, max_tokens=max_tokens)
+    except providers.KeyRefused as e:           # already in the seller's words
+        raise WriterError(f"模型没有回答：{e}") from e
     except Exception as e:  # noqa: BLE001 — every provider fails in its own way
         raise WriterError("模型没有回答：" + (
             _refusal(name, str(e)) or providers.hide_keys(str(e))[:200])) from e

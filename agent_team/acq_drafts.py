@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import and_, or_
 
-from . import acq_writer, config, crypto, metrics_store, usage
+from . import acq_writer, config, crypto, metrics_store, providers, usage
 from .acq_costs import ProductError
 from .db import session_scope
 from .models import (ACQ_DRAFT_OPEN, ACQ_DRAFT_SAVED, ACQ_DRAFT_USED, ACQ_DRAFT_WRITING,
@@ -77,6 +77,8 @@ def state(row, minutes):
 def need_model(work="写文案"):
     """The model that will write."""
     name = acq_writer.model()
+    if name is None and not providers.server_pays():
+        raise NoModel(providers.why_no_model() or providers.NO_KEY)
     if name is None:
         key = config.PROVIDERS[config.provider_for(config.acq_writer_model())]["env_key"]
         raise NoModel(f"{work}要用到模型，但还没有配置 API 密钥。请在「设置」页面填写你自己的密钥，"

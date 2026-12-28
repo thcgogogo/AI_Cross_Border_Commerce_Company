@@ -68,6 +68,9 @@ a `443` server block + certs to `nginx.conf`.
 > set the password in one place. To use a managed/external Postgres instead, set
 > `DATABASE_URL` explicitly in the `app` and `scheduler` service `environment:` blocks.
 
+> **Who pays for the AI:** with `APP_ENV=production` the model keys in `.env` pay for the **owner's**
+> account only. See "Whose key pays" in section 2 before you invite others.
+
 > **Running on domestic models (no Anthropic key):** set `TEAM_MODEL_PRESET=domestic`
 > and `DEEPSEEK_API_KEY` in `.env`; every agent plus the internal extraction, audit
 > and workflow-writer calls run on DeepSeek. On a reused data volume, clear stale
@@ -125,6 +128,31 @@ there needs a file or a restart. Before you invite others, set in `.env`:
 - `APP_BASE_URL` to the address of the site, such as `https://app.example.com`. Every link starts with it.
   Left out, links start with `http://127.0.0.1:8000` and open on your own computer only; the page says so.
 - `OWNER_EMAIL`, and `SITE_CONTACT`: whom sellers can write to. A blocked seller is shown it too.
+
+### Whose key pays
+
+On a server (`APP_ENV=production`) every seller's own key pays for the AI they use. `SELLERS_PAY_FOR_AI=0`
+turns this off, and then the keys in `.env` pay for everybody, with no limit; `1` turns it on elsewhere.
+
+| | The owner's account | Every other account |
+|---|---|---|
+| Keys | those in `.env`; 聊天 needs a key on 设置 | their own Alibaba key, entered on 设置 |
+| Models | as set in `.env` | `qwen4-max` writes, `qwen3.8-flash` does small jobs, `qwen3.7-plus` searches the web (`models` in `agent_team/acquisition_packs/model_keys.yaml`) |
+| Without a key | nothing written by AI | figures as always; the weekly report, the history import, typed questions and written texts ask for a key first |
+| Fusion | open | closed: one question there asks several providers at once |
+
+- Set `OWNER_EMAIL`. A server that has no such account gives its keys to nobody.
+- A call that does not say for which account it runs is refused. That includes
+  `scripts/distill_experience.py`: run it with `SELLERS_PAY_FOR_AI=0` for that one command, and it uses your keys (a line in `.env` wins
+  over it).
+- Timed work (weekly report, cash position, market news) uses the key of the seller it is for. When there
+  is none, or Alibaba refuses it, the job stays switched on and the seller gets **one** message, by the
+  channel of that job; 聊天 and 设置 show it until a key works again.
+- The daily search for market news stays on your `MI_SEARCH_API_KEY`, once for everybody.
+- Sellers see on 设置 what their AI has cost this month, at list prices. Alibaba's bill is what counts.
+  You see it for each account on `/owner`.
+- The keys lie in the `memory` volume, which the app and the scheduler share. Keep it that way:
+  a scheduler that cannot read them can write no report.
 
 What the owner can do:
 

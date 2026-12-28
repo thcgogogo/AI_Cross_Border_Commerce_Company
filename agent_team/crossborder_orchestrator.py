@@ -12,7 +12,7 @@ Evidence assembler, NOT a 申报/报税 tool. Every tax figure is PROVISIONAL (s
 import json
 
 from .workflow_fusion import workflow_enabled, workflow_router
-from . import (invoice_audit_engine, metrics_store, rebate_engine,
+from . import (invoice_audit_engine, metrics_store, providers, rebate_engine,
                threeflow_engine, vatexempt_engine, workflow_chassis)
 from .models import RUN_FAILED, RUN_SUCCEEDED
 
@@ -189,7 +189,8 @@ class CrossBorderRunner:
         self.account_id = account_id
         self._run_cost = 0.0
         self.review_router = None
-        if workflow_enabled(kind) and not facts_only:
+        # Several models at once, so only for work the server pays for.
+        if workflow_enabled(kind) and not facts_only and providers.server_pays():
             self.review_router = workflow_router(kind, company_id, run_id, memory=memory,
                                                  cost_listener=self._tally)
         self.memory.set_company_id(company_id)

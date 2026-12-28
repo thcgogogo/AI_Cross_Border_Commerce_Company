@@ -247,7 +247,8 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
 
     BEST-EFFORT BY DESIGN: missing inputs, an LLM error, malformed JSON, or a DB
     error are logged and swallowed during report generation. A dedicated import
-    can require a usable result and surface a failed file to its operator.
+    can require a usable result and surface a failed file to its operator. A key of
+    the seller that is refused always reaches the caller (providers.KeyRefused).
     """
     def _note(msg):
         if log:
@@ -269,6 +270,7 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
             _note(f"metric extraction skipped (no LLM available: {e}).")
             return 0
 
+    from . import providers
     from .workflow_fusion import step_options
 
     validate = None
@@ -284,17 +286,21 @@ def extract_metrics_to_db(analysis_output, company_id, run_id, llm=None, log=Non
     rows = None
     for attempt in (1, 2):  # one retry on total failure
         try:
-            raw = llm.complete(
-                system_prompt=METRIC_EXTRACTION_SYSTEM_PROMPT,
-                user_content=f"ANALYSIS:\n{analysis_output}",
-                # HAIKU by default; the domestic model under TEAM_MODEL_PRESET=domestic
-                # (this is not an agent, so model_overrides.json can't reassign it — hence
-                # the dedicated EXTRACTION_MODEL knob keeps the company brain off Anthropic).
-                model=config.extraction_model(),
-                effort="low",            # ignored for Haiku, harmless if not
-                max_tokens=METRIC_EXTRACTION_MAX_TOKENS,
-                **step_options(llm, "extract_metrics", validate),
-            )
+            with providers.small_job():
+                raw = llm.complete(
+                    system_prompt=METRIC_EXTRACTION_SYSTEM_PROMPT,
+                    user_content=f"ANALYSIS:\n{analysis_output}",
+                    # HAIKU by default; the domestic model under TEAM_MODEL_PRESET=domestic
+                    # (this is not an agent, so model_overrides.json can't reassign it — hence
+                    # the dedicated EXTRACTION_MODEL knob keeps the company brain off Anthropic).
+                    model=config.extraction_model(),
+                    effort="low",            # ignored for Haiku, harmless if not
+                    max_tokens=METRIC_EXTRACTION_MAX_TOKENS,
+                    **step_options(llm, "extract_metrics", validate),
+                )
+        except providers.KeyRefused as e:   # asking again gets the same answer
+            _note(f"metric extraction stopped ({e}).")
+            raise
         except Exception as e:
             _note(f"metric extraction LLM call failed on attempt {attempt} ({e}).")
             continue
@@ -1068,6 +1074,14 @@ def list_runs(company_id, limit=50, kind=RUN_KIND_REPORT):
                 q = q.filter(Run.kind == kind)
         rows = q.order_by(Run.id.desc()).limit(int(limit)).all()
         return [_run_to_dict(r) for r in rows]
+
+
+def model_cost_since(company_id, since):
+    """What the model calls of an account's runs have cost in ¥ since a time (naive UTC), at the
+    list prices of the models that ran."""
+    with db.session_scope() as s:
+        return float(s.query(func.sum(Run.total_cost_yuan)).filter(
+            Run.company_id == company_id, Run.started_at >= since).scalar() or 0.0)
 
 
 # ---- Scheduled jobs CRUD ---------------------------------------------------

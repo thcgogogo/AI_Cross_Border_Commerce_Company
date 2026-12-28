@@ -27,9 +27,10 @@ from . import (config, market_intel_engine, metrics_store, usage, verification, 
 
 _ANCHOR_NUM_RE = re.compile(r"【\s*(\d+)\s*】")   # captures the integer inside 【N】
 from .models import RUN_FAILED, RUN_SUCCEEDED
-from .providers import ModelRouter
-from .workflow_fusion import step_options, workflow_router
+from .providers import KeyRefused, ModelRouter
+from .workflow_fusion import step_options
 
+LISTED = "收集到的消息"
 _NARRATIVE_KEYS = ("highlights", "policy", "cost", "demand", "competition")
 
 
@@ -60,8 +61,9 @@ class MarketIntelOrchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = workflow_router("market_intel", company_id, run_id, memory=memory,
-                                       cost_listener=_tally, legacy_factory=ModelRouter)
+            self.llm = workflow_chassis.run_models(
+                "market_intel", company_id, run_id, memory=memory, cost_listener=_tally,
+                legacy_factory=ModelRouter)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -111,9 +113,12 @@ class MarketIntelOrchestrator:
     def _write_report(self, p):
         """Generate five narrative sections (JSON), assembled into the
         fixed 8-section skeleton with the deterministic tables. Falls back to the
-        engine's deterministic prose if the call fails or returns bad JSON."""
+        engine's deterministic prose if the call fails or returns bad JSON, and is nothing but
+        that prose for a seller without a key."""
         det = p.get("det_sections") or {}
         narrative = dict(det)   # start from the deterministic baseline
+        if self.llm is None:
+            return self._assemble(p, narrative) + "\n\n" + workflow_chassis.no_words(lists=LISTED)
         def valid_narrative(raw):
             try:
                 obj = json.loads(raw)
@@ -144,6 +149,10 @@ class MarketIntelOrchestrator:
                 v = (parsed.get(k) or "").strip() if isinstance(parsed, dict) else ""
                 if v:
                     narrative[k] = v
+        except KeyRefused as e:
+            self.memory.log("ceo", f"没有写文字说明：{e}", type="warning")
+            return (self._assemble(p, dict(det)) + "\n\n"
+                    + workflow_chassis.no_words(str(e), LISTED))
         except Exception as e:
             self.memory.log("ceo", f"情报归纳改用系统结果直接生成（{e}）。", type="info")
 

@@ -16,10 +16,38 @@ genuinely-shared leaves, NOT a premature WorkflowModule abstraction over the eng
 import os
 from datetime import datetime
 
-from . import crypto, metrics_store, security
+from . import crypto, metrics_store, providers, security, verification
+from .workflow_fusion import workflow_router
 
 # Closes a facts-only report (自动收取文件, 聊天): what the seller is, and is not, looking at.
 FACTS_ONLY_NOTE = "> 本报告只列系统核算结果，没有调用模型。"
+
+
+# ---------------------------------------------------------------------------
+# The models of a run, and a run without one
+# ---------------------------------------------------------------------------
+def run_models(workflow, company_id, run_id, *, memory, cost_listener, legacy_factory):
+    """What a run writes with. The council of FUSION_WORKFLOWS asks several models at once, so it
+    is only for work the server pays for; a seller's own key pays for one. None when the account
+    has no key: its report then holds the figures and `no_words`."""
+    if providers.server_pays():
+        return workflow_router(workflow, company_id, run_id, memory=memory,
+                               cost_listener=cost_listener, legacy_factory=legacy_factory)
+    return None if providers.why_no_model() else legacy_factory(cost_listener=cost_listener)
+
+
+def no_words(why="", lists="系统核算结果"):
+    """Closes a report that has no explanation by a model, and says why."""
+    why = why or providers.why_no_model()
+    if why == providers.NO_KEY:
+        return f"> 本报告只列{lists}。在「设置」填写你自己的阿里云（千问）密钥后，还会有 AI 写的文字说明。"
+    return f"> 本报告只列{lists}，没有 AI 写的文字说明。{why}"
+
+
+def audit_numbers(text, known, llm, **how):
+    """verification.audit_report_result, which is a small job for a seller's own key."""
+    with providers.small_job():
+        return verification.audit_report_result(text, known, llm, **how)
 
 
 # ---------------------------------------------------------------------------

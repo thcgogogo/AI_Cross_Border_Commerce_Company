@@ -23,8 +23,8 @@ from . import (config, crypto, industry_packs, metrics_store, trends, usage, ver
                workflow_chassis)
 from .base_agent import Agent
 from .models import RUN_FAILED, RUN_SUCCEEDED
-from .providers import ModelRouter
-from .workflow_fusion import step_options, workflow_router
+from .providers import KeyRefused, ModelRouter
+from .workflow_fusion import step_options
 
 # Verbatim header the pre-computed trends/anomalies are injected under, so the
 # Report Writer treats these numbers as ground truth it must not recompute.
@@ -70,8 +70,10 @@ class Orchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = workflow_router("report", company_id, run_id, memory=memory,
-                                       cost_listener=_tally, legacy_factory=ModelRouter)
+            # Without a key there is no report: the first call then says so and ends the run.
+            self.llm = workflow_chassis.run_models(
+                "report", company_id, run_id, memory=memory, cost_listener=_tally,
+                legacy_factory=ModelRouter) or ModelRouter(cost_listener=_tally)
 
         # Surface the persistent-brain id + DB run id on the run so the snapshot/UI
         # can use them (the result page attaches per-section feedback to run_id).
@@ -299,8 +301,11 @@ class Orchestrator:
         def _log(msg):
             self.memory.log("data_analyst", msg, type="info")
 
-        metrics_store.extract_metrics_to_db(
-            analysis, self.company_id, self.run_id, llm=self.llm, log=_log)
+        try:
+            metrics_store.extract_metrics_to_db(
+                analysis, self.company_id, self.run_id, llm=self.llm, log=_log)
+        except KeyRefused:          # logged there; the seller hears of it once (app._tell_key)
+            pass
 
     # ----------------------------------------------------------------------
     # Deterministic trend/anomaly hooks (pure math; no LLM, no network)
@@ -611,7 +616,7 @@ class Orchestrator:
 
         warning = ""
         try:
-            audit = verification.audit_report_result(
+            audit = workflow_chassis.audit_numbers(
                 body, self._known_numbers(), self.llm)  # model: audit_model() (HAIKU, or domestic)
             unverified = audit["unverified"]
             warning = verification.build_audit_result_warning(audit)

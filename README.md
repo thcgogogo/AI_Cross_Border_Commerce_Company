@@ -16,6 +16,8 @@ User should input their desired model provider's API key along with API access t
 
 - ✅ **A model API key** (required): Anthropic, DeepSeek, Qwen, Kimi, OpenAI, Gemini and
   others; at least one, in `.env`.
+- **When others use your site**: on a server your keys pay for your own account only. Each other
+  seller enters an Alibaba key of their own on `/settings` and pays Alibaba directly.
 - 🚧 **Amazon / TikTok API access** (planned): the platform connectors are not built yet.
   Today you upload your platform exports (CSV / Excel, and Amazon's Settlement Flat File
   V2 for 对账).
@@ -115,6 +117,7 @@ Everything is optional except one model key. The full list with comments is in
 | Variable | What it does |
 |---|---|
 | `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `DASHSCOPE_API_KEY`, … | Model keys (at least one) |
+| `SELLERS_PAY_FOR_AI` | `1`: the keys above pay for the owner's account only, and every other seller needs a key of their own. `0`: they pay for everybody. Left out: `1` with `APP_ENV=production`, else `0` |
 | `TEAM_MODEL_PRESET=domestic` | Run the whole team on DeepSeek (no Anthropic key needed) |
 | `APP_BASE_URL` | The address of your site; invitations and reset links start with it |
 | `SIGNUP_ALLOWED_EMAILS` | Who may sign up without an invitation link |
@@ -189,8 +192,8 @@ an answer can be saved as a PDF), and China/domestic mode.
 1. **Platform connectors** — Amazon SP-API + TikTok Shop (US/UK) live data pulls
    (see [docs/connector-architecture.md](docs/connector-architecture.md)).
 2. **Setup wizard** — pick your council models, paste their keys, and connect your
-   platforms from the UI (today: 聊天, 获客 and 商品素材 can use keys pasted on `/settings`; everything else
-   reads `.env`).
+   platforms from the UI (today: an Alibaba key pasted on `/settings` pays for 聊天, 获客 and 商品素材, and
+   for everything a seller who is not the owner does with AI on a server; the rest reads `.env`).
 3. **Action ledger** — agents *propose* actions; only safe/read-only ones auto-execute;
    **payments and safety-relevant actions always require a human approval.**
 
@@ -253,6 +256,8 @@ your local `data/`.
 | Run needs `DEEPSEEK_API_KEY` | You set `TEAM_MODEL_PRESET=domestic` (China mode) but no DeepSeek key — add `DEEPSEEK_API_KEY` to `.env`. In this mode no Anthropic key is needed. |
 | Kimi/Qwen `401` "invalid authentication" | The key env-var name must match `PROVIDERS[...]["env_key"]` (Qwen reads `DASHSCOPE_API_KEY`), and a mainland-console key needs the `*_BASE_URL` override to its `.cn` endpoint (see above). |
 | 聊天 says 免费额度用完了 | Alibaba's free allowance for that model is used up and "stop when it is used up" is on. Turn that switch off for the model in Alibaba's console (the message links to it), or set `CHAT_MODEL` to another Qwen model. |
+| A seller is asked for a key, though `.env` has one | On a server your keys pay for the owner's account only. The seller enters their own on `/settings`, or you set `SELLERS_PAY_FOR_AI=0` and pay for everybody. |
+| The owner is asked for a key too | The site does not know that account as the owner. Set `OWNER_EMAIL` in `.env` to its email, then restart. |
 | MiniMax `402 insufficient_balance` | Mainland API billing requires **实名认证** (real-name verification) on the MiniMax console — not just a top-up. |
 | Sign-up says it is closed | The owner account already exists. The owner makes an invitation link on `/owner`. |
 | Forgot a password | 忘记密码 on the sign-in page sends a link when email is set up. Otherwise the owner makes a reset link on `/owner`. The owner's own, on the server: `python scripts/reset_password.py you@example.com` |

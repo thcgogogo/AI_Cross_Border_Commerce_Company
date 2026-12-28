@@ -25,8 +25,8 @@ from datetime import date
 from . import (cash_position_engine, cash_templates, config, crossborder_orchestrator,
                metrics_store, usage, verification, workflow_chassis)
 from .models import RUN_FAILED, RUN_SUCCEEDED
-from .providers import ModelRouter
-from .workflow_fusion import step_options, workflow_router
+from .providers import KeyRefused, ModelRouter
+from .workflow_fusion import step_options
 
 # Verbatim header the engine's pre-computed facts are injected under — same contract as
 # settlement_orchestrator.RECON_HEADER: the writer must use these numbers as-is.
@@ -111,8 +111,9 @@ class CashPositionOrchestrator:
             self.llm = llm
             self.llm.cost_listener = _tally
         else:
-            self.llm = workflow_router("cash", company_id, run_id, memory=memory,
-                                       cost_listener=_tally, legacy_factory=ModelRouter)
+            self.llm = workflow_chassis.run_models(
+                "cash", company_id, run_id, memory=memory, cost_listener=_tally,
+                legacy_factory=ModelRouter)
 
         self.memory.set_company_id(company_id)
         self.memory.set_run_id(run_id)
@@ -169,7 +170,9 @@ class CashPositionOrchestrator:
     def _write_report(self, result):
         """Explain the engine's pre-computed facts, then apply the deterministic
         completeness banner + the verification number-audit. Falls back to a fully-deterministic
-        report if the writer call fails."""
+        report if the writer call fails, and has nothing else for a seller without a key."""
+        if self.llm is None:
+            return self._figures(result, workflow_chassis.no_words())
         cfg = config.cash_writer()
         user = self._writer_prompt(result)
         if getattr(self.llm, "fusion_enabled", False):
@@ -183,6 +186,9 @@ class CashPositionOrchestrator:
                 effort=cfg.get("effort", "low"),
                 max_tokens=cfg.get("max_tokens", 4000),
             )
+        except KeyRefused as e:
+            self.memory.log("ceo", f"没有写文字说明：{e}", type="warning")
+            return self._figures(result, workflow_chassis.no_words(str(e)))
         except Exception as e:
             self.memory.log("ceo", f"报告撰写改用系统结果直接生成（{e}）。", type="info")
             prose = self._fallback_body(result)
@@ -191,7 +197,7 @@ class CashPositionOrchestrator:
 
         warning = ""
         try:
-            audit = verification.audit_report_result(
+            audit = workflow_chassis.audit_numbers(
                 prose, self._known_numbers(result), self.llm)
             unverified = audit["unverified"]
             warning = verification.build_audit_result_warning(audit)
@@ -209,6 +215,9 @@ class CashPositionOrchestrator:
             prose = self._fallback_body(result)
 
         return banner + warning + prose
+
+    def _figures(self, result, note):
+        return self._completeness_banner(result) + self._fallback_body(result) + "\n\n" + note
 
     def _completeness_banner(self, result):
         """A never-hidden, deterministic banner (prepended in Python) for stale / missing hub

@@ -250,6 +250,7 @@ def home(company_id):
     with session_scope() as session:
         chats = _chats(session, company_id, rules["rules"]["chats"])
     return {"key": _key(company_id), "chats": chats, "opening": _start(company_id),
+            "notice": model_keys.standing_notice(company_id),
             "question_chars": rules["rules"]["question_chars"], "pages": rules["pages"],
             "names": {**{label: href for href, label, _what in rules["pages"]}, **rules["names"]},
             "outside": model_keys.pages(),

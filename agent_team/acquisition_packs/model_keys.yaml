@@ -12,10 +12,33 @@ timeout_seconds: 15       # ours
 # `check` asks for the list of models. It runs no model. Neither provider names a price for it,
 # and neither says in so many words that it is free.
 # `found` is where the list is in the answer: a page without it is not the provider's answer.
+# `models` are what the seller's key works with where the app would use a model of another provider:
+#   write   reports and texts      small   reading figures out of files, checking numbers
+#   search  work that looks things up on the web
+# All three can search the web (https://help.aliyun.com/zh/model-studio/web-search, read on
+# 2026-12-29) and have a price in config.MODEL_CHOICES. The choice is ours.
 providers:
   qwen:
     label: 阿里云百炼（千问）
-    uses: 现在用来回答「聊天」里打字的提问、写 Listing 文案、写达人消息、给「找点子」的词分类。以后的 AI 场景图和视频也会用它。「商品图片」不用密钥。
+    uses: 现在用来回答「聊天」里打字的提问、写 Listing 文案、写达人消息、给「找点子」的词分类。「商品图片」不用密钥。
+    # Said instead where every seller's own key pays for the AI (config.sellers_pay).
+    uses_all: 这里所有的 AI 都用它：经营周报、财务报告里的文字说明、市场情报、「聊天」里打字的提问、Listing 文案、达人消息和「找点子」的分类。核算、对账、广告判断和「商品图片」不用密钥。
+    models: {write: qwen4-max, small: qwen3.8-flash, search: qwen3.7-plus}
+    # How a beginner gets a key, one line per step; a page of `pages` is named in 「」.
+    #   https://help.aliyun.com/zh/model-studio/get-api-key          making a key
+    #   https://help.aliyun.com/zh/model-studio/new-free-quota       real-name check, free allowance
+    #   https://help.aliyun.com/zh/model-studio/budget-management    the limit of one key
+    # All read on 2026-12-29.
+    guide:
+      steps:
+        - 注册阿里云账号，并完成实名认证。没有实名认证，就不能开通百炼，也没有免费额度。
+        - 打开「API Key」页面，左上角的地区选“华北2（北京）”，点“创建 API Key”。权限选“全部”。
+        - 马上复制整个密钥：它只在创建成功时完整显示一次。回到这里，地区选“中国内地（北京）”，粘贴，然后点“测试并保存”。
+        - 给这个密钥设一个月度上限：打开「预算管理」，点“设置预算”，按这个 API Key 填每月最多多少元，再打开“达到预算后立即停止”。停下来会晚一点，晚的这段时间照样收费。
+      free: 新用户通常每个模型有 100 万 Token 的免费额度，90 天内有效，只有北京地区有。用完以后默认按量收费。不想自动收费，就到「免费额度」页面打开“免费额度用完即停”。
+      pages: {API Key: "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key",
+              预算管理: "https://bailian.console.aliyun.com/cn-beijing/costing-balance/budget",
+              免费额度: "https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota"}
     # Keys of one region do not work in another, and those of the two plans only work in AI
     # coding tools:  https://help.aliyun.com/zh/model-studio/base-url
     refused: 每个地区的密钥不能混用。Coding Plan 和 Token Plan 的密钥不能用在这里。
@@ -27,6 +50,7 @@ providers:
     # the error counts. A page of `link` is named in 「」 in `tell`.
     # Codes: https://help.aliyun.com/zh/model-studio/error-code (read on 2026-12-27). "Free quota
     # exhausted" is not on that page; it is what a real call got on that day.
+    # `passes` marks what is not about the key: trying again helps, so nobody gets a message.
     refusals:
       # The switch, the half hour and the top-up: https://help.aliyun.com/zh/model-studio/new-free-quota
       - says: [FreeTierOnly, free quota exhausted, free tier of the model has been exhausted]
@@ -38,7 +62,7 @@ providers:
       - says: [Arrearage, BillOverdue, account is in good standing]
         tell: 你的阿里云账号可能欠费了。请到阿里云后台「充值」，到账后再试。
         link: {充值: "https://billing-cost.console.aliyun.com/fortune/fund-management/recharge"}
-      - says: [BudgetLimitExceeded]
+      - says: [BudgetLimitExceeded, 预算额度已用尽]
         tell: 你在阿里云给密钥设的预算用完了，所以它停了。要继续用，请到阿里云后台调高预算。
       - says: [InvalidApiKey, invalid_api_key, Incorrect API key, Invalid API-key]
         tell: 阿里云不认这个密钥，它可能已经删除，或者换过了。请到「设置」重新填写。
@@ -48,8 +72,10 @@ providers:
         tell: 这个密钥没有使用这个模型的权限。请到阿里云后台，把密钥的权限改成“全部”，或者新建一个密钥。
       - says: [DataInspectionFailed, data_inspection_failed]
         tell: 阿里云的内容审查没有通过。请换一种说法再试。
+        passes: true
       - says: [Throttling, limit_requests, limit_burst_rate, insufficient_quota, Too many]
         tell: 阿里云现在请求太多，暂时不回答。请等一两分钟再试。
+        passes: true
     regions:
       cn:
         label: 中国内地（北京）

@@ -22,6 +22,7 @@ import { loadUsage, state } from "../state.js";
 import { answers, day, errorHTML } from "./acquisition_ads.js";
 import { discoverCard } from "./acquisition_discover.js";
 import { ideasCard } from "./acquisition_ideas.js";
+import { noticeHTML } from "./model_keys.js";
 import { outreachCard } from "./acquisition_outreach.js";
 import { listingCard } from "./studio_listing.js";
 import { picturesCard } from "./studio_pictures.js";
@@ -42,6 +43,8 @@ const tone = (verdict) => Object.keys(TONES).find((k) => TONES[k].includes(verdi
 const ARROW = { up: " ↑", down: " ↓" };
 const unsent = { who: null, text: "" };      // survives a look at another page, not a reload
 const me = () => (state.account ? state.account.email : null);
+// Whether this account may open /fusion: where every seller's own key pays, only the owner.
+const council = () => !!((state.meta && state.meta.fusion) || (state.usage && state.usage.is_owner));
 
 const link = (l) => `<a class="acq-link" href="${esc(l.href)}" data-nav>${esc(l.label)}</a>`;
 
@@ -144,7 +147,7 @@ function answerHTML(answer, answered, today) {
   }
   if (answer.kind === "cannot") {
     return `<p class="chat-head">这个问题现在还回答不了。</p>
-      <p>可以问今天先做什么，或者问广告词、流失的买家、达人、成本、标题、图片、财务和新品，也可以把文件拖进来。店铺以外的问题可以用 <a href="/fusion" data-nav>Fusion</a>。</p>`;
+      <p>可以问今天先做什么，或者问广告词、流失的买家、达人、成本、标题、图片、财务和新品，也可以把文件拖进来。${council() ? `店铺以外的问题可以用 <a href="/fusion" data-nav>Fusion</a>。` : ""}</p>`;
   }
   if (answer.kind === "ask") return `${saidHTML(answer)}<p class="muted">请在下面补充。</p>`;
   const old = answer.date !== today
@@ -215,7 +218,7 @@ function sideHTML(home, chat) {
     `<li><a href="${esc(href)}" title="${esc(what)}" data-nav>${esc(label)}</a><span>${esc(what)}</span></li>`).join("")}${
     state.usage && state.usage.is_owner ? `<li lang="en"><a href="/owner" data-nav>Owner page</a>
       <span>Who can sign in, and how every account uses the app. Only you can open it.</span></li>` : ""}</ul></details>
-      <p class="muted acq-id">店铺以外的问题，可以用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>`;
+      ${council() ? `<p class="muted acq-id">店铺以外的问题，可以用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>` : ""}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -258,7 +261,7 @@ export async function mount(el, ctx) {
       ? `<div class="chat-top"><h1 class="page-h">聊天</h1><a class="ghost-btn" href="/chat" data-nav>新的聊天</a></div>`
       : pageHead("问问你的店铺", "用一句话问，或者把文件拖进来。数和判断都由程序算好，不会替你改店铺里的任何东西。");
     part("turns").innerHTML = chat ? chat.turns.map((t) => turnHTML(t, chat)).join("") : "";
-    part("rest").innerHTML = chat ? "" : `<section class="chat-today">
+    part("rest").innerHTML = chat ? "" : `${noticeHTML(home.notice)}<section class="chat-today">
       ${answerHTML(home.opening, {}, home.opening.date)}</section>`;
     lock();
   }
