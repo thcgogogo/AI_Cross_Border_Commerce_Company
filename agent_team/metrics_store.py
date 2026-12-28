@@ -31,7 +31,7 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import case, exists, func, or_
 from sqlalchemy.orm import aliased
 
-from . import config, crypto, db
+from . import config, crypto, db, dunning
 from .models import (
     ACCOUNT_SUSPENDED,
     AUDIT_ACTIONS,
@@ -2596,6 +2596,22 @@ def _dunning_to_dict(m):
     }
 
 
+def _reminder(s, m):
+    """The message as the page shows it. The writer marks each figure for the check, 【1】, and the
+    customer must not see that: an open draft loses its marks here, in the table too, so that the
+    text shown, sent and compared (mark_dunning_sent) is one. That also cleans the drafts of older
+    versions when they are next read. What went out, or may have, stays as it was sent."""
+    if m.state in _DUNNING_OPEN:
+        was = {"draft_body": m.draft_body, "edited_body": m.edited_body}
+        clean = {field: text and dunning.without_marks(text) for field, text in was.items()}
+        if clean != was:
+            # Only if nobody changed or sent it since it was read.
+            s.query(DunningMessage).filter_by(id=m.id, state=m.state, **was).update(
+                clean, synchronize_session=False)
+            s.refresh(m)
+    return _dunning_to_dict(m)
+
+
 def last_dunning(company_id, customer_key):
     """The most-recent SENT 催收 message for a customer (any tier) — the cadence anchor
     a re-run reads to decide NEW / ESCALATED / LOCKED. None if never dunned."""
@@ -2637,7 +2653,7 @@ def record_dunning_draft(company_id, customer_key, tier, *, run_id=None, account
                  (DUNNING_STATE_DRAFT, DUNNING_STATE_EDITED, DUNNING_STATE_APPROVED)))
              .with_for_update().order_by(DunningMessage.id.desc()).first())
         if m is not None and m.state != DUNNING_STATE_DRAFT:
-            return _dunning_to_dict(m)        # human already acting on it — don't clobber
+            return _reminder(s, m)            # human already acting on it — don't clobber
         if m is None:
             m = DunningMessage(company_id=company_id, customer_key=customer_key,
                                invoice_key=invoice_key, tier=tier)
@@ -2653,7 +2669,7 @@ def record_dunning_draft(company_id, customer_key, tier, *, run_id=None, account
         m.state = DUNNING_STATE_DRAFT
         m.updated_at = datetime.utcnow()
         s.flush()
-        return _dunning_to_dict(m)
+        return _reminder(s, m)
 
 
 def get_dunning_message(company_id, message_id):
@@ -2662,7 +2678,7 @@ def get_dunning_message(company_id, message_id):
     with db.session_scope() as s:
         m = (s.query(DunningMessage)
              .filter_by(id=message_id, company_id=company_id).one_or_none())
-        return _dunning_to_dict(m) if m is not None else None
+        return _reminder(s, m) if m is not None else None
 
 
 def list_dunning_messages(company_id, run_id=None, state=None, limit=500):
@@ -2675,7 +2691,7 @@ def list_dunning_messages(company_id, run_id=None, state=None, limit=500):
         if state:
             q = q.filter_by(state=state)
         rows = q.order_by(DunningMessage.id.asc()).limit(int(limit)).all()
-        return [_dunning_to_dict(m) for m in rows]
+        return [_reminder(s, m) for m in rows]
 
 
 _DUNNING_OPEN = (DUNNING_STATE_DRAFT, DUNNING_STATE_EDITED, DUNNING_STATE_APPROVED)
@@ -2686,7 +2702,7 @@ def _transition_dunning(company_id, message_id, allowed, values, extra=()):
         row = s.query(DunningMessage).filter_by(id=message_id, company_id=company_id)
         updated = row.filter(DunningMessage.state.in_(allowed), *extra).update(
             dict(values, updated_at=datetime.utcnow()), synchronize_session=False)
-        return _dunning_to_dict(row.one()) if updated else None
+        return _reminder(s, row.one()) if updated else None
 
 
 def save_dunning_edit(company_id, message_id, body):

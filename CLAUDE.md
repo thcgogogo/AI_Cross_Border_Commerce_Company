@@ -119,7 +119,10 @@ share `workflow_chassis.finish_workflow_run` (branded PDF + run record):
   and clicks 标记为已发送 (`/mark-sent`, channel `by_hand`, with the text the page showed; it sets `sent_at` like a sent mail).
   `/undo-sent` takes back only such a mark, and only while nothing newer is there about that customer. The group of 企业微信 is the
   seller's own and stays. **Whatever sends mail must take an account's own address** and be listed in `SENDERS` in
-  `tests/test_own_mailbox.py`.
+  `tests/test_own_mailbox.py`. The writer marks each figure with 【N】 for the checks; the customer never sees that:
+  `metrics_store._reminder` takes the marks off every open draft, in the table too, because `/mark-sent` compares the two
+  texts (older drafts lose them when they are next read, sent ones stay as they were sent). After the audit by a model,
+  `dunning.unknown_figures` warns the seller of any number, date or invoice number that is not in the facts.
 - **跨境财务 hub** — `crossborder_orchestrator` + `crossborder_adapters` + `threeflow_engine`
   + `invoice_audit_engine` + `rebate_engine` + `vatexempt_engine`; `/api/crossborder*`;
   `cross_border.js` + `cb_engine.js` (贸易方式 selector + sub-tabs; 对账/AR re-homed here).
