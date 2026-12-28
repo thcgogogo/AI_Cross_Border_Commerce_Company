@@ -1,6 +1,7 @@
 """Snapshot a revision and collect evidence in disposable, credential-free processes."""
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -55,6 +56,7 @@ BASE = BASELINE["commit"]
 SUITE_ID = BASELINE["test_inventory_sha256"]
 BASELINE_TEST_COUNT = BASELINE["regression_test_count"]
 BASELINE_VERSION = BASELINE["version"]
+PARTS = 4  # The pinned suite runs in this many processes at the same time.
 CORE = {
     "agent_team/" + name + ".py" for name in (
         "fusion_runtime", "fusion_tools", "fusion_attachments", "workflow_fusion",
@@ -168,12 +170,34 @@ def changes(base, candidate):
         elif name.startswith("tests/"):
             if name in base:
                 blocked.append(name)
-            elif Path(name).match("test_*.py") or name.endswith("_test.py"):
+            elif is_test(name):
                 extra.append(name)
         elif name.endswith(".py") and (protected_handlers(base.get(name, b""))
                                        != protected_handlers(candidate.get(name, b""))):
             blocked.append(name)
     return changed, blocked, extra
+
+
+def is_test(name):
+    return name.startswith("tests/") and (
+        Path(name).match("test_*.py") or name.endswith("_test.py"))
+
+
+def split(files):
+    """Deal the test files into fixed parts of similar size. The same files give the same parts."""
+    parts = [[] for _ in range(PARTS)]
+    for name in sorted(filter(is_test, files), key=lambda name: (-len(files[name]), name)):
+        min(parts, key=lambda part: sum(len(files[n]) for n in part)).append(name)
+    return [part for part in parts if part]
+
+
+def run_suite(files):
+    """Run every test once, each part in its own process and folder. One lost part stops it all."""
+    parts = split(files)
+    if not parts:
+        raise ValueError("No tests to run")
+    with ThreadPoolExecutor(len(parts)) as pool:
+        return summary(list(pool.map(lambda part: child(files, suite=part), parts)))
 
 
 def child(files, *, suite=None):
@@ -231,6 +255,7 @@ def invalid_number(value):
 
 
 def read_suite(path, exit_code):
+    """The names one pytest process reported: all, failed and skipped."""
     ids, failed, skipped = [], [], []
     for test in ElementTree.parse(path).iter("testcase"):
         name = test.attrib["classname"] + "::" + test.attrib["name"]
@@ -241,6 +266,14 @@ def read_suite(path, exit_code):
             skipped.append(name)
     if not ids or len(ids) != len(set(ids)) or exit_code != int(bool(failed)):
         raise ValueError(f"Incomplete or inconsistent pytest evidence (exit {exit_code})")
+    return ids, failed, skipped
+
+
+def summary(parts):
+    """Join what the parts reported into one result."""
+    ids, failed, skipped = (sum(names, []) for names in zip(*parts))
+    if len(ids) != len(set(ids)):
+        raise ValueError("A test ran in more than one part")
     groups = {}
     for name in ids:
         module = name.split("::")[0].split(".")[-1]
@@ -263,10 +296,10 @@ def measure(files, base, extra):
     goals = benchmark.OBJECTIVES
     if not isinstance(observations, dict) or set(observations) != gates.keys() | goals.keys():
         raise ValueError("Incomplete or unknown observations")
-    suite = child(frozen, suite=["tests"])
+    suite = run_suite(frozen)
     if suite["ids_sha256"] != SUITE_ID:
         raise ValueError("Regression inventory differs from the pinned suite")
-    additional = child(files, suite=extra) if extra else None
+    additional = summary([child(files, suite=extra)]) if extra else None
     if extra and any(Path(p).stem not in additional["by_module"] for p in extra):
         raise ValueError("Incomplete additional test collection")
     return {

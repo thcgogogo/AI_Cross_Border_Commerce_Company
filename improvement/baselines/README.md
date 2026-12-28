@@ -30,9 +30,11 @@ No test was removed or skipped. The commit is part of `main`.
 Do not measure across 00:00 Shanghai time (16:00 UTC): some tests read the date once, and
 one needs its files to be two minutes old on the same day.
 
-The suite took about 14 min 45 s on 2026-12-28, and `runner.child` stops it at 15 minutes. A
-slower or busier computer can therefore get `INCONCLUSIVE`, and the next baseline, which will
-hold more tests, needs a longer limit or a run in parts first.
+In one process the suite took about 14 min 45 s on 2026-12-28, and `runner.child` stops a
+process at 15 minutes. So the evaluator deals the test files into four fixed parts (`PARTS` in
+`runner.py`) and runs them at the same time: the slowest part took 4 min 50 s that day. A part
+that is stopped or lost gives `INCONCLUSIVE`, never a result from the other three. When the
+slowest part comes near 10 minutes, change `PARTS` before the next promotion.
 
 ## Version 10 (archived)
 

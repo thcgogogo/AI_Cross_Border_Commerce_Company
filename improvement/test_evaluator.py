@@ -219,6 +219,69 @@ class TestEvidence(unittest.TestCase):
         self.assertFalse(runner.changes(base, {"app.py": code + b"# comment\nX = 42"})[1])
 
 
+class TestParts(unittest.TestCase):
+    """The pinned suite runs in parts at the same time and gives the result of one run."""
+
+    def setUp(self):
+        self.files = {f"tests/test_{name}.py": b"def test_it():\n    pass\n"
+                      for name in ("a", "b", "c", "d", "e")}
+
+    def test_every_pinned_file_is_in_one_part(self):
+        files = runner.snapshot(runner.HERE.parent, runner.BASE)
+        parts = runner.split(files)
+        self.assertEqual(len(parts), runner.PARTS)
+        self.assertEqual(sorted(sum(parts, [])), sorted(filter(runner.is_test, files)))
+        self.assertEqual(parts, runner.split(dict(reversed(files.items()))))
+        sizes = [sum(len(files[name]) for name in part) for part in parts]
+        self.assertLess(max(sizes), 1.1 * min(sizes))
+
+    def test_joined_names_are_the_pinned_inventory(self):
+        # Every test is reported as skipped, so this checks the names without the long run.
+        files = runner.snapshot(runner.HERE.parent, runner.BASE)
+        files["tests/conftest.py"] += b"""
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        item.add_marker(pytest.mark.skip)
+"""
+        suite = runner.run_suite(files)
+        self.assertEqual(suite["ids_sha256"], runner.SUITE_ID)
+        self.assertEqual(suite["collected"], runner.BASELINE_TEST_COUNT)
+        self.assertEqual(len(suite["skipped"]), runner.BASELINE_TEST_COUNT)
+
+    def test_parts_give_the_result_of_one_run(self):
+        self.files["tests/test_c.py"] = b"def test_it():\n    assert False\n"
+        suite = runner.run_suite(self.files)
+        self.assertEqual(suite, runner.summary([runner.child(self.files, suite=["tests"])]))
+        self.assertEqual(suite["failed"], ["tests.test_c::test_it"])
+        self.assertEqual((suite["collected"], suite["passed"]), (5, 4))
+
+    def test_a_lost_part_is_an_error(self):
+        for lost in (b"import os\ndef test_it():\n    os._exit(0)\n", b"import nothing_here\n"):
+            with self.subTest(lost=lost), self.assertRaises(ValueError):
+                runner.run_suite(dict(self.files, **{"tests/test_c.py": lost}))
+        with self.assertRaises(ValueError):
+            runner.run_suite({"app.py": b""})
+
+    def test_a_part_that_takes_too_long_is_an_error(self):
+        def slow(files, *, suite):
+            if "tests/test_c.py" in suite:
+                raise runner.subprocess.TimeoutExpired("pytest", 900)
+            return ["x::" + suite[0]], [], []
+        with patch.object(runner, "child", side_effect=slow):
+            with self.assertRaises(runner.subprocess.TimeoutExpired):
+                runner.run_suite(self.files)
+
+    def test_a_missing_or_doubled_test_is_an_error(self):
+        good = {**benchmark.reference(), **benchmark.OBJECTIVES}
+        part = (["tests.test_a::test_it"], [], [])
+        with self.assertRaisesRegex(ValueError, "more than one part"):
+            runner.summary([part, part])
+        with patch.object(runner, "child", side_effect=[good, good, part]):
+            with self.assertRaisesRegex(ValueError, "inventory differs"):
+                runner.measure({}, {"tests/test_a.py": b""}, [])
+
+
 class TestRealObservations(unittest.TestCase):
     def test_truncated_fees_do_not_pass(self):
         files = runner.snapshot(runner.HERE.parent, runner.BASE)
