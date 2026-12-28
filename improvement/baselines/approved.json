@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "v11",
-  "commit": "aa37a8e479b45168519e88c6c21c712846311aef",
-  "test_inventory_sha256": "76ea9835f59d5b22a2d5a68a12f3392db163671b3086616f0fa57724b76be6c2",
-  "regression_test_count": 2838,
+  "version": "v12",
+  "commit": "39f5e05a635d8a94a43d019d4fc13ff88863ef22",
+  "test_inventory_sha256": "fef87f8beb1ab2e1ceeefcc089a082c3f4424d16048bcd67b43fe120c9cdd1ce",
+  "regression_test_count": 3000,
   "approved": true,
   "approved_by": "Bruce Tang",
-  "approved_at": "2026-12-28",
-  "approval_note": "Accounts and passwords: one-time links to invite a seller and for a new password, blocking, a password change and the history of each account, with migration 0027_account_access (PR #48), and the new look with its fixes (PRs #46 and #47). Merged into main before it was promoted. Two protected places changed, as approved: run_council in agent_team/fusion_runtime.py hands the caller's context to its threads, and HEAD in tests/test_migration_0020.py names the new migration. The pinned inventory adds 135 tests: 132 in 6 new modules and 3 that tests/test_account_data.py makes for the 3 new tables. No test was removed or skipped. v1-v10 are archived."
+  "approved_at": "2026-12-29",
+  "approval_note": "Password links, invitations and notices by email (PR #52), each seller's own key pays for the AI they use (PR #53), the evaluator in four parts (PR #50) and two tests that no longer fail by chance (PR #51). All merged into main before it was promoted. Protected changes, each approved before it was made: improvement/runner.py runs the pinned suite in four parts and keeps the full test names under pytest 9.2, and one test each in tests/test_acquisition_titles.py and tests/test_model_keys.py looks for text that random data cannot hold. The pinned inventory adds 162 tests in 4 new modules. No test was removed, renamed or skipped. The protected application code is unchanged and there is no new migration. v1-v11 are archived."
 }
