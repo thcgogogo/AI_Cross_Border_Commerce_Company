@@ -5,31 +5,35 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 9 (active)
+## Version 10 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v9` |
-| Commit | `45aeb28f0a504d6df7a7e79b85a71506e2b0e79b` |
-| Regression tests | 2553 |
+| Version | `v10` |
+| Commit | `72d64a8d0696ceb89149b21086779a657bea900d` |
+| Regression tests | 2703 |
 | Approval | Bruce Tang, 2026-12-28 |
 
-Version 9 promotes everything merged since v8: feedback saved for the right report (PR
-#37), 商品视频 (#38), the corrections from the chat trials (#39, #40) and the current
-Alibaba models (#41, #42). The pinned inventory adds 242 tests in 5 new modules.
+Version 10 promotes the usage records (PR #44): the owner page, sales totals by month, and a
+seller's right to a copy of their data and to its deletion, with migration
+`0026_usage_records`. The pinned inventory adds 150 tests in 6 new modules.
 
-Five parametrised tests were named after the day they ran, in
-`tests/test_chat_files.py` and `tests/test_real_export_headers.py`, so v8 could be
-measured on 2026-12-27 only. All ten cases of those two tests have fixed names now, and
-`tests/test_fixed_test_names.py` compares all names on two dates. Four assertions, in
-`tests/test_model_keys.py` and `tests/test_research_agent.py`, name the current models.
-No test was removed or skipped, and there is no new migration. In the protected
-architecture only three things of Fusion changed: which models its list offers, its two
-presets and the model named in its hint about images.
+One line of a pinned test changed: `HEAD` in `tests/test_migration_0020.py` names the new
+migration. No test was removed or skipped, and the protected architecture is unchanged.
+
+The commit is the last one of the feature branch, so PR #44 has to go in with a merge commit.
+After a squash or rebase the commit is not part of `main`, and v10 needs the new one.
 
 Do not measure across 00:00 Shanghai time (16:00 UTC): some tests read the date once, and
 one needs its files to be two minutes old on the same day. The suite takes about 13
 minutes of the 15 that `runner.child` allows it.
+
+## Version 9 (archived)
+
+`archive/v9.json` records the fix for report feedback (PR #37), 商品视频 (#38), the
+corrections from the chat trials (#39, #40) and the current Alibaba models (#41, #42). It gave
+five tests fixed names that had held the day they ran. Its source commit is
+`45aeb28f0a504d6df7a7e79b85a71506e2b0e79b` (2553 tests).
 
 ## Version 8 (archived)
 

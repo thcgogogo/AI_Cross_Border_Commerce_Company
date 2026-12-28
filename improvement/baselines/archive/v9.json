@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "v9",
+  "commit": "45aeb28f0a504d6df7a7e79b85a71506e2b0e79b",
+  "test_inventory_sha256": "37d281ce9fcb9992e2cc2c86281af1308a3dd9120e8ac7fc29366f7238bc1147",
+  "regression_test_count": 2553,
+  "approved": true,
+  "approved_by": "Bruce Tang",
+  "approved_at": "2026-12-28",
+  "approval_note": "Product videos, the corrections from the chat trials, the feedback fix and the current Alibaba models (PRs #37-#42), merged into main and promoted after BASELINE_OK, the 2553-test suite and the evaluator and Company Lab self-tests passed. The pinned inventory adds 242 tests in 5 new modules. Five parametrised tests were named after the day they ran, so v8 could be measured on 2026-12-27 only; the ten cases of those two tests have fixed names now. Two further pinned test files name the current Alibaba models. No test was removed or skipped, and there is no new migration. In the protected architecture only Fusion's model list, presets and image hint changed. v1-v8 are archived."
+}
