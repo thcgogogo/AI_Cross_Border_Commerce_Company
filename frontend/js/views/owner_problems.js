@@ -1,7 +1,7 @@
 // ===========================================================================
 // owner_problems.js — two cards of the owner page, in English:
 //
-//   Problems   whether timed work, email and the disk are fine, and which work failed for whom
+//   Problems   whether timed work, email, the disk and the backup are fine, and which work failed for whom
 //              (agent_team/owner_watch.py). What a seller can put right stands apart, folded.
 //   Messages   what sellers wrote (agent_team/support.py). A click has it translated. The answer is
 //              typed in English, and its Chinese is on the page before it goes out.
@@ -16,7 +16,7 @@ import { time } from "./owner_parts.js";
 const quiet = (e) => isAuthError(e) || e.status === 403;      // the page says it already
 
 // ---- problems --------------------------------------------------------------------------------------
-const PARTS = { worker: "Timed work", email: "Email", disk: "Disk" };
+const PARTS = { worker: "Timed work", email: "Email", disk: "Disk", backup: "Backup" };
 const pill = (ok) => (ok ? `<span class="pill pill-done">Fine</span>` : ok === false
   ? `<span class="pill pill-error">Fault</span>` : `<span class="pill pill-idle">Not known</span>`);
 
@@ -29,7 +29,7 @@ function problemsHTML({ health, days, failed, more }) {
   const mine = failed.filter((f) => !f.seller);
   const theirs = failed.filter((f) => f.seller);
   return `<section class="card owner-who"><h2 class="acq-h">Problems</h2>
-    <ul class="owner-health">${Object.entries(PARTS).map(([key, name]) =>
+    <ul class="owner-health">${Object.entries(PARTS).filter(([key]) => health[key]).map(([key, name]) =>
     `<li>${pill(health[key].ok)}<b>${name}</b><span>${esc(health[key].text)}${health[key].at ? ` ${esc(time(health[key].at))}` : ""}</span></li>`).join("")}</ul>
     <h3 class="acq-h">Work that failed in the last ${days} days</h3>
     ${failuresHTML(mine)}

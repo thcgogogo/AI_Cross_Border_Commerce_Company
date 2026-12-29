@@ -27,6 +27,7 @@ mkdir -p "$WEEKLY_DIR"
 save_files() {
   local code=0
   docker compose exec -T app tar -C /app -czf - --exclude=memory_store/model_keys \
+    --exclude=memory_store/last_backup \
     data outputs uploads memory_store > "$1.part" || code=$?
   # 1 says that a file changed while it was read, which is normal while people work.
   if [ "$code" -gt 1 ] || [ ! -s "$1.part" ] || ! tar -tzf "$1.part" > /dev/null 2>&1; then

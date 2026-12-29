@@ -2,8 +2,8 @@
 owner_watch.py — the owner of the site hears of a fault before a seller has to say so.
 
 `patrol` looks every few minutes: it ends work that was cut off (run_repair.py) and sends the owner
-one email when work failed, the timed work stopped, email stopped, a disk is nearly full or a seller
-wrote. The same facts stand on /owner under "Problems" (`standing`), where nothing has to be sent.
+one email when work failed, the timed work stopped, email stopped, a disk is nearly full, the nightly
+backup did not work or a seller wrote. The same facts stand on /owner under "Problems" (`standing`), where nothing has to be sent.
 
   who looks   the built-in job "owner-watch", which runs with the timed work; and, where a worker of
               its own does that work, every web process after /healthz (`look_soon`), because a worker
@@ -117,10 +117,30 @@ def _disk():
             "text": f"{int(full)}% full, {free / 1e9:,.1f} GB free."}
 
 
+def _backup(now):
+    """The last good backup of a server. scripts/backup.sh leaves its time in a file once all of it
+    worked, and restore.sh the day that was brought back."""
+    try:
+        with open(os.path.join(config.data_path("MEMORY_DIR", "memory_store"), "last_backup"),
+                  encoding="ascii") as fh:
+            at = datetime.strptime(fh.read().strip(), "%Y-%m-%dT%H:%M:%SZ")
+    except FileNotFoundError:
+        return {"ok": None, "text": "None has been made yet. Section 3 of docs/ops.md says how to "
+                                    "have one made every night."}
+    except (OSError, ValueError):
+        return {"ok": None, "text": "Not known: the time of the last one could not be read."}
+    if now - at <= timedelta(hours=config.backup_late_hours()):
+        return {"ok": True, "text": "Working. The last good one:", "at": access._iso(at)}
+    return {"ok": False, "text": "Too long ago. backups/backup.log on the server says why. "
+                                 "The last good one:", "at": access._iso(at)}
+
+
 def health(now=None, here=False, alerts=True):
-    """`here`: whether this process does the timed work itself."""
+    """`here`: whether this process does the timed work itself. A computer of one's own has no
+    nightly backup, so nothing is said about it there."""
     now = now or datetime.utcnow()
-    return {"worker": _worker(now, here), "email": _email(alerts), "disk": _disk()}
+    return {"worker": _worker(now, here), "email": _email(alerts), "disk": _disk(),
+            **({"backup": _backup(now)} if config.is_production() else {})}
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +296,8 @@ def standing(here=False):
 _LASTING = {"worker": "The timed work has stopped: reports on a schedule and the morning summaries "
                       "do not go out.",
             "email": "Email does not work, or did not for a while: one could not be sent.",
-            "disk": "A disk of the server is nearly full."}
+            "disk": "A disk of the server is nearly full.",
+            "backup": "There has been no good backup of the site for too long."}
 _TEXT = """{site} found something that needs you.
 
 {lines}

@@ -329,7 +329,10 @@ and add this line at the end (02:30, by the clock of the server):
 ```
 
 When something could not be saved, the script ends with `ERROR` and leaves no file that looks like a
-backup. **Nothing sends you a message then**, so look at `backups/backup.log` now and then.
+backup; `backups/backup.log` says why. The owner page (`/owner`, under **Problems**) shows when the last good
+backup was made, and you get an email when that is more than 36 hours ago (`BACKUP_LATE_HOURS`; set it to 200 if
+you make them by hand once a week). While none has ever been made, only the page says so. After a restore the
+page shows the day that was brought back, until the next backup.
 
 **A copy elsewhere (recommended).** The backups lie on the same disk as the site. Install
 [rclone](https://rclone.org), set up your storage in it (any S3-compatible one), and name it in `.env`:
@@ -456,6 +459,7 @@ no file and no figure.
 | The timed work stopped (`scheduler` container) | after 10 minutes without a sign of life |
 | Email stopped working | on `/owner` at once; by WeCom if your own account has a group in its settings, else by email once it works again |
 | A disk is nearly full (`DISK_FULL_PERCENT`, 90) | in the next round |
+| The last good backup is too old (`BACKUP_LATE_HOURS`, 36) | in the next round |
 | A seller wrote | in the next round |
 
 - **At most one email an hour, and none while all is well.** A fault that lasts is mentioned again after a week.

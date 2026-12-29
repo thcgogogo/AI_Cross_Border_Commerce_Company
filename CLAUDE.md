@@ -578,7 +578,9 @@ own 企业微信 group): counts and kinds only. The same facts are "Problems" on
 `runs`, `acq_drafts`, `scheduled_jobs` and `deliveries`, **never from `usage_*`**, and `_reason` turns an error into plain English:
 the text of an error never leaves that function. A fault of the seller's own (`KeyRefused`, a message without a class name in
 front) is shown and never sent, so **a workflow that refuses a file must keep raising it that way**. `marks.py` keeps names with a
-time in `scheduler_heartbeat`, for everything that must hold over processes and restarts.
+time in `scheduler_heartbeat`, for everything that must hold over processes and restarts. On a server the last good backup is one of
+the things it watches: `backup.sh` leaves its time in `memory_store/last_backup` when all of it worked, `restore.sh` the day it brought
+back, and the copy itself leaves the file out (`BACKUP_LATE_HOURS`, 36).
 `run_repair.py` ends a run after `RUN_SILENT_MINUTES` without a sign of life: the time of its stored state, which every step
 writes. There is no status "interrupted" in the table: the row is `failed`, and `was_cut` knows it by `interrupted` in the stored
 state or by `-cut` at the end of `report_path`. A new kind of run needs a stored state, or must end within the hour.

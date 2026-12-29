@@ -72,4 +72,9 @@ keep_newest 14 "$BACKUP_DIR"/20??-??-??.sql.gz
 keep_newest 8 "$WEEKLY_DIR"/20??-??-??.sql.gz
 keep_newest "$(setting BACKUP_KEEP_FILES 3)" "$BACKUP_DIR"/20??-??-??.files.tar.gz
 
+# Only now, when everything worked: the owner page shows this time, and the owner gets an email when
+# it is too long ago (agent_team/owner_watch.py).
+docker compose exec -T app sh -c "date -u +%FT%TZ > /app/memory_store/last_backup" \
+  || echo "[backup] the owner page could not be told of this backup" >&2
+
 echo "[backup] done."

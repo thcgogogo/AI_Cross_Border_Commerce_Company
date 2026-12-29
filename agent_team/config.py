@@ -533,6 +533,12 @@ def run_silent_minutes():
     return _env_int("RUN_SILENT_MINUTES", 60) or 60
 
 
+def backup_late_hours():
+    """How old the last good backup of a server may be before the owner hears of it
+    (BACKUP_LATE_HOURS, default 36: the afternoon after a night without one)."""
+    return _env_int("BACKUP_LATE_HOURS", 36) or 36
+
+
 def disk_full_percent():
     """How full a disk may be before the owner hears of it (DISK_FULL_PERCENT, default 90)."""
     return min(_env_int("DISK_FULL_PERCENT", 90) or 90, 100)
