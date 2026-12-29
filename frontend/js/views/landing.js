@@ -67,6 +67,12 @@ const outside = (href, label, cls = "") => (href
 const install = (cls) => (repoUrl() ? outside(`${repoUrl()}#quick-start`, "自己安装一份", cls)
   : `<a class="${cls}" href="/help/quickstart">自己安装一份</a>`);
 
+// 问题反馈 for somebody without an account: what the owner of this site has set up, or nothing.
+const help = () => {
+  const { url, contact } = (state.meta && state.meta.visitors_help) || {};
+  return url ? outside(url, "问题反馈") : contact ? `<span>问题反馈：${esc(contact)}</span>` : "";
+};
+
 const itemHTML = (i) => `<li class="chat-item"><span class="pill ${i.tone}">${i.verdict}</span>
     <div class="chat-item-text"><b>${i.name}</b><p>${i.why}</p>${i.how ? `<p class="how">${i.how}</p>` : ""}</div>
     <ul class="chat-figures">${i.figures.map(([k, v]) => `<li><span>${k}</span><b>${v}</b></li>`).join("")}</ul></li>`;
@@ -123,7 +129,7 @@ function html() {
 
   <footer class="lp-foot"><div class="lp-wrap">
     <a class="brand" href="/" data-nav>${MARK}<span>Tangent AI</span></a>
-    <a href="/help">帮助中心</a><a href="/changelog">更新日志</a>${outside(issuesUrl(), "问题反馈")}${
+    <a href="/help">帮助中心</a><a href="/changelog">更新日志</a>${help()}${
   outside(repoUrl(), "源代码")}${repoUrl() ? outside(`${repoUrl()}/blob/main/LICENSE`, "MIT 许可证") : ""}
   </div></footer>
 </div>`;

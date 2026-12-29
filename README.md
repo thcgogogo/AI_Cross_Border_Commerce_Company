@@ -99,7 +99,8 @@ app opens on **聊天**; drop in a report, or click a ready-made question. For t
 listing. There is no menu. **全部页面** beside the chat lists every page behind it (今日, 获客, 商品素材,
 跨境财务, 经营报告, 市场情报), **Fusion** (the multi-model chat) is linked under your past chats, and
 **设置** in the top bar holds your model keys, the watched folder and the morning email. 帮助中心 and
-更新日志 are in the footer · bugs and questions: **问题反馈** (GitHub Issues).
+更新日志 are in the footer · **问题反馈** is a private message to the owner of the site; for the owner it opens
+the GitHub Issues of this project.
 
 ### Several sellers on one server
 

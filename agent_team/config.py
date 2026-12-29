@@ -257,6 +257,10 @@ def backup_remote():
 # A heartbeat is written every ~60s, so 120s tolerates one missed beat.
 HEARTBEAT_STALE_SECS = 120
 
+# How long the worker of the timed jobs may be silent before the owner hears of it
+# (owner_watch.py). Long enough for a restart or an update.
+WORKER_SILENT_MINUTES = 10
+
 
 # ===========================================================================
 # SECURITY & ABUSE HARDENING (Phase 8)
@@ -515,6 +519,17 @@ def usage_keep_days():
     return _env_int("USAGE_KEEP_DAYS", 365) or 365
 
 
+def run_silent_minutes():
+    """How long a run may give no sign of life before it counts as cut off (RUN_SILENT_MINUTES,
+    default 60). One call of a model can be silent for ten minutes, so less than 30 is not wise."""
+    return _env_int("RUN_SILENT_MINUTES", 60) or 60
+
+
+def disk_full_percent():
+    """How full a disk may be before the owner hears of it (DISK_FULL_PERCENT, default 90)."""
+    return min(_env_int("DISK_FULL_PERCENT", 90) or 90, 100)
+
+
 def owner_email():
     """Whose account is the owner's, who sees /owner. Blank means the first account created."""
     return _env("OWNER_EMAIL").lower()
@@ -536,7 +551,8 @@ def own_mailbox_for_reminders():
 
 
 def site_contact():
-    """What the notice says about who runs this site and how to reach them (SITE_CONTACT)."""
+    """Who runs this site and how to reach them (SITE_CONTACT): in the notice, and where a visitor
+    without an account finds 问题反馈."""
     return _env("SITE_CONTACT")[:200]
 
 
@@ -552,9 +568,14 @@ def app_base_url():
 DEFAULT_ISSUES_URL = "https://github.com/thcgogogo/AI_Cross_Border_Commerce_Company/issues"
 
 
+def chosen_issues_url():
+    """ISSUES_URL, the page the owner of this site chose for problems, or ""."""
+    return _env("ISSUES_URL")
+
+
 def issues_url():
-    """Where the 问题反馈 links point: ISSUES_URL, else this project's GitHub Issues."""
-    return _env("ISSUES_URL") or DEFAULT_ISSUES_URL
+    """Where problems with the software itself go: ISSUES_URL, else this project's GitHub Issues."""
+    return chosen_issues_url() or DEFAULT_ISSUES_URL
 
 
 # ===========================================================================

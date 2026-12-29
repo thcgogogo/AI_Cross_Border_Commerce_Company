@@ -8,6 +8,7 @@
 import * as api from "../api.js";
 import { state, loadAgents, loadIndustries } from "../state.js";
 import { esc, fmtBytes, pageHead, statusPillHTML, renderMarkdown } from "../components.js";
+import { tellOwnerHTML } from "../errors.js";
 import { startRunFeed } from "../run_feed.js";
 import { askForKey } from "./model_keys.js";
 
@@ -152,10 +153,10 @@ export function mount(el, ctx) {
   });
 
   // ---- start the run ------------------------------------------------------------
-  function showError(msg) {
+  function showError(msg, code) {
     const p = $("rnErr");
     p.hidden = false;
-    p.textContent = msg;
+    p.innerHTML = esc(msg) + (code ? tellOwnerHTML(code) : "");
   }
 
   function composedGoal() {
@@ -212,7 +213,7 @@ export function mount(el, ctx) {
         $("rnForm").hidden = false;
         const b = $("rnStart");
         b.disabled = false; b.textContent = "开始生成";
-        showError("生成出错：" + (msg || "未知错误"));
+        showError("生成出错：" + (msg || "未知错误"), "run_failed");
       },
     });
   });

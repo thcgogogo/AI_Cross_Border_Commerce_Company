@@ -42,7 +42,7 @@ Five surfaces, all sign-in required. The first is the front page, the others are
 `/` is the landing page for visitors; a signed-in seller always starts at 聊天. There is **no menu**: a new page
 goes into `pages` in `chat.yaml` (全部页面 beside the chat), or nobody finds it. **设置** (`/settings`) is in the
 account area. The owner of the install also has **Owner page** (`/owner`), the only screen in English: who can sign in
-(see "Accounts") and how every account uses the app (see "Usage records"). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
+and what went wrong (see "Accounts") and how every account uses the app (see "Usage records"). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
 
 ## Commands
@@ -84,7 +84,7 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
   `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
   `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`,
   `/api/acquisition*`, `/api/chat*`, `/api/model-keys*`, `/api/usage*`, `/api/account/*`,
-  `/api/owner/*`), the help pages and
+  `/api/owner/*`, `/api/messages*`), the help pages and
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
@@ -534,7 +534,7 @@ None, so every route sees a visitor. Timed work asks for itself: a **new built-i
 `app._timed_customer`**, and whatever sends goes through `delivery._send_each_once`, which checks once more. Nothing is
 switched off, so unblocking brings everything back. **History** is the audit log in English words; the owner's actions are stored
 as `block cus_…` or `invite link:12`, without an address. The texts of `access.py` are English, those of `app.py` Chinese.
-`support_messages` and `terms_acceptances` are empty tables for later steps.
+`terms_acceptances` is an empty table for a later step.
 
 **Mail about accounts** is `account_mail.py`: 忘记密码 (`/api/forgot`), invitations, a note after every new password, the owner's
 test. Off without `SMTP_HOST`, and then all of the above works as it is; `/api/meta` says `password_by_email`, off too on a server
@@ -546,6 +546,24 @@ a `deliveries` row with a channel `mail_…`, written before the server is calle
 failures in English (`_why`). `mailed_at` is set only when the mail server took it, and a mailed link is not in the answer to the
 owner, so its use confirms the address. The texts hold no name, no address and no contact: Alibaba refuses mail that mentions
 WeChat or QQ. No real mail service has been tried.
+
+**Problems reach the owner.** `owner_watch.py` looks every five minutes (built-in job `owner-watch`; with `RUN_SCHEDULER=0` also
+every web process after `/healthz`, because the worker cannot report its own death; `marks.claim` lets one of them win). It
+ends work that was cut off, then sends the owner at most one email an hour (`ALERT` of `account_mail.py`, else the owner's
+own 企业微信 group): counts and kinds only. The same facts are "Problems" on `/owner` (`standing`). What failed is read from
+`runs`, `acq_drafts`, `scheduled_jobs` and `deliveries`, **never from `usage_*`**, and `_reason` turns an error into plain English:
+the text of an error never leaves that function. A fault of the seller's own (`KeyRefused`, a message without a class name in
+front) is shown and never sent, so **a workflow that refuses a file must keep raising it that way**. `marks.py` keeps names with a
+time in `scheduler_heartbeat`, for everything that must hold over processes and restarts.
+`run_repair.py` ends a run after `RUN_SILENT_MINUTES` without a sign of life: the time of its stored state, which every step
+writes. There is no status "interrupted" in the table: the row is `failed`, and `was_cut` knows it by `interrupted` in the stored
+state or by `-cut` at the end of `report_path`. A new kind of run needs a stored state, or must end within the hour.
+**Messages** (`support.py`, `js/support.js`, `views/owner_problems.js`): one conversation per account in `support_messages`,
+encrypted. 问题反馈, error cards and failed runs open the form (`data-message="<code>"`, or any link to `#messages`); the page and
+the code go along, nothing else. The owner's answer is translated first and kept as one row with `page = "unsent"`, which the
+seller and the copy of the data never see; `send` sends exactly the text the owner saw (`_version`). A translation runs only
+after a click, on the owner's keys, and never twice for a text. The email about an answer says only that there is one. Visitors
+get `ISSUES_URL` or `SITE_CONTACT`, never the project's page (`visitors_help` in `/api/meta`).
 
 ### Usage records
 使用记录 on screen; `docs/usage-records.md` has the rules and the reasons. What accounts do with the app, for the
@@ -606,7 +624,8 @@ product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok S
 商品素材 (Listing 改进, 商品图片, 商品视频); 聊天 (the front page, eleven topics, work buttons, report / finance / photo / new-product files, PDF);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
 (own keys for 聊天 and the writers of 商品素材 and 获客, and on a server for everything a seller does with AI); usage records with the owner page, a copy of an account's data and its
-deletion; invitations, blocking and reset links from the owner page; password links, invitations and notes by email. Planned (no code
+deletion; invitations, blocking and reset links from the owner page; password links, invitations and notes by email; messages to the
+owner, warnings by email and the repair of interrupted work. Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.

@@ -371,7 +371,7 @@ Stopping the scheduler (`docker compose stop scheduler`) should flip
 `scheduler_stale` to `true` within about two minutes while the site stays up;
 `docker compose start scheduler` brings it back.
 
-To see that the built-in jobs are loaded, look for `sys-market-intel-daily`,
+To see that the built-in jobs are loaded, look for `sys-owner-watch`, `sys-market-intel-daily`,
 `sys-cash-position-cadence` and `sys-fusion-attachments-prune-nightly` in the start line:
 
 ```bash
@@ -396,6 +396,39 @@ docker compose logs scheduler | grep running
   120 seconds without one is reported as stale.
 - **Model cost:** each run records its cost at catalog prices in `runs.total_cost_yuan`.
   Your providers' consoles are the source of truth for what you are billed.
+
+### When something goes wrong
+
+You should hear of a fault before a seller has to tell you. The owner page (`/owner`) shows it all under
+**Problems** and **Messages**. With email set up (§2), one email to the owner's address says that there is
+something to look at: how many pieces of work of which kind failed, and what stopped. It names no account,
+no file and no figure.
+
+| What | When you hear of it |
+|---|---|
+| Work failed or was cut off | in the next round (every 5 minutes) |
+| The timed work stopped (`scheduler` container) | after 10 minutes without a sign of life |
+| Email stopped working | on `/owner` at once; by WeCom if your own account has a group in its settings, else by email once it works again |
+| A disk is nearly full (`DISK_FULL_PERCENT`, 90) | in the next round |
+| A seller wrote | in the next round |
+
+- **At most one email an hour, and none while all is well.** A fault that lasts is mentioned again after a week.
+  A warning that could not be sent is tried again after six hours.
+- **What only the seller can put right** (no key, a refused key, a file that does not fit) is listed on `/owner`,
+  folded, and never sent to you.
+- **Work that a restart cut off** ends after an hour without a sign of life (`RUN_SILENT_MINUTES`). The seller reads
+  that it was cut off and can start again. Work that was only slow and finishes after all still counts as finished.
+- **The worker cannot report its own death**, so the web app watches it, each time something asks `/healthz`.
+  Docker does that every 15 seconds. Without Docker, let your monitoring ask for it, and set `RUN_SCHEDULER=0` for
+  the web app when `scheduler.py` runs on its own.
+- **If the whole server is down, nothing here can tell you.** Only a service outside of it that asks `/healthz` can.
+- A page that breaks (HTTP 500) is only in the log and in Sentry. The seller sees an error card with a link
+  to write to you, and the code of the error comes along.
+
+**Messages.** 问题反馈 at the bottom of each page opens a private conversation with you. Under Messages, a click
+translates one message into English, and your English answer into Chinese, which you see before you send it.
+Your own AI key pays for that. The seller finds the answer in the app; the email they get says only that there
+is one, because Chinese mail services refuse mail that mentions WeChat or QQ, and the text is private.
 
 ## 7. Day-2 commands
 
@@ -486,4 +519,5 @@ both of these; this is the why, and what to change if your setup differs:
   `agent_team/helpdocs.py`.
 - `/changelog` → `CHANGELOG.md`. Add a release as a new `## ` heading at the top; every
   account then sees the **新功能** badge until they view the page.
-- 问题反馈 links point at `ISSUES_URL` (default: this project's GitHub Issues).
+- 问题反馈 opens a private message to the owner for sellers (§6). Visitors get `ISSUES_URL`, else
+  `SITE_CONTACT`, else nothing; the owner gets `ISSUES_URL`, else this project's GitHub Issues.

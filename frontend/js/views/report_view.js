@@ -7,6 +7,7 @@
 // customer-safe fields only.
 // ===========================================================================
 import * as api from "../api.js";
+import { tellOwnerHTML } from "../errors.js";
 import { state } from "../state.js";
 import { esc, glide, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 
@@ -126,14 +127,16 @@ function termsBannerHTML(runId, terms) {
     </div>`;
 }
 
-function unavailableHTML(runId, message, downloadUrl) {
+function unavailableHTML(runId, message, downloadUrl, failed) {
   return `<div class="page page-narrow">
       <div class="empty" style="margin-top:30px;">
         <div class="empty-icon" aria-hidden="true"></div>
         <div class="empty-title">报告 #${esc(runId)}</div>
         <p class="empty-lead">${esc(message || "报告内容不可用。")}</p>
         ${downloadUrl ? `<a class="run-btn" style="display:block;max-width:280px;margin:18px auto 0;text-decoration:none;text-align:center;" href="${esc(downloadUrl)}">下载 PDF</a>` : ""}
+        ${failed ? '<a class="run-btn" href="/new" data-nav>重新生成一份</a>' : ""}
         <button type="button" class="ghost-btn" id="rvBack" style="max-width:280px;margin:12px auto 0;">返回历史报告</button>
+        ${failed ? tellOwnerHTML("run_failed") : ""}
       </div>
     </div>`;
 }
@@ -146,9 +149,10 @@ export async function mount(el, ctx) {
   let report;
   try {
     report = await api.getReport(runId);
+    if (report.error) throw new api.ApiError(report.error, 200, report);   // it was never finished
   } catch (e) {
     const data = e.data || {};
-    el.innerHTML = unavailableHTML(runId, data.error || e.message, data.download_url);
+    el.innerHTML = unavailableHTML(runId, data.error || e.message, data.download_url, data.status === "failed");
     const back = el.querySelector("#rvBack");
     if (back) back.addEventListener("click", () => ctx.navigate("/reports"));
     return;

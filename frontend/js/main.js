@@ -10,6 +10,7 @@
 // ===========================================================================
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import "./usage.js";                    // 使用记录: the notice on top, and which page was opened
+import "./support.js";                  // 给站点所有者留言: the form behind 问题反馈, and answers
 import { esc } from "./components.js";
 import * as auth from "./views/auth.js";
 import * as onboarding from "./views/onboarding.js";
@@ -272,11 +273,16 @@ function renderFooter() {
     </div>`;
 }
 
-// 问题反馈 → the project's issue tracker (META.issues_url; "" before META loads).
+// 问题反馈: a seller writes to the owner of the site (support.js), the owner to the project
+// (META.issues_url), and a visitor uses what the owner has set up (META.visitors_help).
 function issuesLinkHTML(cls) {
-  const url = state.meta && state.meta.issues_url;
-  if (!url) return "";
-  return `<a${cls ? ` class="${cls}"` : ""} href="${esc(url)}" target="_blank" rel="noopener">问题反馈</a>`;
+  const attrs = cls ? ` class="${cls}"` : "";
+  const owner = state.usage && state.usage.is_owner;
+  if (state.account && !owner) return `<a${attrs} href="#messages" data-message>问题反馈</a>`;
+  const help = (state.meta && state.meta.visitors_help) || {};
+  const url = owner ? state.meta && state.meta.issues_url : help.url;
+  if (url) return `<a${attrs} href="${esc(url)}" target="_blank" rel="noopener">问题反馈</a>`;
+  return help.contact ? `<span${attrs}>问题反馈：${esc(help.contact)}</span>` : "";
 }
 
 function renderShell() {
@@ -315,6 +321,7 @@ async function boot() {
   // Shell chrome reacts to session / badge changes.
   bus.addEventListener("account", renderShell);
   bus.addEventListener("changelog", () => { renderFooter(); renderNav(); });
+  bus.addEventListener("usage", () => { renderFooter(); renderNav(); });   // says who the owner is
 
   // The sheet on phones.
   $("navSheet").addEventListener("click", (e) => {
