@@ -12,14 +12,23 @@ export class ApiError extends Error {
   }
 }
 
+// storage.js, work.js and terms.js listen beside every page: "refused" (what stops the account stands
+// on top of the page too), "started" (a piece of work, which may have to wait its turn) and "uploaded".
+const tell = (what, detail) => {
+  if (globalThis.dispatchEvent) globalThis.dispatchEvent(new CustomEvent(what, { detail }));
+};
+
 async function request(url, opts = {}) {
   const res = await fetch(url, opts);
   let data = null;
   try { data = await res.json(); } catch (e) { /* non-JSON body */ }
   if (!res.ok) {
     const msg = (data && data.error) || `请求失败（${res.status}）`;
+    if (data && data.code) tell("refused", data.code);
     throw new ApiError(msg, res.status, data);
   }
+  if (opts.method === "POST" && data && data.job_id) tell("started", data.job_id);
+  if (globalThis.FormData && opts.body instanceof FormData) tell("uploaded");
   return data;
 }
 
@@ -57,6 +66,12 @@ export const recordPage = (path) => postJSON("/api/usage/page", { path });
 export const getMessages = () => getJSON("/api/messages");
 export const writeMessage = (text, page, code) => postJSON("/api/messages", { text, page, code });
 export const readMessages = () => postJSON("/api/messages/read");
+export const getTerms = () => getJSON("/api/terms");
+export const acceptTerms = (version) => postJSON("/api/terms", { version });
+export const getOwnerTerms = () => getJSON("/api/owner/terms");
+export const getWork = () => getJSON("/api/work");
+export const getStorage = (look) => getJSON(`/api/storage${look ? "?look=1" : ""}`);
+export const tidyStorage = () => postJSON("/api/storage/tidy");
 export const exportURL = "/api/account/export";
 export const deleteAccount = (password) => postJSON("/api/account/delete", { password });
 export const getOwnerUsage = (days, account) =>
@@ -72,6 +87,9 @@ export const changePassword = (password, new_password) =>
   postJSON("/api/account/password", { password, new_password });
 export const getOwnerAccounts = () => getJSON("/api/owner/accounts");
 export const getOwnerHistory = (id) => getJSON(`/api/owner/history?account=${encodeURIComponent(id)}`);
+export const getOwnerStorage = () => getJSON("/api/owner/storage");
+export const setOwnerStorage = (id, gb) =>
+  postJSON(`/api/owner/accounts/${encodeURIComponent(id)}/storage`, { gb });
 export const inviteSeller = (email, byEmail = false) =>
   postJSON("/api/owner/invitations", { email, by_email: byEmail });
 export const getOwnerProblems = () => getJSON("/api/owner/problems");

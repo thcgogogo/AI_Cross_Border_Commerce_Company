@@ -664,6 +664,9 @@ OWN = {
     "POST /api/model-keys/<provider>/check": ask(provider=same("qwen")),
     "DELETE /api/model-keys/<provider>": ask(provider=same("qwen")),
     "GET /api/usage": ask(), "DELETE /api/usage": ask(),
+    # Nobody is asked to accept terms on one's own computer.
+    "GET /api/terms": ask(), "POST /api/terms": ask(body=same({"version": "2026-01-01"}), status=409),
+    "GET /api/storage": ask(), "POST /api/storage/tidy": ask(), "GET /api/work": ask(),
     "POST /api/usage": ask(body=same({"recording": False, "place": "settings"})),
     "POST /api/usage/page": ask(body=same({"path": "/chat"})),
     "GET /api/messages": ask(), "POST /api/messages": ask(body=same({"text": "neu"})),
@@ -698,6 +701,10 @@ OWNERS = {
     "POST /api/owner/accounts/<account_id>/reset-link": ask(account_id=lambda x: x.account),
     "POST /api/owner/accounts/<account_id>/blocked": ask(account_id=lambda x: x.account,
         body=same({"blocked": True})),
+    "GET /api/owner/storage": ask(), "GET /api/owner/terms": ask(),
+    # On one's own computer there is no limit that could be changed.
+    "POST /api/owner/accounts/<account_id>/storage": ask(account_id=lambda x: x.account,
+        body=same({"gb": 3}), status=409),
     "POST /api/owner/messages/read": ask(body=lambda x: {"account": x.account}),
     # The pretend model does not translate, so the owner is asked to try again.
     "POST /api/owner/messages/translate": ask(body=lambda x: {"id": x.message}, status=502),
@@ -711,7 +718,7 @@ OWNERS = {
 OPEN = {
     "POST /api/signup", "POST /api/login", "POST /api/invite", "POST /api/link", "POST /api/reset-link",
     "POST /api/forgot", "POST /api/send-code", "POST /api/reset-password", "GET /healthz", "GET /",
-    "GET /login", "GET /help", "GET /help/<slug>", "GET /changelog", "GET /<path:filename>",
+    "GET /login", "GET /help", "GET /help/<slug>", "GET /help/terms", "GET /help/terms/en", "GET /changelog", "GET /<path:filename>",
 }
 # These answer a visitor too: with a list that is the same for everybody, or that nobody is here.
 SAYS_LITTLE = {

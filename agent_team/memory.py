@@ -33,7 +33,7 @@ class SharedMemory:
         self._state = {
             "job_id": job_id,
             "goal": goal,
-            "status": "starting",          # starting | running | done | error
+            "status": "starting",          # starting | waiting | running | done | error
             "created_at": _now(),
             "documents": [],               # [{name, ext, chars, text, meta}]
             "tasks": [],                   # [{id, agent, instruction, status, result}]
@@ -126,6 +126,12 @@ class SharedMemory:
             self._state["deliverables"].append(entry)
             self._save()
             return entry
+
+    def touch(self):
+        """Say that this run is still there while it waits for its turn (work_queue.py): the time
+        of the stored state is its sign of life (run_repair.py)."""
+        with self._lock:
+            os.utime(self._path())
 
     # ---- status & final output -------------------------------------------
     def set_status(self, status):

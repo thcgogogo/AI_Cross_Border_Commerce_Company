@@ -101,11 +101,14 @@ from agent_team import (  # noqa: E402
     settlement_templates,
     site_owner,
     sms,
+    storage,
     studio,
     support,
+    terms,
     trends,
     usage,
     usage_report,
+    work_queue,
     workflow_chassis,
     workspace,
 )
@@ -403,6 +406,90 @@ def _council_done(_error):
         opened.__exit__(None, None, None)
 
 
+# 使用条款 (terms.py). An account that has not accepted the version in force can look at everything,
+# download it, delete, write to the owner, switch timed work off and leave: whoever does not agree has
+# to be able to go. Everything else waits for the answer. Reading is every GET; a new request that is
+# none waits too, unless it is named here.
+_WITHOUT_TERMS = {
+    "terms_accept", "signup", "login", "invite_accept", "link_check", "reset_by_link", "forgot_password",
+    "send_code", "reset_password", "logout", "logout_all", "account_password", "account_delete",
+    "message_write", "messages_read", "usage_choose", "usage_page", "storage_tidy",
+    "scheduled_jobs_delete"}
+_SWITCHES = {"scheduled_jobs_update": ("active", False), "today_digest": ("enabled", False),
+             "today_pickup": ("enabled", False), "market_intel_delivery_save": ("paused", True)}
+
+
+@app.before_request
+def _terms_first():
+    if (request.method in ("GET", "HEAD", "OPTIONS", "DELETE") or not request.path.startswith("/api/")
+            or request.endpoint in _WITHOUT_TERMS or not terms.in_force()):
+        return None
+    field, off = _SWITCHES.get(request.endpoint, ("", None))
+    if field and _json_dict().get(field) is off:
+        return None
+    customer = _current_customer()
+    if not customer or not terms.needed(customer["id"]):
+        return None
+    return jsonify({"error": "请先看过并同意使用条款，再继续。说明在页面上方。查看和下载数据、删除账户不用先同意。",
+                    "code": "terms_needed"}), 403
+
+
+# How much room an account may take (storage.py). The rule stands here and nowhere else, so that a
+# page which takes files cannot forget it: every request with a file in it is asked for its size
+# before the page sees it. The only other thing asked for is a product video, which the app makes.
+_MAKES_LARGE_FILES = ("studio_video_make",)
+
+
+@app.before_request
+def _room_for_files():
+    sent = request.mimetype == "multipart/form-data"
+    if not (sent or request.endpoint in _MAKES_LARGE_FILES) or request.method == "GET" or (
+            config.storage_limit_bytes() is None):
+        return None
+    customer, company_id = _brain_company()
+    if not company_id:                          # the page says that somebody has to sign in
+        return None
+    if sent and not any(f.filename for _name, f in request.files.items(multi=True)):
+        return None                             # a form without a file, such as one that deletes
+    try:
+        key = storage.admit(customer["id"], company_id, request.content_length or 0)
+    except storage.Full as e:
+        return jsonify({"error": str(e), "code": "storage_full"}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    if key:
+        g.room = company_id, key
+    return None
+
+
+@app.teardown_request
+def _files_arrived(_error):
+    room = g.pop("room", None)
+    if room:
+        try:
+            storage.arrived(*room)
+        except Exception:  # noqa: BLE001 — the files are there; the next look at them is right again
+            app.logger.exception("the room taken by company %s was not noted", room[0])
+
+
+# The requests that begin a larger piece of work (work_queue.py). Two of an account run at a time and
+# the next ones wait; when enough wait already, nothing more is begun.
+_STARTS_WORK = {"run", "recon_run", "ar_run", "crossborder_run", "cash_run", "market_intel_run",
+                "onboarding_generate", "fusion_conversation_handoff", "brain_import_start",
+                "brain_import_retry", "studio_video_make"}
+
+
+@app.before_request
+def _room_for_work():
+    if request.endpoint not in _STARTS_WORK or config.work_at_once() is None:
+        return None
+    try:
+        work_queue.ask(_brain_company()[1])
+    except work_queue.TooMany as e:
+        return jsonify({"error": str(e), "code": "work_full"}), e.status
+    return None
+
+
 # 使用记录 — what a request was, when it is on the list in usage.yaml (docs/usage-records.md).
 @got_request_exception.connect_via(app)
 def _note_exception(_sender, exception, **_extra):
@@ -510,6 +597,7 @@ def _validate_industry_packs_or_exit():
         model_keys.validate_pack()
         chat_facts.validate_pack()
         usage.validate_pack()
+        terms.validate_pack()
     except acq_costs.PackError as e:
         raise SystemExit(f"  [!!]  Acquisition pack error — the app cannot start: {e}")
 
@@ -785,6 +873,8 @@ def meta():
         # 使用记录: which notice the sign-up form has to show, None when nothing is recorded.
         "usage": {"notice": usage.pack()["notice"] if config.usage_records() else None,
                   "keep_days": config.usage_keep_days(), "contact": config.site_contact()},
+        # 使用条款: the version a sign-up form has to show, None while nobody is asked.
+        "terms": terms.version() if terms.in_force() else None,
     })
 
 
@@ -897,7 +987,7 @@ def run():
             batch_dir = metrics_store.new_upload_batch_dir(company_id)
             for sp in saved_paths:
                 dest = os.path.join(batch_dir, os.path.basename(sp))
-                shutil.copy2(sp, dest)  # sp is already encrypted; copy keeps it so
+                storage.second_name(sp, dest)       # already encrypted
                 crypto.encrypt_file_in_place(dest)  # idempotent — guarantees at-rest
         except Exception as e:
             memory.log("system", f"Upload not persisted for scheduling ({e}).", type="info")
@@ -933,14 +1023,24 @@ def _resolve_industry(override, company_id):
     return ""
 
 
-def _run_for(company_id, memory, build):
+def _run_for(company_id, memory, build, kind="report"):
     """Run one piece of work in the background for an account, whose key pays for its model calls
-    (model_keys.payer). Whatever fails, even while the team is built, is shown on the page.
-    Returns the payer, which knows whether the key worked."""
+    (model_keys.payer), when it is its turn (work_queue.py, where `kind` is explained). Whatever
+    fails, even while the team is built, is shown on the page. Returns the payer, which knows
+    whether the key worked."""
     who = None
+
+    def waits(text):
+        memory.log("ceo", text)
+        memory.set_status("waiting")
     try:
-        with model_keys.account(company_id) as who:
-            build().run()
+        with work_queue.turn(company_id, kind, job=memory.job_id, waits=waits,
+                             alive=memory.touch) as waited:
+            if waited:
+                memory.set_status("starting")
+                memory.log("ceo", "轮到这一项了，现在开始。")
+            with model_keys.account(company_id) as who:
+                build().run()
     except Exception as e:
         _broke_early(memory, memory.snapshot().get("run_id"), e)
     return who
@@ -952,7 +1052,7 @@ def _broke_early(memory, run_id, e):
         try:
             metrics_store.finish_run(run_id, RUN_FAILED, report_path=memory.job_id)
         finally:
-            memory.set_error(f"{type(e).__name__}: {e}")
+            memory.set_error(str(e) if isinstance(e, work_queue.Stopped) else f"{type(e).__name__}: {e}")
 
 
 def _run_team(memory, company_id=None, run_id=None, industry_key=None):
@@ -967,7 +1067,7 @@ def _run_recon(memory, files_by_role, platform_key=None, period_label=None,
     _run_team."""
     return _run_for(company_id, memory, lambda: SettlementOrchestrator(
         memory, files_by_role, platform_key=platform_key, period_label=period_label,
-        company_id=company_id, run_id=run_id, account_id=account_id))
+        company_id=company_id, run_id=run_id, account_id=account_id), "recon")
 
 
 def _run_ar(memory, files_by_role, format_key=None, period_label=None,
@@ -977,7 +1077,7 @@ def _run_ar(memory, files_by_role, format_key=None, period_label=None,
     approve-then-send only)."""
     return _run_for(company_id, memory, lambda: AROrchestrator(
         memory, files_by_role, format_key=format_key, period_label=period_label,
-        company_id=company_id, run_id=run_id, account_id=account_id, saved_on=saved_on))
+        company_id=company_id, run_id=run_id, account_id=account_id, saved_on=saved_on), "ar")
 
 
 def _run_market_intel_for_company(memory, pool, watchlist, *, company_name=None,
@@ -988,7 +1088,7 @@ def _run_market_intel_for_company(memory, pool, watchlist, *, company_name=None,
     account + words the prose."""
     return _run_for(company_id, memory, lambda: MarketIntelOrchestrator(
         memory, pool, watchlist, company_name=company_name, period_label=period_label,
-        company_id=company_id, run_id=run_id, account_id=account_id))
+        company_id=company_id, run_id=run_id, account_id=account_id), "market")
 
 
 def _collect_market_intel_pool():
@@ -1066,9 +1166,10 @@ def _run_market_intel_daily():
             run_id = None
         memory.set_company_id(company_id)
         memory.set_run_id(run_id)
-        who = _run_market_intel_for_company(
-            memory, pool, wl, company_name=company_name, period_label=period_label,
-            company_id=company_id, run_id=run_id, account_id=customer_id)
+        with work_queue.timed():
+            who = _run_market_intel_for_company(
+                memory, pool, wl, company_name=company_name, period_label=period_label,
+                company_id=company_id, run_id=run_id, account_id=customer_id)
         # Deliver the finished report on the customer's channels (best-effort).
         try:
             _deliver_market_intel(company_id, run_id, company_name, memory,
@@ -1118,7 +1219,7 @@ def _run_crossborder(memory, kind, files_by_role, period_label=None,
     无票免税). The engine computes each number. Optional Fusion review ranks exceptions."""
     return _run_for(company_id, memory, lambda: crossborder_orchestrator.CrossBorderRunner(
         memory, kind, files_by_role, period_label=period_label,
-        company_id=company_id, run_id=run_id, account_id=account_id))
+        company_id=company_id, run_id=run_id, account_id=account_id), "crossborder")
 
 
 def _run_cash_position(memory, *, period_label=None, company_id=None, run_id=None,
@@ -1128,7 +1229,7 @@ def _run_cash_position(memory, *, period_label=None, company_id=None, run_id=Non
     re-reconciling)."""
     return _run_for(company_id, memory, lambda: CashPositionOrchestrator(
         memory, period_label=period_label,
-        company_id=company_id, run_id=run_id, account_id=account_id))
+        company_id=company_id, run_id=run_id, account_id=account_id), "cash")
 
 
 def _cash_channels(company_id):
@@ -1193,8 +1294,9 @@ def _run_cash_position_cadence():
             run_id = None
         memory.set_company_id(company_id)
         memory.set_run_id(run_id)
-        who = _run_cash_position(memory, company_id=company_id, run_id=run_id,
-                                 account_id=customer_id)
+        with work_queue.timed():
+            who = _run_cash_position(memory, company_id=company_id, run_id=run_id,
+                                     account_id=customer_id)
         try:
             _deliver_cash_position(company_id, run_id, company_name, memory,
                                    occurrence=f"cash:{today.isoformat()}")
@@ -1926,8 +2028,11 @@ def signup():
 
 
 def _welcome(customer, data):
-    """Sign a new account in. `data["notice"]` says which notice of 使用记录 the form showed."""
+    """Sign a new account in. `data["notice"]` says which notice of 使用记录 the form showed, and
+    `data["terms"]` which version of the terms was accepted in it. Without that the account is asked
+    before it can do anything (_terms_first)."""
     _login_session(customer)                  # log them straight in (rotated session)
+    terms.accept(customer["id"], data.get("terms"))
     if data.get("notice") == usage.pack()["notice"]:
         company_id = _brain_company()[1]
         if company_id:
@@ -2572,6 +2677,24 @@ def _job_next_run_at(job):
         return None
 
 
+# These timed jobs only read what is there and take seconds.
+_SHORT_JOBS = (operator_digest.JOB_KIND, file_pickup.JOB_KIND)
+
+
+def _schedules_full(company_id, but=None):
+    """The refusal when the account has as many timed reports switched on as it may, else None.
+    `but`: a job that is about to be switched on, and does not count when it is on already."""
+    most = config.schedules_per_account()
+    jobs = metrics_store.list_scheduled_jobs(company_id) if most else []
+    on = [j for j in jobs if j.get("active") and j.get("engine_kind") not in _SHORT_JOBS]
+    changed = next((j for j in jobs if but is not None and str(j["id"]) == str(but)), None)
+    if not most or len(on) < most or changed and (
+            changed.get("active") or changed.get("engine_kind") in _SHORT_JOBS):
+        return None
+    return jsonify({"error": f"定时报告最多同时开启 {most} 个，现在已经开着 {len(on)} 个。"
+                             "请先关掉或删除一个不用的，再开新的。", "code": "schedules_full"}), 409
+
+
 def _jobs_payload(company_id, customer=None):
     """The account's jobs, each enriched with next_run_at (every jobs response
     carries it so the UI can re-render from any CRUD reply)."""
@@ -2645,6 +2768,9 @@ def scheduled_jobs():
     engine_kind = _clean_engine_kind(data.get("engine_kind"))
     if engine_kind == file_pickup.JOB_KIND and (refused := _no_folder(company_id)):
         return refused
+    if data.get("active", True) and engine_kind not in _SHORT_JOBS and (
+            refused := _schedules_full(company_id)):
+        return refused
     job_id = metrics_store.create_scheduled_job(
         company_id, name_cn, cron_expr,
         goal_template=(data.get("goal_template") or "").strip(),
@@ -2683,6 +2809,8 @@ def scheduled_jobs_update():
         return _fixed_path_error(customer)
     if "delivery_channels" in fields:
         fields["delivery_channels"] = _clean_channels(fields["delivery_channels"])
+    if fields.get("active") and (refused := _schedules_full(company_id, but=data.get("id"))):
+        return refused
     ok = metrics_store.update_scheduled_job(company_id, data.get("id"), **fields)
     SCHEDULER.reload()
     if not ok:
@@ -2888,7 +3016,7 @@ def uploads_modify():
         batch_dir = metrics_store.new_upload_batch_dir(company_id)
         for sp in carry:
             dest = os.path.join(batch_dir, os.path.basename(sp))
-            shutil.copy2(sp, dest)  # sp is already encrypted; copy keeps it so
+            storage.second_name(sp, dest)       # already encrypted
             crypto.encrypt_file_in_place(dest)  # idempotent — guarantees at-rest
         for f in upload_files:
             path = os.path.join(batch_dir, _inbox_safe_filename(f.filename))
@@ -2913,7 +3041,7 @@ def list_reports():
         return jsonify({"error": "请先登录。"}), 401
     if not company_id:
         return jsonify({"reports": []})
-    out = []
+    out, waiting = [], _waiting_runs(company_id)
     # Report runs and Fusion hand-offs; import back-fill rows stay hidden.
     for r in metrics_store.list_runs(company_id, limit=100,
                                      kind=(RUN_KIND_REPORT, RUN_KIND_FUSION_SEED)):
@@ -2921,6 +3049,8 @@ def list_reports():
         has_pdf = os.path.isfile(metrics_store.report_pdf_path(company_id, rid))
         job_id = (r.pop("report_path", "") or "").strip()
         r.pop("total_cost_yuan", None)
+        if rid in waiting:
+            r["status"] = "waiting"
         r["has_content"] = bool(
             job_id and re.fullmatch(r"[A-Za-z0-9_-]+", job_id)
             and (job_id in JOBS
@@ -2929,6 +3059,27 @@ def list_reports():
         r["download_url"] = ("/api/reports/%s/download" % rid) if has_pdf else None
         out.append(r)
     return jsonify({"reports": out})
+
+
+def _waiting_runs(company_id):
+    """The numbers of the runs that wait for their turn. Their rows say "running", because the
+    table knows no other word for it."""
+    out = set()
+    for work in work_queue.standing(company_id)["work"]:
+        memory = _load_job_memory(work["job"]) if work["state"] == work_queue.WAITING and (
+            work["kind"] not in ("import", "video")) else None
+        if memory:
+            out.add(memory.snapshot().get("run_id"))
+    return out
+
+
+@app.route("/api/work")
+def work_standing():
+    """What larger work of the account runs and what waits, for the line on top of every page."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    return jsonify(work_queue.standing(company_id))
 
 
 @app.route("/api/reports/<int:run_id>")
@@ -4525,6 +4676,67 @@ def usage_page():
     return "", 204
 
 
+def _storage_view(customer, company_id, oldest=storage.OLD_SECONDS):
+    """How much room the account takes. `old` is what 清理 would free, and stands only in the answer
+    for 设置, because it looks at every file."""
+    out = storage.standing(customer["id"], company_id, oldest)
+    if not oldest:
+        out["old"] = storage.old_uploads(customer["id"], company_id)
+    return jsonify(out)
+
+
+@app.route("/api/storage")
+def storage_standing():
+    """How much room this account takes. Every page asks, for the bar on top, and is not kept
+    waiting where there is no limit; 设置 asks with ?look=1 and gets the figures of this moment."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    if request.args.get("look") != "1" and config.storage_limit_bytes() is None:
+        return jsonify({"limit": None, "state": storage.OK})
+    return _storage_view(_current_customer(), company_id,
+                         0 if request.args.get("look") == "1" else storage.OLD_SECONDS)
+
+
+@app.route("/api/storage/tidy", methods=["POST"])
+@limiter.limit(config.upload_rate_limit, key_func=_run_rate_key)
+def storage_tidy():
+    """Delete the uploads that nothing needs any more. Reports and figures stay."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    held = _company_upload_lock(company_id)     # no upload takes over files from the newest state now
+    if held is None:
+        return jsonify({"error": storage.BUSY}), 409
+    customer = _current_customer()
+    with held:
+        storage.tidy(customer["id"], company_id)
+    return _storage_view(customer, company_id, 0)
+
+
+@app.route("/api/terms")
+def terms_standing():
+    """Which version this account accepted and whether it has to accept a newer one. {} where nobody
+    is asked."""
+    customer = _current_customer()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    return jsonify(terms.standing(customer["id"]) or {})
+
+
+@app.route("/api/terms", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def terms_accept():
+    """{version}: the account accepts the version that was on the screen."""
+    customer = _current_customer()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    if not terms.accept(customer["id"], _json_dict().get("version")):
+        return jsonify({"error": "使用条款已经换了版本。请刷新页面，看过新的再同意。",
+                        "code": "terms_changed"}), 409
+    return jsonify(terms.standing(customer["id"]) or {})
+
+
 @app.route("/api/account/export")
 @limiter.limit("6 per hour", key_func=_run_rate_key)
 def account_export():
@@ -4809,6 +5021,53 @@ def owner_block(account_id):
             CUSTOMERS.set_blocked(account_id, blocked)
             access.record(owner, "block" if blocked else "unblock", account_id, _client_ip())
     return _owner_does(act)
+
+
+def _rooms():
+    """How much room every account takes. The files of all accounts are looked at, so the page asks
+    for this apart from the list."""
+    rooms = []
+    for account in access.overview(CUSTOMERS.owner_id())["accounts"]:
+        company_id = metrics_store.get_or_create_company(account["email"])
+        if company_id:
+            rooms.append({"id": account["id"], "email": account["email"], "owner": account["owner"],
+                          "own": storage.own_limit(company_id),
+                          **storage.standing(account["id"], company_id)})
+    return {"rooms": rooms, "standard": config.storage_limit_bytes()}
+
+
+@app.route("/api/owner/storage")
+def owner_storage():
+    """The room every account takes, and its limit."""
+    return _for_owner(lambda: jsonify(_rooms()))
+
+
+@app.route("/api/owner/terms")
+def owner_terms():
+    """Whether sellers are asked to accept the terms of use, what is missing, and who did."""
+    return _for_owner(lambda: jsonify(terms.overview()))
+
+
+@app.route("/api/owner/accounts/<account_id>/storage", methods=["POST"])
+def owner_storage_limit(account_id):
+    """{gb}: another limit for one account. null: the same as everybody again."""
+    owner = _current_customer()
+
+    def build():
+        try:
+            seller, size = _seller(owner, account_id), _json_dict().get("gb")
+            if config.storage_limit_bytes() is None:
+                raise access.Refused("There is no storage limit on this site (STORAGE_LIMIT_GB).", 409)
+            if size is not None and (isinstance(size, bool) or not isinstance(size, (int, float))
+                                     or not 0 < size <= 10000):
+                raise access.Refused("Enter the limit in GB, for example 5.")
+        except access.Refused as e:
+            return jsonify({"error": str(e)}), e.status
+        storage.set_limit(metrics_store.get_or_create_company(seller["email"]),
+                          size and int(size * 1024 ** 3))
+        access.record(owner, "room", account_id, _client_ip())
+        return jsonify(_rooms())
+    return _for_owner(build)
 
 
 @app.route("/api/owner/usage/csv")
@@ -6036,6 +6295,8 @@ def crossborder_schedule(kind):
     channels = _clean_channels((request.form.get("channels") or "").split(","))
     if not channels:
         return jsonify({"error": "请至少选择一个送达渠道。"}), 400
+    if refused := _schedules_full(company_id):
+        return refused
 
     role_files = []
     for role, field, required, cn in cfg["roles"]:
@@ -6389,6 +6650,8 @@ def onboarding_schedule():
     # as well as by migration 0005.
     existing = [j for j in metrics_store.list_scheduled_jobs(company_id)
                 if j["name_cn"] == ONBOARDING_WEEKLY_JOB_NAME]
+    if refused := _schedules_full(company_id, but=existing[0]["id"] if existing else None):
+        return refused
     if existing:
         job_id = existing[0]["id"]
         metrics_store.update_scheduled_job(company_id, job_id,
@@ -6426,7 +6689,7 @@ def _feedback_link():
     return "<span>问题反馈：%s</span>" % _h(contact) if contact else ""
 
 
-def _public_page(title, body_html, active=None, extra_nav="", status=200):
+def _public_page(title, body_html, active=None, extra_nav="", status=200, lang="zh-CN"):
     """A standalone server-rendered page (help docs, changelog, an unknown address) in the look
     of the app (style.css, .doc), with the shared top nav."""
     nav_links = "".join(
@@ -6443,7 +6706,7 @@ def _public_page(title, body_html, active=None, extra_nav="", status=200):
            + extra_nav
            + _feedback_link() + "</nav>")
     return Response(
-        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="theme-color" content="#05070d">'
         "<title>" + _h(title) + " · " + _h(config.product_name()) + "</title>"
@@ -6484,6 +6747,21 @@ def help_doc(slug):
                             status=404)
     title = helpdocs.help_doc_title(slug) or "帮助"
     return _public_page(title, helpdocs.render_markdown(md), active=slug)
+
+
+@app.route("/help/terms")
+def terms_page():
+    """使用条款, for everybody: a visitor reads them before signing up."""
+    note = "" if terms.in_force() else (
+        "> **这份条款还没有生效，现在不用同意。** 方括号里的内容要由站点所有者填写。\n\n"
+        if config.terms_of_use() else "> 这个站点不要求同意使用条款，下面的文字仅供参考。\n\n")
+    return _public_page("使用条款", helpdocs.render_markdown(note + terms.text(terms.CHINESE)))
+
+
+@app.route("/help/terms/en")
+def terms_page_english():
+    """The same in English, for the owner of the site and a lawyer."""
+    return _public_page("Terms of use", helpdocs.render_markdown(terms.text(terms.ENGLISH)), lang="en")
 
 
 @app.route("/changelog")
@@ -6621,7 +6899,7 @@ def _read_import_job(path, at_work):
     record["done"] = sum(1 for item in files
                          if isinstance(item, dict)
                          and item.get("status") in ("done", "error"))
-    if record.get("status") == "running" and not at_work:
+    if record.get("status") in ("running", "waiting") and not at_work:
         record["status"] = "interrupted"
     record["_onboarding"] = bool(record.get("_onboarding"))
     inputs = []
@@ -6643,7 +6921,7 @@ def _import_job(job_id, company_id, held=False):
     is done, that is what memory says; else its record, because another process may have gone on
     with it."""
     job = IMPORT_JOBS.get(job_id)
-    if job is None or job.get("status") not in ("running", "done"):
+    if job is None or job.get("status") not in ("running", "waiting", "done"):
         job = _load_import_job(job_id, held) or job
     return job if job and job.get("company_id") == company_id else None
 
@@ -6834,7 +7112,7 @@ def brain_import_retry(job_id):
         job = _import_job(job_id, company_id, held=True)
         if job is None:
             return jsonify({"error": "未知的导入任务。"}), 404
-        if job.get("status") == "running":
+        if job.get("status") in ("running", "waiting"):
             return jsonify({"error": "导入仍在进行中，请稍候。"}), 409
         files = job.get("files") or []
         indices = [i for i, item in enumerate(files) if item.get("status") != "done"]
@@ -6861,9 +7139,23 @@ def brain_import_retry(job_id):
 
 
 def _run_import_job(job, customer_id, company_id, files, **how):
-    """_import_files, paid for by the account."""
-    with model_keys.account(company_id):
-        _import_files(job, customer_id, company_id, files, **how)
+    """_import_files when it is its turn (work_queue.py), paid for by the account."""
+    def waits(text):
+        job.update(status="waiting", waits=text)
+        _persist_import_job(job)
+    try:
+        with work_queue.turn(company_id, "import", job=job.get("job_id", ""), waits=waits,
+                             alive=lambda: _persist_import_job(job)):
+            job.pop("waits", None)
+            with model_keys.account(company_id):
+                _import_files(job, customer_id, company_id, files, **how)
+    except work_queue.Stopped as e:
+        for item in job["files"]:
+            if item.get("status") == "pending":
+                item.update(status="error", error=str(e))
+        job.pop("waits", None)
+        job["status"] = "error"
+        _persist_import_job(job)
 
 
 def _import_files(job, customer_id, company_id, files, llm=None,

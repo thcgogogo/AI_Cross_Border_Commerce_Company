@@ -24,7 +24,8 @@ from decimal import Decimal
 
 from sqlalchemy import false, or_, select
 
-from . import acq_pictures, config, crypto, file_pickup, fusion_attachments, metrics_store, model_keys
+from . import (acq_pictures, config, crypto, file_pickup, fusion_attachments, metrics_store,
+               model_keys, work_queue)
 from .acq_costs import ProductError
 from .customers import CustomerStore
 from .db import Base, session_scope
@@ -95,19 +96,51 @@ def _json(path):
         return {}
 
 
+_OWNER = re.compile(rb'\n  "owner_account_id": "([^"\\]*)"')      # as memory.SharedMemory writes it
+_OWNERS = {}                    # {path: (time, size, whose)}: a snapshot is read once per process
+
+
+def _owner(entry, key="owner_account_id"):
+    """Whose snapshot this is, or None. Only the one line is looked for: the uploaded text in it can
+    be long, and everybody's snapshots lie in the same folder."""
+    try:
+        at = entry.stat()
+        seen = _OWNERS.get(entry.path)
+        if seen and seen[:2] == (at.st_mtime_ns, at.st_size):
+            return seen[2]
+        with open(entry.path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    found = _OWNER.search(data) if key == "owner_account_id" else None
+    whose = (found.group(1).decode() if found
+             else _json(entry.path).get(key) if key.encode() in data else None)
+    _OWNERS[entry.path] = (at.st_mtime_ns, at.st_size, whose)
+    return whose
+
+
+def _entries(folder):
+    try:
+        with os.scandir(folder) as found:
+            return sorted((e for e in found if e.name.endswith(".json")), key=lambda e: e.name)
+    except OSError:
+        return []
+
+
 def _jobs(account_id, company_id):
     """The ids of the account's runs that have files: of the database, and of the snapshots
     on disk. A snapshot says whose it is; the number of a company alone is not enough, because
     the numbers start again when the database is replaced."""
     with session_scope() as session:
         found = {path for path, in session.query(Run.report_path).filter_by(company_id=company_id)}
-    folder = config.data_path("MEMORY_DIR", "memory_store")
-    for name in os.listdir(folder) if os.path.isdir(folder) else ():
-        job, ext = os.path.splitext(name)
-        if ext == ".json" and _json(os.path.join(folder, name)).get(
-                "owner_account_id") == account_id:
-            found.add(job)
+    found.update(e.name[:-len(".json")] for e in _entries(config.data_path("MEMORY_DIR", "memory_store"))
+                 if _owner(e) == account_id)
     return sorted(j for j in found if j and _NAME.fullmatch(j) and j not in _NOT_A_JOB)
+
+
+def storage_state(company_id):
+    """Where storage.py keeps how much room the account takes, and the limit the owner gave it."""
+    return os.path.join(metrics_store.DATA_DIR, "storage", f"{int(company_id)}.json")
 
 
 def _places(account_id, company_id):
@@ -124,17 +157,16 @@ def _places(account_id, company_id):
            ("pictures", acq_pictures.folder(company_id)),
            ("scheduled", os.path.join(uploads, "cbsched", number)),
            ("fusion", os.path.join(fusion_attachments._attachments_root(), str(account_id))),
-           ("folder.json", file_pickup._state_path(company_id))]
+           ("folder.json", file_pickup._state_path(company_id)),
+           ("storage.json", storage_state(company_id)),
+           ("work", work_queue.folder(company_id))]
     for job in _jobs(account_id, company_id):
         out += [(f"runs/{job}/uploads", os.path.join(uploads, job)),
                 (f"runs/{job}/files", os.path.join(outputs, job)),
                 (f"runs/{job}/files", os.path.join(memory, job + "_files")),
                 (f"runs/{job}/run.json", os.path.join(memory, job + ".json"))]
-    imports = os.path.join(uploads, "import_jobs")
-    for name in sorted(os.listdir(imports)) if os.path.isdir(imports) else ():
-        if name.endswith(".json") and _json(os.path.join(imports, name)).get(
-                "customer_id") == account_id:
-            out.append((f"imports/{name}", os.path.join(imports, name)))
+    out += [(f"imports/{e.name}", e.path) for e in _entries(os.path.join(uploads, "import_jobs"))
+            if _owner(e, "customer_id") == account_id]
     return out
 
 
@@ -200,7 +232,8 @@ def delete(account, company_id):
     with session_scope() as session:
         if session.query(Run.id).filter(
                 Run.company_id == company_id, Run.status == RUN_RUNNING,
-                Run.started_at > datetime.utcnow() - timedelta(hours=RUNNING_HOURS)).first():
+                Run.started_at > datetime.utcnow() - timedelta(hours=RUNNING_HOURS)
+        ).first() or work_queue.busy(company_id):
             raise ProductError("还有工作在进行。请等它完成，再删除账户。", 409)
     # Both lists are made first: afterwards nothing says any more what belonged to the account.
     paths = [path for _name, path in _places(account["id"], company_id)]

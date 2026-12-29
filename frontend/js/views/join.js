@@ -12,6 +12,7 @@ import * as api from "../api.js";
 import { esc, skeletonCard } from "../components.js";
 import { needsHttps, NEEDS_HTTPS, renderErrorState } from "../errors.js";
 import { loadChangelogState, loadMeta, setAccount, state } from "../state.js";
+import { NOT_TICKED, termsBox, ticked } from "../terms.js";
 import { NOTICE, NOTICE_MORE } from "../usage.js";
 import { closeLoginModal, openLoginModal, openResetModal, passwordByEmail } from "./auth.js";
 
@@ -38,6 +39,7 @@ function formHTML(kind, email, notice) {
       ${field("joinPassword", `${kind === "invite" ? "密码" : "新密码"} <span class="field-optional">（至少 8 位）</span>`, `type="password" autocomplete="new-password" required`)}
       ${field("joinAgain", "再输入一次密码", `type="password" autocomplete="new-password" required`)}
       ${notice ? `<p class="modal-hint">${NOTICE} 注册后可以随时在「设置」里关闭、下载或删除。${NOTICE_MORE}</p>` : ""}
+      ${kind === "invite" ? termsBox("joinTerms") : ""}
       <p class="form-error" role="alert" hidden></p>
       <button type="submit" class="run-btn">${TEXT[kind].send}</button></form>`;
 }
@@ -70,13 +72,15 @@ export async function mount(el, { params: { kind, token }, navigate }) {
     if (kind === "invite" && !value("joinName").trim()) { say("请填写姓名。"); return; }
     if (password.length < 8) { say("密码至少 8 位。"); return; }
     if (password !== value("joinAgain")) { say("两次输入的密码不一样。"); return; }
+    const terms = ticked("joinTerms");
+    if (terms === "") { say(NOT_TICKED); return; }
     button.disabled = true;
     button.textContent = TEXT[kind].sending;
     try {
       if (kind === "invite") {
         // `notice`: the version of the notice that was on the screen. Without it nothing is recorded.
         const { customer } = await api.acceptInvite({
-          token, name: value("joinName").trim(), company: value("joinCompany").trim(), password, notice });
+          token, name: value("joinName").trim(), company: value("joinCompany").trim(), password, notice, terms });
         await loadMeta();
         setAccount(customer);
         loadChangelogState();

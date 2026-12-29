@@ -6,7 +6,9 @@
 //   自动收取文件   the folder the app watches, what it is waiting for and what it ran
 //   今日晨报       the facts of 今日 by email or 企业微信 each morning
 //   修改密码       which signs out every other device (password.js)
+//   存储空间       how much room its files take, and clearing old uploads (../storage.js)
 //   我的数据       what is recorded about the account, its copy and its end (my_data.js)
+//   使用条款       which version was accepted, on a site that asks for it (../terms.js)
 //
 // The folder and the email come from /api/today/*: Python decides everything, this page shows it and sends
 // the seller's choice back. Neither calls a model.
@@ -15,6 +17,8 @@ import * as api from "../api.js";
 import { esc, pageHead, skeletonCard } from "../components.js";
 import { isAuthError, ownerOr, renderErrorState, requestLogin } from "../errors.js";
 import { loadUsage } from "../state.js";
+import { mountStorage } from "../storage.js";
+import { mountTerms } from "../terms.js";
 import { mountKeys } from "./model_keys.js";
 import { mountMyData } from "./my_data.js";
 import { mountPassword } from "./password.js";
@@ -120,7 +124,8 @@ export async function mount(el) {
     <h2 class="set-h">店铺和文件</h2>
     <div data-part="costs"></div><div data-part="pickup"></div><div data-part="digest"></div>
     <h2 class="set-h">账户</h2><div data-part="password"></div>
-    <h2 class="set-h">我的数据</h2><div data-part="mine">${skeletonCard()}</div></div>`;
+    <h2 class="set-h">我的数据</h2><div data-part="storage"></div><div data-part="mine">${skeletonCard()}</div>
+    <div data-part="terms"></div></div>`;
   const page = el.firstElementChild;
   const part = (name) => page.querySelector(`[data-part="${name}"]`);
   let timer = 0;
@@ -199,9 +204,9 @@ export async function mount(el) {
       if (page.isConnected) renderErrorState(part(name), e, () => load(name, call, show));
     }
   };
-  const [stopKeys] = await Promise.all([mountKeys(part("keys")), mountMyData(part("mine")),
+  const [stopKeys, stopTerms] = await Promise.all([mountKeys(part("keys")), mountTerms(part("terms")), mountMyData(part("mine")), mountStorage(part("storage")),
     load("costs", api.getAcquisition, (d) => { part("costs").innerHTML = costsHTML(d); }),
     load("pickup", api.getTodayPickup, showPickup),
     load("digest", async () => (await Promise.all([api.getTodayDigest(), loadUsage()]))[0], (d) => { part("digest").innerHTML = digestHTML(d); })]);
-  return () => { clearTimeout(timer); stopKeys(); };
+  return () => { clearTimeout(timer); stopKeys(); stopTerms(); };
 }

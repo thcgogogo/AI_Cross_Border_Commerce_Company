@@ -11,6 +11,9 @@
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
 import "./usage.js";                    // 使用记录: the notice on top, and which page was opened
 import "./support.js";                  // 给站点所有者留言: the form behind 问题反馈, and answers
+import "./terms.js";                    // 使用条款: asks an account that has not accepted them
+import "./storage.js";                  // 存储空间: the bar when it is nearly full
+import "./work.js";                     // 排队的工作: the line while something waits its turn
 import { esc } from "./components.js";
 import * as auth from "./views/auth.js";
 import * as onboarding from "./views/onboarding.js";
@@ -268,7 +271,8 @@ function renderFooter() {
   $("footer").innerHTML = `
     <div class="footer-brandline">${esc(byline)}</div>
     <div>
-      <a href="/help">帮助中心</a>·
+      <a href="/help">帮助中心</a>·${state.meta && state.meta.terms ? `
+      <a href="/help/terms">使用条款</a>·` : ""}
       <a href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>${issues ? "·" + issues : ""}
     </div>`;
 }

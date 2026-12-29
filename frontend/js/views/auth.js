@@ -13,6 +13,7 @@ import * as api from "../api.js";
 import { needsHttps, NEEDS_HTTPS } from "../errors.js";
 import { state, setAccount, loadChangelogState, loadMeta, bus } from "../state.js";
 import { esc } from "../components.js";
+import { NOT_TICKED, termsBox, ticked } from "../terms.js";
 import { NOTICE, NOTICE_MORE } from "../usage.js";
 
 const $ = (id) => document.getElementById(id);
@@ -285,6 +286,7 @@ function signupModalHTML() {
         </div>
         <div id="suPhoneBlock"></div>
         <p class="modal-hint" id="suNotice" hidden></p>
+        <div id="suTermsBlock"></div>
         <p id="signupError" class="form-error" hidden></p>
         <button type="submit" class="run-btn" id="signupSubmit">创建账户</button>
       </form>
@@ -326,6 +328,8 @@ export function openSignupModal() {
   if (form) form.hidden = mode === "closed";
   $("suNotice").hidden = !usageNotice();
   $("suNotice").innerHTML = `${NOTICE} 注册后可以随时在「设置」里关闭、下载或删除。${NOTICE_MORE}`;
+  // 使用条款, when sellers of this site have to accept them. Never for the owner, whose terms they are.
+  $("suTermsBlock").innerHTML = mode === "first_owner" ? "" : termsBox("suTerms");
   // The phone block depends on META (loaded by now); render it fresh each open.
   $("suPhoneBlock").innerHTML = phoneBlockHTML();
   const send = $("suSendCode");
@@ -357,13 +361,15 @@ async function doSignup() {
     if (!phone) return showEl("signupError", "请输入手机号。");
     if (!code) return showEl("signupError", "请输入收到的短信验证码。");
   }
+  const terms = ticked("suTerms");
+  if (terms === "") return showEl("signupError", NOT_TICKED);
   const btn = $("signupSubmit");
   btn.disabled = true; btn.textContent = "创建中…";
   try {
     // The server sets the session cookie and returns the new account.
     // `notice`: the version of the notice that was on the screen. Without it nothing is recorded.
     const data = await api.signup({ name, company, email, password, phone, code,
-      notice: $("suNotice").hidden ? null : usageNotice() });
+      notice: $("suNotice").hidden ? null : usageNotice(), terms });
     await loadMeta();   // the sign-up mode changes once the owner exists
     setAccount(data.customer);
     closeSignupModal();

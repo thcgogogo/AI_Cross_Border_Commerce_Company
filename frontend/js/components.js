@@ -136,12 +136,13 @@ function inline(s, opts = {}) {
 }
 
 // ---- status pill (Chinese-first) ---------------------------------------------
-// Covers both live job snapshots (starting/running/done/error) and the DB run
+// Covers both live job snapshots (starting/waiting/running/done/error) and the DB run
 // statuses the 历史报告 rows carry (running/succeeded/failed; stopped_budget only
 // on runs from older versions, which had a spend budget).
 export function statusPillHTML(status) {
   const map = {
     starting: ["启动中…", "pill-running"],
+    waiting: ["排队中…", "pill-running"],
     running: ["生成中…", "pill-running"],
     done: ["已完成", "pill-done"],
     error: ["出错", "pill-error"],

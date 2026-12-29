@@ -64,10 +64,10 @@ function videoHTML(s, w) {
       <video controls playsinline preload="metadata" src="${esc(src)}"></video></div>
       <p class="muted acq-id">${esc(v.seconds)} 秒，${esc(v.mb)} MB。</p>
       ${v.old ? `<p class="acq-why">照片、文字或手机视频后来改过，这个视频还是以前的。</p>` : ""}` : "";
-  const label = v.state === "making" ? "正在做…" : v.made ? "重新做" : `做 ${s.label} 的视频`;
+  const label = v.state === "making" ? (v.waits ? "正在排队…" : "正在做…") : v.made ? "重新做" : `做 ${s.label} 的视频`;
   const can = w.tool && !s.why && v.state !== "making" && !w.stores.some((x) => x.video.state === "making");
   return `${v.error ? `<p class="acq-why" role="alert">${esc(v.error)}</p>` : ""}${ready}
-    ${v.state === "making" ? `<p class="muted" role="status">正在做视频，一般要一两分钟。你可以先做别的，做好了会留在这里。</p>` : ""}
+    ${v.state === "making" ? `<p class="muted" role="status">${v.waits ? esc(v.waits) : "正在做视频，一般要一两分钟。你可以先做别的，做好了会留在这里。"}</p>` : ""}
     <div class="acq-tools">
       ${v.made ? `<a class="${v.old ? "ghost-btn" : "run-btn"}" href="${esc(`${src}&download=1`)}" download>下载这个视频</a>` : ""}
       ${v.made && !v.old ? "" : `<button type="button" class="run-btn" data-do="make" data-key="${esc(s.key)}"${can ? "" : " disabled"}>${esc(label)}</button>`}</div>`;
