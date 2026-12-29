@@ -544,6 +544,62 @@ def disk_full_percent():
     return min(_env_int("DISK_FULL_PERCENT", 90) or 90, 100)
 
 
+def _env_limit(name, on_server):
+    """A limit of one account: the number in the env var, 0 for none. Blank or not a number means
+    `on_server` with APP_ENV=production, and no limit on the owner's own computer (None)."""
+    value = _env_float(name, None)
+    if value is None:
+        value = on_server if is_production() else 0
+    return value or None
+
+
+def storage_limit_bytes():
+    """How much room the files of one account may take (STORAGE_LIMIT_GB, 2 on a server), or None."""
+    size = _env_limit("STORAGE_LIMIT_GB", 2)
+    return int(size * 1024 ** 3) if size else None
+
+
+def work_at_once():
+    """How many larger pieces of work one account may have running at a time (WORK_AT_ONCE, 2 on a
+    server), or None. The next one waits its turn."""
+    most = _env_limit("WORK_AT_ONCE", 2)
+    return max(1, int(most)) if most else None
+
+
+def work_waiting():
+    """How many more may wait before the account is asked to start nothing else (WORK_WAITING,
+    default 5). Counts only while WORK_AT_ONCE does."""
+    return _env_int("WORK_WAITING", 5) or 5
+
+
+def schedules_per_account():
+    """How many timed reports one account may have switched on (SCHEDULES_PER_ACCOUNT, 5 on a
+    server), or None. The scheduler does ten things at a time, so one account never fills it."""
+    most = _env_limit("SCHEDULES_PER_ACCOUNT", 5)
+    return max(1, int(most)) if most else None
+
+
+def terms_of_use():
+    """Whether sellers have to accept the terms of use (TERMS_OF_USE). Blank means yes on a server
+    (APP_ENV=production) and no elsewhere. terms.py adds: not before every gap in them is filled."""
+    return _env("TERMS_OF_USE").lower() in _TRUE if _env("TERMS_OF_USE") else is_production()
+
+
+def terms_operator():
+    """Who runs this site, by full name, as the terms name them (TERMS_OPERATOR)."""
+    return _env("TERMS_OPERATOR")[:200]
+
+
+def terms_address():
+    """The postal address of whoever runs this site (TERMS_ADDRESS)."""
+    return _env("TERMS_ADDRESS")[:300]
+
+
+def terms_law():
+    """Which law applies and which courts decide (TERMS_LAW), in Chinese, as the terms say it."""
+    return _env("TERMS_LAW")[:300]
+
+
 def owner_email():
     """Whose account is the owner's, who sees /owner. Blank means the first account created."""
     return _env("OWNER_EMAIL").lower()

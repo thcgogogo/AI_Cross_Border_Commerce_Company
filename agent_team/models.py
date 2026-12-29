@@ -1530,8 +1530,8 @@ class SupportMessage(Base):
 
 
 class TermsAcceptance(Base):
-    """For step 8, not used yet: which version of the terms of use an account accepted, and when.
-    Append-only: the newest row is in force."""
+    """Which version of the terms of use an account accepted, and when (terms.py). Append-only: the
+    newest row is in force."""
     __tablename__ = "terms_acceptances"
 
     id = Column(Integer, primary_key=True)

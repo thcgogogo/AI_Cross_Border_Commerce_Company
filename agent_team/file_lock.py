@@ -13,6 +13,11 @@ from . import config
 from .fusion_runtime import _try_lock
 
 
+def path(name):
+    """Where the lock `name` of the whole server is."""
+    return os.path.join(config.data_path("DATA_DIR", "data"), "locks", name + ".lock")
+
+
 def take(path, wait=0.0):
     """An open file that holds the lock `path`, or None when another one still has it after `wait`
     seconds. Closing the file gives the lock back."""
@@ -30,7 +35,7 @@ def take(path, wait=0.0):
 def alone(name, wait, busy):
     """The body runs while no other process of the server does work of the same `name`. `busy` is
     raised when they still do after `wait` seconds."""
-    held = take(os.path.join(config.data_path("DATA_DIR", "data"), "locks", name + ".lock"), wait)
+    held = take(path(name), wait)
     if held is None:
         raise busy
     with held:

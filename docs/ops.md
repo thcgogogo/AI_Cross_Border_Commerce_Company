@@ -210,11 +210,59 @@ on the site without a link. Edit `.env`, then `docker compose up -d` to apply.
   With email set up, 忘记密码 on the sign-in page works for you too.
 - **How every account uses the app** is on the owner page too. `USAGE_RECORDS=0` records
   nothing; `USAGE_KEEP_DAYS` (365) is how long records stay. Details: `docs/usage-records.md`.
+- **Limits of one account.** On a server the files of an account may take `STORAGE_LIMIT_GB` (2), it has
+  `WORK_AT_ONCE` (2) larger pieces of work running and `WORK_WAITING` (5) more waiting, and
+  `SCHEDULES_PER_ACCOUNT` (5) timed reports switched on. `0` means no limit. Left out, there is none on your own
+  computer. More below, under *Limits of one account*.
 - **Deleting an account** is done by its user in 设置 → 我的数据, with the password. It removes the
   rows and files of the account. Backups made before still hold them until they are pruned (§3), and
   restoring one brings the account back: delete it again.
 - Optional SMS verification for sign-up and reset: `PHONE_VERIFICATION=1` plus the
   `ALIYUN_SMS_*` keys (see `.env.example`). Without a provider, codes go to the log only.
+
+### Limits of one account
+
+| Limit | What happens there |
+|---|---|
+| Storage, 2 GB | A warning on every page from 80%. At 100% the account cannot upload files or make product videos. Reading, asking, reports, timed reports, downloading, deleting and work that is running go on. **Nothing is ever deleted by itself.** The seller can clear old uploads in 设置 → 存储空间; the reports and figures made from them stay |
+| 2 larger pieces of work at a time | The next one says that it waits, and starts by itself. Counted are reports, finance checks, cash forecasts, market reports, the import of older data and product videos |
+| 5 more waiting | The seller is asked to wait until one is done |
+| 5 timed reports | A sixth cannot be switched on. Timed reports do not wait and do not count as work of the seller, so jobs at 08:00 never keep anybody from working |
+
+The owner page shows under **Storage** what every account uses, and gives a single account more or less room. Your own
+account has no storage limit; the other limits hold for it too. An account can end somewhat over its
+limit: files take about a third more room once they are encrypted, and reports are never refused. How large the disk should be if everybody filled their room: accounts × limit for the files, three times as much
+again for the backups of the files (§3), and a few GB for the rest. Most sellers stay far below, so watch **Storage** and
+**Problems** on the owner page instead of buying that at once.
+
+### Terms of use
+
+Every seller accepts the terms before working on your site: with a tick when they sign up, or on top of the page if
+they already have an account. The date and the version are kept. You find both on the owner page under **Terms of use**.
+
+- **A lawyer has not checked the text. Let one do it before you rely on it**, together with the notice about usage records
+  (`docs/usage-records.md`). The English text for you and the lawyer is `docs/terms.en.md`, also at `/help/terms/en`. The one
+  sellers accept is `docs/terms.md`, at `/help/terms`.
+- **Four things only you know.** Put them in `.env` and restart. Until then nobody is asked, and nobody can accept a text
+  with gaps; the owner page says which ones are open:
+  ```ini
+  TERMS_OPERATOR=your full name, or the name of your company
+  TERMS_ADDRESS=your postal address
+  SITE_CONTACT=an email address
+  TERMS_LAW=the law that applies and the courts that decide, in Chinese, as your lawyer words it
+  ```
+- **While a seller has not accepted,** they can read everything, download their data, delete it or the account, write to
+  you, switch timed reports off and sign out. They cannot upload or start work. Timed reports that are already on go
+  out: the seller set them up, they go to the seller only, and a new version must not stop them without a word.
+- **To change the text,** edit both files, then `version` (the day) and `fingerprint` in
+  `agent_team/acquisition_packs/terms.yaml`. The owner page gives you the new fingerprint. After a restart every seller
+  is asked again. Change the date too when your name, your address or the law changes.
+- **The text describes these settings.** With `SELLERS_PAY_FOR_AI=0` or `OWN_MAILBOX_FOR_REMINDERS=0` a sentence of it would
+  be untrue, so nobody is asked. The text also says that backups are gone after 8 weeks. That holds when
+  `backup.sh` runs every night. Copies in other storage (`BACKUP_REMOTE`) are never deleted by the site: set a
+  rule there that deletes files after 8 weeks.
+- `TERMS_OF_USE=0` asks nobody. On your own computer nobody is asked anyway.
+- Deleting an account deletes the record of what it accepted. Ask the lawyer whether you should keep it.
 
 ### Email
 
@@ -439,6 +487,8 @@ docker compose logs scheduler | grep running
   (`request_id`, `account_id`, `method`, `route`, `status`, `latency_ms`) — view
   with `docker compose logs -f app`. Passwords, API keys, webhook secrets and file
   contents are **never** logged. Every response carries an `X-Request-Id` header.
+  Docker keeps the newest 50 MB of each container (`x-logging` in `docker-compose.yml`), so logs cannot
+  fill the disk. A container takes a new limit when it is made again, which `docker compose up -d` does.
 - **Error tracking (Sentry):** set `SENTRY_DSN` in `.env` to turn it on; unset, Sentry
   stays disabled. Request bodies and cookies are not sent.
 - **Scheduler heartbeat:** the scheduler stamps `scheduler_heartbeat` every minute;

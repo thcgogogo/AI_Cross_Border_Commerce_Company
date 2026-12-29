@@ -184,7 +184,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
   function paintProgress(job) {
     const box = root.querySelector("#impProgress");
     if (!box) return;
-    const stateLabel = { pending: "等待中", working: "解析中…", done: "完成",
+    const stateLabel = { pending: job.status === "waiting" ? "排队中" : "等待中", working: "解析中…", done: "完成",
                          error: "出错", interrupted: "已中断", stopped_budget: "已中止" };
     const files = (job.files || []).map((f) => {
       const cls = f.status === "done" ? "done"
@@ -195,7 +195,8 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     }).join("");
     const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
     let headline;
-    if (job.status === "running") headline = `正在导入… ${job.done} / ${job.total} 个文件`;
+    if (job.status === "waiting") headline = job.waits || "正在排队，轮到时会自动开始。";
+    else if (job.status === "running") headline = `正在导入… ${job.done} / ${job.total} 个文件`;
     else if (job.status === "error") headline = "导入未全部完成，请检查出错的文件。";
     else if (job.status === "interrupted") headline = "导入被中断 — 已完成的部分已保存，可重试未完成的文件。";
     else if (job.status === "stopped_budget") headline = "导入提前结束，已记住的部分仍然有效。";
@@ -243,7 +244,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
       }
       if (dead()) return;
       paintProgress(job);
-      if (job.status === "running") {
+      if (job.status === "running" || job.status === "waiting") {
         timer = setTimeout(tick, 900);
       } else {
         staged = [];

@@ -1,0 +1,9 @@
+# 使用条款 — which version of the terms of use is in force. The texts are docs/terms.md (Chinese, the one
+# sellers accept) and docs/terms.en.md (the same in English, for the owner and a lawyer).
+#
+# After any change to the Chinese text, change both lines: every seller is asked again, so that an
+# acceptance always belongs to one text. Until then nobody is asked, and the owner page (/owner) says
+# so and gives the new fingerprint. Change the date also when the name, the address or the law in the
+# settings (TERMS_*) changes.
+version: "2026-12-30"
+fingerprint: "defee63af2dec44c"

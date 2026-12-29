@@ -21,11 +21,11 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 
 from . import (acq_costs, acq_drafts, acq_listing, acq_pictures, config, crypto, file_lock,
-               site_owner, studio)
+               site_owner, studio, work_queue)
 from . import acq_videos_engine as engine
 from .acq_costs import PackError, ProductError
 from .acq_pictures import OLD
@@ -337,6 +337,50 @@ def begin(company_id, platform, product_id, store):
             "store": store, "token": token}
 
 
+def _still_there(company_id, platform, product_id, store, token, waits=""):
+    """The run gives a sign of life, and says what it waits for. Raises when nobody wants its video
+    any more."""
+    with session_scope() as session:
+        here = acq_pictures._rows(session, company_id, platform, product_id, ACQ_VIDEOS).count()
+
+    def say(content):
+        video = content["videos"].get(store) or {}
+        if video.get("job") != token:
+            return False
+        video.update(since=datetime.utcnow().isoformat(), waits=waits)
+        return True
+    if not here or not _change(company_id, platform, product_id, say):
+        raise ProductError(FAILED)
+
+
+@contextmanager
+def _turn(company_id, platform, product_id, store, token):
+    """The body runs when this video may be made: one at a time on the whole server, because ffmpeg
+    takes both processors and much memory. Where an account may do only so much at a time, its
+    place and the server's are taken together, or neither: a video that waits for the one of
+    somebody else keeps none of the seller's own places (work_queue.py)."""
+    wait = pack()["rules"]["stuck_minutes"] * 60
+    if not work_queue.counts(company_id):
+        with _ONE, file_lock.alone("videos", wait, ProductError(BUSY)):
+            yield
+        return
+    said, got = [""], []
+
+    def tell(text=None):
+        said[0] = said[0] if text is None else text
+        _still_there(company_id, platform, product_id, store, token, said[0])
+
+    def server():
+        held = file_lock.take(file_lock.path("videos"))
+        got.extend([held] if held else [])
+        return held
+    with work_queue.turn(company_id, "video", job=token, waits=tell, alive=tell, also=server) as waited:
+        if waited:
+            tell("")
+        with nullcontext() if got else file_lock.alone("videos", wait, ProductError(BUSY)):
+            yield
+
+
 def _clip_frames(ffmpeg, path, clip, scene, shape, rules):
     """The frames of a clip, as many as the scene needs. When the file ends a little early, its
     last frame stays."""
@@ -415,9 +459,7 @@ def make(company_id, platform, product_id, store, token):
     """Make the video that `begin` claimed. Never raises."""
     name, done, error = None, {}, ""
     try:
-        # One on the whole server: ffmpeg takes both processors and much memory.
-        with _ONE, file_lock.alone("videos", pack()["rules"]["stuck_minutes"] * 60,
-                                   ProductError(BUSY)):
+        with _turn(company_id, platform, product_id, store, token):
             raw, done = _render(company_id, platform, product_id, store)
         name = acq_pictures._put(company_id, raw)
         done = {**done, "file": name, "bytes": len(raw), "made": datetime.utcnow().isoformat()}
@@ -473,6 +515,8 @@ def _state(video, stamp, minutes):
     going = _making(video, minutes)
     error = video.get("error", "") if not video.get("job") else "" if going else acq_drafts.INTERRUPTED
     out = {"state": "making" if going else "ready" if video.get("file") else "none", "error": error}
+    if going and video.get("waits"):
+        out["waits"] = video["waits"]
     if video.get("file"):
         out.update(old=video["stamp"] != stamp, seconds=video["seconds"], made=video["made"],
                    mb=round(video["bytes"] / 1_000_000, 1), key=video["file"][:12])

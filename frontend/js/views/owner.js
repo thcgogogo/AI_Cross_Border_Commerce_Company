@@ -13,6 +13,7 @@ import { isAuthError, requestLogin } from "../errors.js";
 import { mountAccounts } from "./owner_accounts.js";
 import { nowrap, table, time } from "./owner_parts.js";
 import { mountMessages, mountProblems } from "./owner_problems.js";
+import { mountStorage, mountTerms } from "./owner_rules.js";
 
 const PERIODS = { 7: "7 days", 30: "30 days", 90: "90 days", 364: "1 year" };
 const HEIGHT = 170;
@@ -264,7 +265,7 @@ export async function mount(el) {
   el.innerHTML = `<div class="page owner" lang="en">${pageHead("Owner page",
     "What went wrong, who can sign in, and how every account uses this site. Only you can open this page.")}
     <div data-part="problems">${skeletonCard()}</div><div data-part="messages"></div>
-    <div data-part="who">${skeletonCard()}</div>
+    <div data-part="who">${skeletonCard()}</div><div data-part="room"></div><div data-part="terms"></div>
     <h2 class="set-h">How the site is used</h2>
     <div class="owner-tools"><div class="owner-periods" role="group" aria-label="Period">${
   Object.entries(PERIODS).map(([n, label]) => `<button type="button" class="ghost-btn" data-days="${n}" aria-pressed="${Number(n) === days}">${label}</button>`).join("")}</div>
@@ -331,6 +332,6 @@ export async function mount(el) {
   watch.observe(body);
   const part = (name) => page.querySelector(`[data-part="${name}"]`);
   await Promise.all([mountProblems(part("problems")), mountMessages(part("messages")),
-    mountAccounts(part("who")), load()]);
+    mountAccounts(part("who")), mountStorage(part("room")), mountTerms(part("terms")), load()]);
   return () => watch.disconnect();
 }

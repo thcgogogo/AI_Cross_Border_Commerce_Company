@@ -40,7 +40,7 @@ _NOTES = {IN_SETTINGS: "Changed the password in Settings",
 _OWN = {AUDIT_LOGIN: "Signed in", AUDIT_PASSWORD_CHANGE: "Got a new password"}
 _DID = {"invite": "You invited {}", "withdraw": "You withdrew the invitation for {}",
         "block": "You blocked {}", "unblock": "You unblocked {}",
-        "reset": "You made a reset link for {}"}
+        "reset": "You made a reset link for {}", "room": "You changed the storage limit of {}"}
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _TOKEN = re.compile(r"[0-9a-f]{64}")
 _PASSWORD_KINDS = (LINK_RESET, LINK_FORGOT)     # both open the page for a new password

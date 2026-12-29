@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Tangent AI is an **MIT-licensed, self-hosted framework for a one-person cross-border
 e-commerce company** (Amazon / TikTok sellers). One seller runs it on their own
 computer or server and brings their own model API keys. There are no plans, prices,
-balances or quotas anywhere: every feature is on for every account, and model costs
+balances or paid quotas anywhere: every feature is on for every account (on a server with a limit of room and work, see "Limits of one account"), and model costs
 are paid directly by the seller's keys (each run records its cost at catalog prices). On a server with
 several accounts each seller's own key pays for the AI they use (see "Who pays").
 
@@ -86,7 +86,7 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
   `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
   `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`,
   `/api/acquisition*`, `/api/chat*`, `/api/model-keys*`, `/api/usage*`, `/api/account/*`,
-  `/api/owner/*`, `/api/messages*`), the help pages and
+  `/api/owner/*`, `/api/messages*`, `/api/storage*`, `/api/work`, `/api/terms`), the help pages and
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
@@ -546,7 +546,6 @@ None, so every route sees a visitor. Timed work asks for itself: a **new built-i
 `app._timed_customer`**, and whatever sends goes through `delivery._send_each_once`, which checks once more. Nothing is
 switched off, so unblocking brings everything back. **History** is the audit log in English words; the owner's actions are stored
 as `block cus_…` or `invite link:12`, without an address. The texts of `access.py` are English, those of `app.py` Chinese.
-`terms_acceptances` is an empty table for a later step.
 
 **Who reads a message.** A seller on somebody else's site has no `.env` and no terminal. A text that names a setting, a command or a
 restart is written twice: `site_owner.said(company_id, owner=…, seller=…)`, `app._mail_error` / `delivery.for_seller` for mail, and
@@ -570,6 +569,31 @@ a `deliveries` row with a channel `mail_…`, written before the server is calle
 failures in English (`_why`). `mailed_at` is set only when the mail server took it, and a mailed link is not in the answer to the
 owner, so its use confirms the address. The texts hold no name, no address and no contact: Alibaba refuses mail that mentions
 WeChat or QQ. No real mail service has been tried.
+
+**Limits of one account** (all blank = on with `APP_ENV=production`, none on one's own computer).
+`storage.py`: the files of an account may take `STORAGE_LIMIT_GB` (2). The rule stands in one place, `app._room_for_files`: **every
+request with a file in it** is asked before its page sees it (413 `storage_full`), and so is a product video, the one large file
+the app makes itself (`_MAKES_LARGE_FILES`). Everything else goes on when an account is full (reading, reports, timed work, the copy
+of the data, deleting), running work finishes, and nothing is ever deleted but by a click (`storage.tidy`: old uploads, never what a
+schedule, a run or the inbox still needs). Which files count is `account_data._places`, so a new per-account folder is counted once
+it is entered there. What is on its way (`coming`) counts too, so many uploads at once do not get past the limit. The owner has none.
+`work_queue.py`: `WORK_AT_ONCE` (2) larger pieces of work run at a time, `WORK_WAITING` (5) more wait and start by themselves, over
+all processes and without redis: one ticket per piece in `<DATA_DIR>/work/<company>/`, whose lock (`file_lock`) its process holds, so a
+dead process leaves nothing behind. A new kind of work waits in `app._run_for` or `work_queue.turn` and **its route belongs in
+`app._STARTS_WORK`** (409 `work_full`; a test fails otherwise). A waiting run keeps the row `running`, its state says `waiting`, and
+`memory.touch()` keeps `run_repair` away. Timed reports run under `timed()`: they neither wait nor count, and
+`SCHEDULES_PER_ACCOUNT` (5, half the places of the scheduler) bounds them instead. `storage.js` and `work.js` draw the notice on top of
+every page; `api.js` tells them of a refusal, a start and an upload with events on `window`.
+
+**Terms of use** (`terms.py`, `/help/terms`, `/help/terms/en`). Sellers accept `docs/terms.md` (Chinese; `docs/terms.en.md` is the same for the
+owner and a lawyer) before they work on somebody else's site. **Every sentence must be true of the app: a change that makes one
+untrue changes the text**, in both files, and then `version` and `fingerprint` in `terms.yaml`, which asks everybody again.
+`in_force()` is False while there is an open point (`TERMS_OPERATOR`, `TERMS_ADDRESS`, `TERMS_LAW`, `SITE_CONTACT` empty, a text changed under
+its old date, `SELLERS_PAY_FOR_AI` or `OWN_MAILBOX_FOR_REMINDERS` off): nobody is asked then, and `/owner` says why. A sign-up that sends no
+version still works, and the account is asked by the panel of `terms.js`; the server holds it (`app._terms_first`: 403
+`terms_needed` for everything that is not a GET, a DELETE or in `_WITHOUT_TERMS`, the ways to leave). Timed work goes on. The owner is never
+asked. An acceptance is a row of `terms_acceptances`, never changed, deleted with the account. **No lawyer has checked the text**, and
+nothing may say so.
 
 **Problems reach the owner.** `owner_watch.py` looks every five minutes (built-in job `owner-watch`; with `RUN_SCHEDULER=0` also
 every web process after `/healthz`, because the worker cannot report its own death; `marks.claim` lets one of them win). It
@@ -652,7 +676,8 @@ product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok S
 (own keys for 聊天 and the writers of 商品素材 and 获客, and on a server for everything a seller does with AI); usage records with the owner page, a copy of an account's data and its
 deletion; invitations, blocking and reset links from the owner page; password links, invitations and notes by email; messages to the
 owner, warnings by email and the repair of interrupted work; the first steps of a new
-seller on 聊天, and help pages for sellers and for the owner. Planned (no code
+seller on 聊天, and help pages for sellers and for the owner; a limit of storage, of work at a time and of schedules per
+account, and the terms of use sellers accept (not checked by a lawyer yet). Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.
@@ -680,5 +705,5 @@ invoicing, the "Experience Architecture", a setup wizard for keys, an action led
 ## Where to read more
 
 `README.md` (overview, quick start, the 8-stage loop) · `docs/ops.md` (deploy, backup,
-restore, monitoring) · `docs/connector-architecture.md` (planned platform connectors) · `docs/usage-records.md` (what is recorded about accounts) ·
+restore, monitoring) · `docs/connector-architecture.md` (planned platform connectors) · `docs/terms.en.md` (what sellers accept) · `docs/usage-records.md` (what is recorded about accounts) ·
 `docs/product-brief.md` (positioning) · `CHANGELOG.md` (rendered at `/changelog`).
