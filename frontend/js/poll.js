@@ -7,6 +7,7 @@
 // ===========================================================================
 import * as api from "./api.js";
 import { esc } from "./components.js";
+import { tellOwnerHTML } from "./errors.js";
 
 // Poll /api/status until the run finishes; render the last 8 activity lines into
 // `feedEl` (reusing the .recon-feed-line styling). Calls done(true) on success and
@@ -22,7 +23,7 @@ export function pollJobStatus(jobId, feedEl, done, { errorText = "处理失败�
     if (snap.status === "done") { clearInterval(timer); done(true); }
     else if (snap.status === "error") {
       clearInterval(timer);
-      feedEl.innerHTML += `<div class="recon-feed-line error">${esc(snap.error || errorText)}</div>`;
+      feedEl.innerHTML += `<div class="recon-feed-line error">${esc(snap.error || errorText)}</div>${tellOwnerHTML("run_failed")}`;
       done(false);
     }
   };

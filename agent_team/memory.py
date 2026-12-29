@@ -143,9 +143,12 @@ class SharedMemory:
                 self._state["status"] = "done"
             self._save()
 
-    def set_error(self, message):
+    def set_error(self, message, interrupted=False):
+        """The job failed. `interrupted` says that it was cut off (run_repair.py)."""
         with self._lock:
             self._state["error"] = message
+            if interrupted:
+                self._state["interrupted"] = True
             self._state["status"] = "error"
             self._save()
 

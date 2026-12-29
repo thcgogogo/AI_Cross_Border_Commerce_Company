@@ -6,10 +6,11 @@
 //   no .status (a bare TypeError — offline, DNS, server unreachable; ApiError
 //         only covers parsed HTTP responses) → the reusable 重试 block;
 //   anything else → an error card with the server's message + 重试.
-// Views call renderErrorState(box, e, onRetry) and pass a loader to re-run.
+// Views call renderErrorState(box, e, onRetry) and pass a loader to re-run. A seller can tell the
+// owner of the site about it from the card (tellOwnerHTML); the code of the error goes along.
 // ===========================================================================
 import { esc } from "./components.js";
-import { bus } from "./state.js";
+import { bus, state } from "./state.js";
 
 export const isAuthError = (e) => !!e && e.status === 401;
 // ApiError always carries the HTTP status; a rejected fetch() throws a bare
@@ -40,12 +41,19 @@ export function loginRequiredHTML() {
     </div>`;
 }
 
-export function errorRetryHTML(message, retryId = "errRetry") {
+// Opens the form of support.js. Nothing for the owner, who has nobody to tell.
+export function tellOwnerHTML(code) {
+  if (!state.account || !state.usage || state.usage.is_owner) return "";
+  return `<span class="err-tell"><button type="button" class="link-btn" data-message="${esc(code)}">告诉站点所有者</button></span>`;
+}
+
+export function errorRetryHTML(message, retryId = "errRetry", code = "") {
   return `<div class="empty err-state" style="border:none;padding:26px 10px;">
       <div class="empty-icon" aria-hidden="true"></div>
       <div class="empty-title">暂时无法加载</div>
       <p class="empty-lead">${esc(message || "出了点小问题，稍等片刻再试一次。")}</p>
       <button type="button" class="run-btn" id="${esc(retryId)}" style="max-width:240px;">重试</button>
+      ${code ? tellOwnerHTML(code) : ""}
     </div>`;
 }
 
@@ -59,7 +67,8 @@ export function renderErrorState(box, e, onRetry) {
     requestLogin();
     return;
   }
-  const html = isNetworkError(e) ? networkRetryHTML() : errorRetryHTML(e && e.message);
+  const html = isNetworkError(e) ? networkRetryHTML() : errorRetryHTML(e && e.message, "errRetry",
+    (e && e.data && e.data.code) || `http_${e && e.status}`);
   box.innerHTML = `<div class="card">${html}</div>`;
   const btn = box.querySelector("#errRetry");
   if (btn && onRetry) btn.addEventListener("click", onRetry);

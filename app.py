@@ -92,12 +92,14 @@ from agent_team import (  # noqa: E402
     operator_digest,
     operator_items,
     operator_today,
+    owner_watch,
     providers,
     sales_totals,
     security,
     settlement_templates,
     sms,
     studio,
+    support,
     trends,
     usage,
     usage_report,
@@ -625,6 +627,9 @@ def healthz():
         except ValueError:
             stale = None
 
+    if db_ok and not config.run_scheduler_in_process():
+        owner_watch.look_soon()         # the worker of the timed jobs cannot say that it died
+
     payload = {
         "status": "ok" if db_ok else "degraded",
         "db": "ok" if db_ok else "error",
@@ -744,6 +749,12 @@ def agents():
     return jsonify(_agents_payload())
 
 
+def _visitors_help():
+    """How somebody without an account reaches the owner of this site: an address the owner chose,
+    or a contact. The project's own page would be public, and nobody there runs this site."""
+    return {"url": config.chosen_issues_url(), "contact": config.site_contact()}
+
+
 @app.route("/api/meta")
 def meta():
     """Product identity + the copy knobs every surface needs."""
@@ -761,8 +772,10 @@ def meta():
         "password_by_email": account_mail.resets(),
         # Whether every account may open /fusion, or the owner alone.
         "fusion": not config.sellers_pay(),
-        # Where 问题反馈 links point (ISSUES_URL, default: the project's GitHub Issues).
+        # The project's GitHub Issues, or ISSUES_URL: where 问题反馈 leads the owner of the site.
         "issues_url": config.issues_url(),
+        # Where it leads somebody without an account. A seller writes in the app (/api/messages).
+        "visitors_help": _visitors_help(),
         # 使用记录: which notice the sign-up form has to show, None when nothing is recorded.
         "usage": {"notice": usage.pack()["notice"] if config.usage_records() else None,
                   "keep_days": config.usage_keep_days(), "contact": config.site_contact()},
@@ -923,9 +936,17 @@ def _run_for(company_id, memory, build):
         with model_keys.account(company_id) as who:
             build().run()
     except Exception as e:
-        if memory.snapshot().get("status") != "error":
-            memory.set_error(f"{type(e).__name__}: {e}")
+        _broke_early(memory, memory.snapshot().get("run_id"), e)
     return who
+
+
+def _broke_early(memory, run_id, e):
+    """End a run that failed before its team was ready; a team that is ready ends its own."""
+    if memory.snapshot().get("status") != "error":
+        try:
+            metrics_store.finish_run(run_id, RUN_FAILED, report_path=memory.job_id)
+        finally:
+            memory.set_error(f"{type(e).__name__}: {e}")
 
 
 def _run_team(memory, company_id=None, run_id=None, industry_key=None):
@@ -1343,9 +1364,7 @@ def _execute_scheduled_job(job, llm=None):
                         memory, engine_kind, files_by_role, period_label=None,
                         company_id=company_id, run_id=run_id, account_id=customer["id"]).run()
         except Exception as e:
-            if memory.snapshot().get("status") != "error":
-                memory.set_error("%s: %s" % (type(e).__name__, e))
-                metrics_store.finish_run(run_id, RUN_FAILED)
+            _broke_early(memory, run_id, e)
         result["ran"] = True
         status = RUN_SUCCEEDED
         if run_id:
@@ -1417,8 +1436,7 @@ def _execute_scheduled_job(job, llm=None):
             Orchestrator(memory, llm=llm, company_id=company_id, run_id=run_id,
                          industry_key=industry_key).run()
     except Exception as e:
-        if memory.snapshot().get("status") != "error":
-            memory.set_error("%s: %s" % (type(e).__name__, e))
+        _broke_early(memory, run_id, e)
     result["ran"] = True
 
     # The orchestrator recorded the authoritative status on the run row; read it back.
@@ -1470,6 +1488,10 @@ def _run_usage_nightly():
         sales_totals.refresh(company_id)
 
 
+def _watch():
+    owner_watch.patrol(here=True)
+
+
 def register_system_jobs(scheduler, wrap=None):
     """Add the built-in jobs that are not 定时任务 rows. The in-process scheduler below and
     the Docker worker (root scheduler.py) both call this, so a job added here runs in both.
@@ -1485,6 +1507,8 @@ def register_system_jobs(scheduler, wrap=None):
         ("cash-position-cadence", _run_cash_position_cadence, config.cash_position_cron()),
         # 使用记录 — delete what is too old, work out the sales totals again. Figures only.
         ("usage-nightly", _run_usage_nightly, "20 4 * * *"),
+        # End work that was cut off, and tell the owner of the site what went wrong.
+        ("owner-watch", _watch, "*/5 * * * *"),
     )
     for name, func, cron in jobs:
         scheduler.add_system_job(name, wrap(name, func), cron)
@@ -2917,6 +2941,8 @@ def report_detail(run_id):
         "sources_status": snap.get("sources_status"),
         "unknown_terms": snap.get("unknown_terms") or [],
     })
+    if run.get("status") == RUN_FAILED and not out["final_report"]:
+        out["error"] = _public_run_error(snap.get("error"))      # the page offers a new start
     return jsonify(out)
 
 
@@ -4506,6 +4532,41 @@ def account_delete():
     return jsonify({"ok": True, "left": len(left)})
 
 
+def _messages(act=lambda customer: None):
+    """The seller's own conversation with the owner of the site, after `act(customer)`."""
+    customer = _current_customer()
+    if not customer:
+        return jsonify({"error": "请先登录。"}), 401
+    if _is_owner(customer):
+        return jsonify({"error": "你就是站点所有者。", "code": "is_owner"}), 409
+    try:
+        act(customer)
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+    answer = jsonify(support.conversation(customer["id"]))
+    answer.headers["Cache-Control"] = "no-store"
+    return answer
+
+
+@app.route("/api/messages")
+def messages():
+    return _messages()
+
+
+@app.route("/api/messages", methods=["POST"])
+def message_write():
+    """{text, page, code}: 给站点所有者留言. The page shows what goes along before it is sent."""
+    data = _json_dict()
+    return _messages(lambda customer: support.write(
+        customer["id"], data.get("text"), data.get("page"), data.get("code")))
+
+
+@app.route("/api/messages/read", methods=["POST"])
+def messages_read():
+    """The seller has seen the answers."""
+    return _messages(lambda customer: support.read(customer["id"]))
+
+
 def _for_owner(build):
     """The answer of `build`, for the owner of the site alone."""
     customer = _current_customer()
@@ -4601,6 +4662,64 @@ def owner_mail_test():
             raise access.Refused(account_mail.NOT_SET_UP, 409)
         return {"tested": account_mail.test(owner)}
     return _owner_does(act)
+
+
+# What went wrong (owner_watch.py), and the messages of the sellers (support.py). A seller sees and
+# writes only the own conversation; all of them are for the owner alone.
+@app.route("/api/owner/problems")
+def owner_problems():
+    """What failed in the last days and for whom, and whether timed work, email and disk are fine."""
+    return _for_owner(lambda: jsonify(owner_watch.standing(here=SCHEDULER.running)))
+
+
+def _owner_writes(act):
+    """One thing the owner does with the messages: `act(owner, data)`. The answer holds all of
+    them again."""
+    def build():
+        try:
+            more = act(_current_customer(), _json_dict()) or {}
+        except access.Refused as e:
+            return jsonify({"error": str(e)}), e.status
+        answer = jsonify({**support.conversations(), **more})
+        answer.headers["Cache-Control"] = "no-store"
+        return answer
+    return _for_owner(build)
+
+
+@app.route("/api/owner/messages")
+def owner_messages():
+    return _owner_writes(lambda owner, data: None)
+
+
+@app.route("/api/owner/messages/read", methods=["POST"])
+def owner_messages_read():
+    """{account}: the owner has read what this seller wrote."""
+    return _owner_writes(lambda owner, data: support.read(data.get("account"), by_owner=True))
+
+
+@app.route("/api/owner/messages/translate", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
+def owner_message_translate():
+    """{id}: a message in English, by a model that the owner pays for."""
+    config.load_env()
+    return _owner_writes(lambda owner, data: support.translate(_brain_company()[1], data.get("id")))
+
+
+@app.route("/api/owner/answers/translate", methods=["POST"])
+@limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
+def owner_answer_translate():
+    """{account, text}: the owner's answer in Chinese, to look at before it is sent."""
+    config.load_env()
+    return _owner_writes(lambda owner, data: support.prepare(
+        _brain_company()[1], data.get("account"), data.get("text")))
+
+
+@app.route("/api/owner/answers", methods=["POST"])
+@limiter.limit(config.auth_rate_limit)
+def owner_answer():
+    """{account, draft} sends the translated answer; {account, text} one as it was written."""
+    return _owner_writes(lambda owner, data: {"mailed": support.send(
+        data.get("account"), draft=data.get("draft"), text=data.get("text"))})
 
 
 @app.route("/api/owner/invitations/<int:link_id>", methods=["DELETE"])
@@ -6226,10 +6345,22 @@ def onboarding_schedule():
 # ---------------------------------------------------------------------------
 # HELP CENTER & CHANGELOG (Phase 10)
 # ---------------------------------------------------------------------------
+def _feedback_link():
+    """问题反馈 at the end of the help pages: for a seller the messages to the owner of the site,
+    for the owner the project, for a visitor what the owner has set up."""
+    customer = _current_customer()
+    if customer and not _is_owner(customer):
+        return '<a href="/settings#messages">问题反馈</a>'
+    url = config.issues_url() if customer else _visitors_help()["url"]
+    if url:
+        return '<a href="%s" target="_blank" rel="noopener">问题反馈</a>' % _h(url)
+    contact = _visitors_help()["contact"]
+    return "<span>问题反馈：%s</span>" % _h(contact) if contact else ""
+
+
 def _public_page(title, body_html, active=None, extra_nav="", status=200):
     """A standalone server-rendered page (help docs, changelog, an unknown address) in the look
-    of the app (style.css, .doc), with the shared top nav, which links to the project's issue
-    tracker."""
+    of the app (style.css, .doc), with the shared top nav."""
     nav_links = "".join(
         '<a href="/help/%s"%s>%s</a>'
         % (d["slug"], ' class="active" aria-current="page"' if d["slug"] == active else "",
@@ -6242,8 +6373,7 @@ def _public_page(title, body_html, active=None, extra_nav="", status=200):
            + '<a href="/changelog"%s>更新日志</a>'
              % (' class="active" aria-current="page"' if active == "changelog" else "")
            + extra_nav
-           + '<a href="%s" target="_blank" rel="noopener">问题反馈</a>' % _h(config.issues_url())
-           + "</nav>")
+           + _feedback_link() + "</nav>")
     return Response(
         '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'

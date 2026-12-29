@@ -54,6 +54,9 @@ export const getUsage = () => getJSON("/api/usage");
 export const chooseUsage = (recording, place) => postJSON("/api/usage", { recording, place });
 export const clearUsage = () => delJSON("/api/usage");
 export const recordPage = (path) => postJSON("/api/usage/page", { path });
+export const getMessages = () => getJSON("/api/messages");
+export const writeMessage = (text, page, code) => postJSON("/api/messages", { text, page, code });
+export const readMessages = () => postJSON("/api/messages/read");
 export const exportURL = "/api/account/export";
 export const deleteAccount = (password) => postJSON("/api/account/delete", { password });
 export const getOwnerUsage = (days, account) =>
@@ -71,6 +74,12 @@ export const getOwnerAccounts = () => getJSON("/api/owner/accounts");
 export const getOwnerHistory = (id) => getJSON(`/api/owner/history?account=${encodeURIComponent(id)}`);
 export const inviteSeller = (email, byEmail = false) =>
   postJSON("/api/owner/invitations", { email, by_email: byEmail });
+export const getOwnerProblems = () => getJSON("/api/owner/problems");
+export const getOwnerMessages = () => getJSON("/api/owner/messages");
+export const readOwnerMessages = (account) => postJSON("/api/owner/messages/read", { account });
+export const translateMessage = (id) => postJSON("/api/owner/messages/translate", { id });
+export const translateAnswer = (account, text) => postJSON("/api/owner/answers/translate", { account, text });
+export const sendAnswer = (account, answer) => postJSON("/api/owner/answers", { account, ...answer });
 export const sendTestMail = () => postJSON("/api/owner/mail/test");
 export const withdrawInvite = (id) => delJSON(`/api/owner/invitations/${id}`);
 export const makeResetLink = (id) => postJSON(`/api/owner/accounts/${encodeURIComponent(id)}/reset-link`);

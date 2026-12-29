@@ -1099,6 +1099,16 @@ blockquote + blockquote { margin-top: -14px; }
 .usage-notice p b:first-child { display: block; margin-bottom: 4px; font-size: 18px; }
 .usage-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
 .usage-acts .ghost-btn { margin: 0; }
+/* messages between a seller and the owner of the site: the form of support.js, and /owner */
+dialog.modal { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; background: none; color: inherit; }
+dialog.modal::backdrop { background: none; }
+dialog.modal textarea { resize: vertical; }
+.talk { max-height: 320px; margin: 14px 0; padding: 0; overflow-y: auto; list-style: none; }
+.talk li { width: fit-content; max-width: 88%; margin: 0 0 12px; padding: 11px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.talk li.from-owner { margin-left: auto; border-color: var(--line-2); background: var(--accent-soft); }
+.talk li > span { font-size: 13.5px; }
+.talk p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.err-tell { display: block; margin-top: 14px; font-size: 14.5px; }
 .join { max-width: 620px; }
 .join .page-h { margin-bottom: 24px; }
 .join .card > p:first-child { margin-top: 0; }
@@ -1145,6 +1155,17 @@ blockquote + blockquote { margin-top: -14px; }
 .owner-who .num .link-btn { white-space: nowrap; }
 .owner-who .num .link-btn + .link-btn { margin-left: 16px; }
 .owner-history { max-height: 300px; overflow-y: auto; }
+.owner > [data-part]:not(:empty) { margin-bottom: 20px; }
+.owner-health, .owner-rows { margin: 14px 0 0; padding: 0; list-style: none; }
+.owner-rows > li { padding: 14px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.owner-rows > li > p { margin: 4px 0 0; color: var(--ink-2); }
+.owner-rows .link-btn { margin-left: 14px; }
+.owner-rows .talk .link-btn { margin: 6px 0 0; }
+.owner-health li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+.owner-health .pill { flex: none; min-width: 92px; text-align: center; }
+.owner-health b { flex: none; min-width: 96px; font-weight: 500; }
+.owner-health span:last-child { flex: 1 1 260px; color: var(--ink-2); }
+.owner-who .owner-made .run-btn, .owner-who .usage-acts .link-btn { margin: 0; }
 
 /* ===========================================================================
    Fusion (fusion.js, fusion_workflows.js): one question, several models, one answer

@@ -61,7 +61,21 @@ as good as the readers. No real file of a seller has been through this feature.
 `/api/owner/*`. The card on top, "Who can sign in", is about accounts and not about usage records (`access.py`,
 `docs/ops.md` §2). It shows the last sign-in and a history from the audit log for every account, also when
 its records are switched off; the help page says so. Since email can be set up it also says whether an address
-is confirmed and when somebody asked for a password link by email. The notice itself was not changed for it. The owner is the account named in `OWNER_EMAIL`, else the first account of the
+is confirmed and when somebody asked for a password link by email. The notice itself was not changed for it.
+
+Above it stand two more cards that are no usage records either:
+
+- **Problems** (`owner_watch.py`): whether timed work, email and the disk are fine, and which work failed in the
+  last 14 days, for whom and why in a few plain words. It is read from `runs`, `acq_drafts`, `scheduled_jobs` and
+  `deliveries`, so it also shows accounts that switched their records off. The text of an error never gets there,
+  because it can hold a file name, a customer or a key.
+- **Messages** (`support.py`): what sellers wrote to the owner, and the answers.
+
+The `notice` date was not changed for them: it asks everybody again about the four tables above, and stops
+recording until they answer, but nothing new goes into those tables. The help page says what the owner sees
+whatever the switch says.
+
+The owner is the account named in `OWNER_EMAIL`, else the first account of the
 install. When `OWNER_EMAIL` names no account, nobody gets in. `usage_report.py` adds everything up on each
 request. Visits end after a pause of 30 minutes, so the minutes are an estimate. Every table can be
 downloaded as CSV; a name that starts like a formula is made harmless.

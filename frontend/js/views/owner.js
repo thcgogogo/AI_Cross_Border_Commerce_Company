@@ -1,6 +1,7 @@
 // ===========================================================================
-// owner.js — the owner page (/owner): who can sign in (owner_accounts.js) and how every account uses
-// this install, in English, because only the owner of the site reads it (docs/usage-records.md). It
+// owner.js — the owner page (/owner): what went wrong and what sellers wrote (owner_problems.js), who
+// can sign in (owner_accounts.js) and how every account uses this install, in English, because only
+// the owner of the site reads it (docs/usage-records.md). It
 // is reached from 全部页面 beside the chat; anyone else gets a 403 from the server and a sentence here.
 //
 // usage_report.py adds everything up; this page only draws it. An account that is not recorded is
@@ -11,6 +12,7 @@ import { esc, pageHead, skeletonCard } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
 import { mountAccounts } from "./owner_accounts.js";
 import { nowrap, table, time } from "./owner_parts.js";
+import { mountMessages, mountProblems } from "./owner_problems.js";
 
 const PERIODS = { 7: "7 days", 30: "30 days", 90: "90 days", 364: "1 year" };
 const HEIGHT = 170;
@@ -260,7 +262,8 @@ export async function mount(el) {
   let seq = 0;
 
   el.innerHTML = `<div class="page owner" lang="en">${pageHead("Owner page",
-    "Who can sign in, and how every account uses this site. Only you can open this page.")}
+    "What went wrong, who can sign in, and how every account uses this site. Only you can open this page.")}
+    <div data-part="problems">${skeletonCard()}</div><div data-part="messages"></div>
     <div data-part="who">${skeletonCard()}</div>
     <h2 class="set-h">How the site is used</h2>
     <div class="owner-tools"><div class="owner-periods" role="group" aria-label="Period">${
@@ -326,6 +329,8 @@ export async function mount(el) {
   choice.addEventListener("change", () => { account = choice.value; load(); });
 
   watch.observe(body);
-  await Promise.all([mountAccounts(page.querySelector('[data-part="who"]')), load()]);
+  const part = (name) => page.querySelector(`[data-part="${name}"]`);
+  await Promise.all([mountProblems(part("problems")), mountMessages(part("messages")),
+    mountAccounts(part("who")), load()]);
   return () => watch.disconnect();
 }

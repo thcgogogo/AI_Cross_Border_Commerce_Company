@@ -15,6 +15,7 @@
 import * as api from "../api.js";
 import { state, loadAgents, loadIndustries } from "../state.js";
 import { esc, renderMarkdown, skeleton } from "../components.js";
+import { tellOwnerHTML } from "../errors.js";
 import { feedHTML, startRunFeed } from "../run_feed.js";
 import { mountImportFlow } from "../import_flow.js";
 import { navigate } from "../main.js";
@@ -275,7 +276,7 @@ function obStep5HTML() {
       </div>
       ${report}`;
   } else if (status === "error") {
-    action = `<p class="ob-err">生成出错：${esc((obSnap && obSnap.error) || "未知错误")}</p>
+    action = `<p class="ob-err">生成出错：${esc((obSnap && obSnap.error) || "未知错误")}${tellOwnerHTML("run_failed")}</p>
       <div class="ob-actions">
         <button id="obGenBtn" class="run-btn" type="button">重试</button>
         ${obSkipBtnHTML()}

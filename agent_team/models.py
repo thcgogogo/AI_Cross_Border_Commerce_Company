@@ -340,7 +340,8 @@ class SchedulerHeartbeat(Base):
 
     /healthz reads the latest beat: if it is older than config.HEARTBEAT_STALE_SECS
     the scheduler is reported stale (so killing its container is observable within
-    ~2 min). A single logical row is reused (keyed by `name`), so this never grows."""
+    ~2 min). A single logical row is reused (keyed by `name`), so this never grows.
+    marks.py keeps a few more names here, with a time each."""
     __tablename__ = "scheduler_heartbeat"
 
     id = Column(Integer, primary_key=True)
@@ -1482,8 +1483,8 @@ class SalesTotal(Base):
 
 # ===========================================================================
 # One server for several sellers. Migration 0027 creates all three tables at once, so that the
-# approved test baseline is renewed once. access.py writes the first; nothing writes the other two
-# yet. All belong to an account and go with it (account_data.py).
+# approved test baseline is renewed once. access.py writes the first, support.py the second; nothing
+# writes the third yet. All belong to an account and go with it (account_data.py).
 # ===========================================================================
 LINK_INVITE = "invite"             # its address may create an account
 LINK_RESET = "reset"               # its account may set a new password
@@ -1507,9 +1508,14 @@ class AccountLink(Base):
     mailed_at = Column(DateTime, nullable=True)         # the mail server took it from the app
 
 
+MESSAGE_UNSENT = "unsent"          # in `page` of an answer that the owner has not sent yet
+
+
 class SupportMessage(Base):
-    """For step 5, not used yet: what a seller writes to the owner of the site, and the answers.
-    One conversation per account. The texts are encrypted like those of the chats."""
+    """What a seller writes to the owner of the site, and the answers (support.py). One
+    conversation per account. The texts are encrypted like those of the chats. `body` is what the
+    seller reads or wrote; `translation` is the English beside it: made by a model for a message,
+    typed by the owner for an answer."""
     __tablename__ = "support_messages"
 
     id = Column(Integer, primary_key=True)

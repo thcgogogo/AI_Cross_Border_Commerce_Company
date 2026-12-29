@@ -1,6 +1,7 @@
 """
 account_mail.py — the mails about an account: a link for a new password, an invitation, a note
-that the password changed, and the owner's test.
+that the password changed, a note that the owner answered (support.py), and to the owner a test and
+the word that something needs them (owner_watch.py).
 
   - Without SMTP_HOST nothing is sent, and everything works with the links the owner copies.
   - What became of a mail is a row of `deliveries`, written before the mail server is called, so a
@@ -26,8 +27,10 @@ log = logging.getLogger("tangent")
 
 # What a row of `deliveries` is about. "email" is a report or 今日晨报, sent by delivery.py.
 RESET, INVITATION, NOTICE, TEST = "mail_reset", "mail_invite", "mail_notice", "mail_test"
+ANSWER, ALERT = "mail_answer", "mail_alert"
 KINDS = {RESET: "Password link", INVITATION: "Invitation", NOTICE: "Password notice",
-         TEST: "Test email", "email": "Report or morning summary"}
+         TEST: "Test email", ANSWER: "Note about your answer", ALERT: "Warning to you",
+         "email": "Report or morning summary"}
 TIMEOUT = 10                            # seconds: the owner waits for two of the four
 SHOWN, SHOWN_FOR = 5, timedelta(days=7)
 
@@ -82,6 +85,13 @@ _TEXTS = {
 如果是你本人修改的，什么都不用做。
 
 如果不是你，{help}"""),
+    ANSWER: ("{site}：你的留言有回复了", """尊敬的用户，你好：
+
+站点所有者回复了你在 {site} 的留言。请打开下面的页面，登录后查看：
+
+{link}
+
+为了保护你的内容，邮件里不写回复的文字。"""),
 }
 _HELP_BY_MAIL = "请马上打开登录页，点「忘记密码？」，重新设置一个新密码，并告诉站点所有者。"
 _HELP_BY_OWNER = "请马上联系站点所有者。"
@@ -114,6 +124,12 @@ def _why(error):
     name = _CLASS.search(error or "")
     return _REASONS.get(name[0] if name else "", "The email could not be sent"
                         f"{f' ({name[0]})' if name else ''}.")
+
+
+def not_the_server(error):
+    """Whether a failure says nothing about the mail server: the address was wrong, or email was
+    not set up at that time."""
+    return bool(re.search(r"(BadAddress|SMTPRecipientsRefused|缺少收件人邮箱|SMTP 未配置)$", error or ""))
 
 
 def _send(kind, to, subject, text):
@@ -185,6 +201,13 @@ def password_changed(account):
     if account["status"] == ACCOUNT_SUSPENDED:
         return {"sent": False, "why": "The account is blocked."}
     return _write(NOTICE, account["email"], help=_HELP_BY_MAIL if resets() else _HELP_BY_OWNER)
+
+
+def answered(account):
+    """Tell a seller that there is an answer in the app: {sent, why}. What it says stays there."""
+    if account["status"] == ACCOUNT_SUSPENDED:
+        return {"sent": False, "why": "The account is blocked."}
+    return _write(ANSWER, account["email"], link=f"{config.app_base_url()}/settings#messages")
 
 
 def test(owner):

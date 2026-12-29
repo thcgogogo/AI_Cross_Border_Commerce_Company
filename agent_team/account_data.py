@@ -28,7 +28,7 @@ from . import acq_pictures, config, crypto, file_pickup, fusion_attachments, met
 from .acq_costs import ProductError
 from .customers import CustomerStore
 from .db import Base, session_scope
-from .models import RUN_RUNNING, Company, Run
+from .models import MESSAGE_UNSENT, RUN_RUNNING, Company, Run
 
 # Kept for the whole install, with nothing in them that says whose it is: market news for all, the
 # sign of life of the scheduler, and marks that something was done once, under a hash.
@@ -173,6 +173,8 @@ def export(account, company_id):
                 rows = [{k: _plain(v) for k, v in row._mapping.items() if k not in SECRET}
                         for row in session.execute(
                             select(table).where(mine).order_by(*table.primary_key.columns))]
+                if table.name == "support_messages":        # not before the owner sends it
+                    rows = [row for row in rows if row["page"] != MESSAGE_UNSENT]
                 if rows:
                     packed.writestr(f"data/{table.name}.json",
                                     json.dumps(rows, ensure_ascii=False, indent=1))
