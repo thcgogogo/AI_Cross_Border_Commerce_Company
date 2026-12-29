@@ -93,6 +93,9 @@ anyone who reaches the page can claim it.
 
 ### 自动收取文件 in Docker (optional)
 
+On a server only the owner's account has 自动收取文件, because a seller cannot put files into a folder of the
+server; sellers drop them into 聊天. If yours can reach that folder, set `PICKUP_FOR_EVERYONE=1`.
+
 The folder shown on the 设置 page is inside the container. To drop exports into a folder
 on the host instead, mount one into **both** `app` and `scheduler`. Create
 `docker-compose.override.yml`:
@@ -596,7 +599,8 @@ both of these; this is the why, and what to change if your setup differs:
 
 ## 9. Help pages and changelog
 
-- `/help` → `docs/help/*.md` (快速上手 / 常见问题 / 数据安全说明), re-read per request —
+- `/help` → `docs/help/*.md` (快速上手 / 常见问题 / 数据安全说明 / 使用记录和你的数据 for sellers,
+  给站点所有者 for you; only that last one names settings), re-read per request —
   edit the markdown, refresh, done. Rendered by the escape-first mini-renderer in
   `agent_team/helpdocs.py`.
 - `/changelog` → `CHANGELOG.md`. Add a release as a new `## ` heading at the top; every

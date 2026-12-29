@@ -32,9 +32,8 @@ from urllib.parse import urlsplit
 import httpx
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
-from . import acq_costs, acq_writer, config, metrics_store, operator_items, providers
+from . import acq_costs, acq_writer, config, metrics_store, operator_items, providers, site_owner
 from .acq_costs import PackError, ProductError
-from .customers import CustomerStore
 
 log = logging.getLogger(__name__)
 
@@ -185,7 +184,9 @@ def _store(owner, provider, region, api_key, ok):
         _put(_path(owner, provider), _cipher(create=True).encrypt(json.dumps(kept).encode()))
     except (OSError, ValueError) as e:
         log.error("model key not stored: %s", type(e).__name__)
-        raise ProductError("没有保存：服务器写不进密钥文件夹（memory_store/model_keys）。", 503) from None
+        raise ProductError("没有保存：服务器写不进密钥文件夹（memory_store/model_keys）。"
+                           if not config.is_production() or site_owner.is_owner_email(owner) else
+                           f"没有保存：这个站点现在存不了密钥，{site_owner.OWNERS_TURN}", 503) from None
 
 
 # ---------------------------------------------------------------------------
@@ -285,10 +286,14 @@ def of(company_id):
     return out
 
 
-def _is_owner(company_id):
-    owner = CustomerStore().get_by_id(CustomerStore().owner_id())
-    email = (metrics_store.get_company_account_email(company_id) or "").strip().lower()
-    return bool(owner and email) and (owner["email"] or "").strip().lower() == email
+def works(company_id):
+    """Whether the account has a key of its own that can write: the provider took it when it was
+    last tested, and has not refused it at work since."""
+    if standing_notice(company_id):
+        return False
+    owner = _owner(company_id)
+    kept = [_load(owner, name) for name, p in pack()["providers"].items() if p.get("models")]
+    return any(k and k is not UNREADABLE and k["ok"] for k in kept)
 
 
 def payer(company_id, own=False):
@@ -297,7 +302,7 @@ def payer(company_id, own=False):
     `own` is for the work that has always used the account's own key first: the texts of 商品素材
     and 获客, and 聊天. A key of theirs that cannot be read is an error. Reports ask without it, and
     then only a seller who has to pay is asked for a key."""
-    if not config.sellers_pay() or (company_id and _is_owner(company_id)):
+    if not config.sellers_pay() or (company_id and site_owner.is_owner(company_id)):
         return providers.Payer(of(company_id) if own else None, server=True)
     if not company_id:
         return providers.Payer(missing=providers.NOBODY)
@@ -412,6 +417,7 @@ def payload(company_id):
     with providers.paid_by(who):
         return {"writer": _writer(company_id), "all": all_of_it, "missing": who.missing,
                 "notice": standing_notice(company_id),
+                "seller": not site_owner.runs_it(company_id),
                 "cost": cost(company_id), "providers": [
             {"key": name, "label": p["label"], "limit": p["limit"],
              "uses": p.get("uses_all") if all_of_it and p.get("uses_all") else p["uses"],

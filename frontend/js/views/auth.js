@@ -10,6 +10,7 @@
 // modal says to ask the owner for a link.
 // ===========================================================================
 import * as api from "../api.js";
+import { needsHttps, NEEDS_HTTPS } from "../errors.js";
 import { state, setAccount, loadChangelogState, loadMeta, bus } from "../state.js";
 import { esc } from "../components.js";
 import { NOTICE, NOTICE_MORE } from "../usage.js";
@@ -226,6 +227,7 @@ export function openLoginModal() {
     if (go) go.addEventListener("click", () => { closeLoginModal(); openSignupModal(); });
   }
   openModal("loginModal", "loginEmail");
+  if (needsHttps()) showEl("loginError", NEEDS_HTTPS);
 }
 
 export function closeLoginModal() { closeModal("loginModal"); }

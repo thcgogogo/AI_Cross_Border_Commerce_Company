@@ -133,7 +133,7 @@ ignored: [logout, logout_all, send_code, onboarding_start, onboarding_skip, brai
   brain_experience, usage_page, usage_choose, usage_clear, account_delete, link_check,
   forgot_password, owner_invite, owner_withdraw, owner_reset_link, owner_block, owner_mail_test,
   message_write, messages_read, owner_messages_read, owner_message_translate,
-  owner_answer_translate, owner_answer]
+  owner_answer_translate, owner_answer, chat_start_away]
 
 # After one of these the monthly sales totals are worked out again.
 sales_actions: [chat_files, ads_file, ads_clear, buyers_file, buyers_clear, creators_file, creators_clear]

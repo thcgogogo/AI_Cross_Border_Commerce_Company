@@ -617,6 +617,7 @@ OWN = {
     "POST /api/today/pickup": ask(body=same({"enabled": True})),
     "POST /api/today/pickup/check": ask(),
     "GET /api/chat": ask(),
+    "DELETE /api/chat/start": ask(),
     "GET /api/company-brain/summary": ask(),
     "GET /api/company-brain/profile": ask(),
     "POST /api/company-brain/profile": ask(body=same({"company_name": "neu"})),

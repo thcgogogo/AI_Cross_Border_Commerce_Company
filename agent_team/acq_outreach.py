@@ -366,7 +366,7 @@ def begin(company_id, creator_id):
     with session_scope() as session:
         if c["step"] == INVITE and not _material(session, company_id, c["product_id"])["facts"]:
             raise ProductError("请先在「商品资料」里至少写一条商品事实。消息里的数字和说法只能来自那里。")
-    name = acq_drafts.need_model()
+    name = acq_drafts.need_model(company_id)
     draft_id = _open_row(company_id, c)
     run_id = acq_drafts.claim(company_id, draft_id, f"达人消息 {engine.STEPS[c['step']]}",
                               _stuck_minutes())

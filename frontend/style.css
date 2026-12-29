@@ -1013,6 +1013,28 @@ blockquote + blockquote { margin-top: -14px; }
 .chat-ready .ghost-btn { min-height: 40px; margin: 0; padding: 7px 17px; }
 .chat-ready + .chat-box { margin-top: 26px; }          /* without a key the questions come first */
 .chat-today { margin-top: 56px; }
+
+/* the first steps of a new seller */
+.chat-start { margin-bottom: 34px; }
+.chat-start-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 20px; }
+.chat-start-top .link-btn { flex: none; font-size: 14.5px; color: var(--muted); }
+.chat-start > p { margin: 4px 0 0; }
+.chat-start ol { margin: 16px 0 0; padding: 0; list-style: none; }
+.chat-step { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 4px 16px; align-items: start; padding: 20px 0; border-top: 1px solid var(--line); }
+.chat-step:last-child { padding-bottom: 0; }
+.chat-step-mark { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line-2); border-radius: 50%; font-size: 14.5px; color: var(--muted); }
+.chat-step-mark svg { width: 18px; height: 18px; }
+.is-done .chat-step-mark { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
+.chat-step h3 { display: inline; margin: 0 12px 0 0; font-size: 17px; font-weight: 500; line-height: 30px; }
+.chat-step.is-done h3 { color: var(--muted); }
+.chat-step-tag { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.chat-step p { margin: 4px 0 0; font-size: 15px; color: var(--ink-2); }
+.chat-step > .run-btn, .chat-step > .ghost-btn { min-height: 44px; min-width: 116px; margin: 0; }
+.chat-step > .link-btn { line-height: 30px; }
+.chat-step-files { margin-top: 8px; font-size: 15px; }
+.chat-step-files summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.chat-step-files .acq-notes { margin-top: 6px; }
+@media (max-width: 640px) { .chat-step > :is(a, button):is(.run-btn, .ghost-btn, .link-btn) { grid-column: 2; justify-self: start; margin-top: 10px; } }
 /* in an open chat the box stays at the bottom, with the ready questions in one line above it */
 .chat.is-open [data-part="ask"] { position: sticky; bottom: 0; z-index: 5; display: flex; flex-direction: column; margin: 0 -8px; padding: 34px 8px 16px; background: linear-gradient(transparent, var(--bg) 30px); }
 .chat.is-open:has([data-part="work"]:not(:empty)) [data-part="ask"] { position: static; }

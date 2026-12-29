@@ -28,7 +28,8 @@ from decimal import Decimal, InvalidOperation
 import numpy as np
 from PIL import Image, ImageCms, ImageOps
 
-from . import acq_costs, acq_drafts, acq_listing, acq_outreach, config, crypto, file_lock, studio
+from . import (acq_costs, acq_drafts, acq_listing, acq_outreach, config, crypto, file_lock,
+               site_owner, studio)
 from . import acq_pictures_engine as engine
 from .acq_costs import PackError, ProductError
 from .acq_imports import AMAZON
@@ -108,7 +109,7 @@ def _open(company_id, name):
                           formats=["JPEG", "PNG"])
     except (OSError, ValueError) as e:
         log.warning("a product photo cannot be read: %s", type(e).__name__)
-        raise ProductError("这张照片打不开了：文件不在了，或者服务器的加密密钥换过。请删除后重新上传。",
+        raise ProductError("这张照片打不开了：文件不在了，或者站点的加密设置变了。请删除后重新上传。",
                            410) from e
 
 
@@ -260,7 +261,9 @@ def _content(row):
         return _empty()
     content = acq_drafts.read(row.facts_json)
     if content is None:                     # never write over what another key still opens
-        raise ProductError("保存的内容打不开了：服务器的加密密钥换过。请放回原来的密钥。", 410)
+        raise ProductError(site_owner.said(
+            row.company_id, owner="保存的内容打不开了：服务器的加密密钥（FERNET_KEYS）换过。请放回原来的密钥。",
+            seller=f"保存的内容打不开了：站点的加密设置变了，{site_owner.OWNERS_TURN}"), 410)
     return content
 
 

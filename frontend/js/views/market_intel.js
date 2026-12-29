@@ -15,7 +15,8 @@
 // /api/market-intel/* endpoints only (no ¥/model/token).
 // ===========================================================================
 import * as api from "../api.js";
-import { state } from "../state.js";
+import { tellOwnerHTML } from "../errors.js";
+import { loadUsage, state } from "../state.js";
 import { esc, glide, pageHead, renderMarkdown, skeleton, statusPillHTML } from "../components.js";
 import { pollJobStatus } from "../poll.js";
 
@@ -83,6 +84,7 @@ async function mountDashboard(el, ctx) {
   ]);
   watchlist = (wlRes.value && wlRes.value.watchlist) || {};
   const miOff = !!(wlRes.value && wlRes.value.enabled === false);
+  if (miOff && wlRes.value.seller) await loadUsage();      // for the way to tell the owner
   const history = (histRes.value && histRes.value.reports) || [];
   const hasWatch = () => (watchlist.platforms || []).length > 0;      // asked again after a save
 
@@ -90,8 +92,9 @@ async function mountDashboard(el, ctx) {
   $("miNext").innerHTML = miOff
     ? `${cardTitle("⏰", "下次送达")}
        <div class="wb-count-sub">市场情报未开启，不会自动采集或送达。</div>
-       <p class="muted">在服务器的 .env 中设置 <code>MI_ENABLED=1</code> 和
-         <code>MI_SEARCH_API_KEY</code>（博查搜索），重启后每天早上 08:00 自动生成。</p>`
+       <p class="muted">${wlRes.value.seller ? `市场情报要由站点所有者来开启。${tellOwnerHTML("mi_disabled")}`
+    : `在服务器的 .env 中设置 <code>MI_ENABLED=1</code> 和
+         <code>MI_SEARCH_API_KEY</code>（博查搜索），重启后每天早上 08:00 自动生成。`}</p>`
     : `${cardTitle("⏰", "下次送达")}
        <div class="wb-count-sub">每天早上 <strong>08:00</strong> 自动送到企业微信 / 邮箱。</div>
        <div class="wb-links"><a href="/markets/settings" data-nav>管理送达渠道 →</a></div>`;

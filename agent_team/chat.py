@@ -27,7 +27,7 @@ from datetime import datetime
 from sqlalchemy import func
 
 from . import (acq_costs, acq_drafts, acq_writer, chat_agent, chat_facts, chat_files, config,
-               metrics_store, model_keys, pdf_report, providers)
+               first_steps, metrics_store, model_keys, pdf_report, providers)
 from .acq_actions import DECISIONS
 from .acq_costs import ProductError
 from .db import session_scope
@@ -188,7 +188,7 @@ def write(company_id, chat_id, turn_id, run_id, model, question, history):
     """Answer one question and store the answer. Never raises: the page shows what went wrong."""
     (cost, tally), answer, error = acq_drafts.meter(run_id), None, None
     try:
-        rules = chat_facts.pack()
+        rules = chat_facts.pack_for(company_id)
         names = [p["name"] or p["product_id"] for p in acq_costs.list_products(company_id)]
         answer = _dated(chat_agent.answer(
             acq_writer.router(tally), model, question,
@@ -244,12 +244,28 @@ def _start(company_id):
                        "topics": [chat_facts.failed("today")]})
 
 
+def _first_steps(company_id, texts, opening):
+    """The list of a new seller, or None: the page is whole without it. On an empty shop it says
+    what today's summary would say, so it stands in its place; `also` is what only that one has."""
+    try:
+        steps = first_steps.payload(company_id, texts)
+    except Exception:                                                   # noqa: BLE001
+        log.exception("the list of first steps failed on the chat page")
+        return None
+    today = opening["topics"][0]
+    if steps:
+        steps["instead"] = today["headline"] == chat_facts.NOTHING
+        steps["also"] = [n for n in today["notes"] if n not in chat_facts.BEGIN]
+    return steps
+
+
 def home(company_id):
     """What the page needs before anything is asked."""
-    rules = chat_facts.pack()
+    rules, opening_ = chat_facts.pack_for(company_id), _start(company_id)
     with session_scope() as session:
         chats = _chats(session, company_id, rules["rules"]["chats"])
-    return {"key": _key(company_id), "chats": chats, "opening": _start(company_id),
+    return {"key": _key(company_id), "chats": chats, "opening": opening_,
+            "start": _first_steps(company_id, rules["start"], opening_),
             "notice": model_keys.standing_notice(company_id),
             "question_chars": rules["rules"]["question_chars"], "pages": rules["pages"],
             "names": {**{label: href for href, label, _what in rules["pages"]}, **rules["names"]},

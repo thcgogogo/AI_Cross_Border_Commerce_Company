@@ -65,7 +65,7 @@ const repoUrl = () => (/^(https?:\/\/.+)\/issues\/?$/.exec(issuesUrl()) || [])[1
 const outside = (href, label, cls = "") => (href
   ? `<a${cls ? ` class="${cls}"` : ""} href="${esc(href)}" target="_blank" rel="noopener">${label}</a>` : "");
 const install = (cls) => (repoUrl() ? outside(`${repoUrl()}#quick-start`, "自己安装一份", cls)
-  : `<a class="${cls}" href="/help/quickstart">自己安装一份</a>`);
+  : `<a class="${cls}" href="/help/site-owner">自己安装一份</a>`);
 
 // 问题反馈 for somebody without an account: what the owner of this site has set up, or nothing.
 const help = () => {

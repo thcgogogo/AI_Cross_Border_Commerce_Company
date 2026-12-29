@@ -24,7 +24,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
-from . import acq_costs, acq_drafts, acq_listing, acq_pictures, config, crypto, file_lock, studio
+from . import (acq_costs, acq_drafts, acq_listing, acq_pictures, config, crypto, file_lock,
+               site_owner, studio)
 from . import acq_videos_engine as engine
 from .acq_costs import PackError, ProductError
 from .acq_pictures import OLD
@@ -34,6 +35,7 @@ from .models import ACQ_VIDEOS
 RULES = ("fps", "picture_seconds", "zoom", "max_clips", "max_clip_mb", "max_clip_seconds",
          "clip_seconds", "min_side", "max_side", "crf", "max_mbps", "size_room", "stuck_minutes")
 NO_TOOL = "这台服务器还没有安装做视频的工具 ffmpeg，所以现在不能做视频。"
+NO_TOOL_HERE = f"这个站点还没有装好做视频的工具，所以现在不能做视频，{site_owner.OWNERS_TURN}"
 BAD_CLIP = "这段视频打不开。请上传手机直接拍的 MP4 或 MOV 视频。"
 FAILED = "视频没有做成。请再试一次；如果还是不行，删掉刚加的那段手机视频再试。"
 BUSY = "现在排队的视频太多，请过一会儿再试。"
@@ -109,17 +111,17 @@ def _read(company_id, name):
         return crypto.read_plaintext(os.path.join(acq_pictures.folder(company_id), name))
     except (OSError, ValueError) as e:
         log.warning("a product video cannot be read: %s", type(e).__name__)
-        raise ProductError("这段视频打不开了：文件不在了，或者服务器的加密密钥换过。请删除后重新上传。",
+        raise ProductError("这段视频打不开了：文件不在了，或者站点的加密设置变了。请删除后重新上传。",
                            410) from e
 
 
 # ---------------------------------------------------------------------------
 # ffmpeg
 # ---------------------------------------------------------------------------
-def _tools():
+def _tools(company_id):
     found = config.video_tools()
     if found is None:
-        raise ProductError(NO_TOOL, 503)
+        raise ProductError(site_owner.said(company_id, owner=NO_TOOL, seller=NO_TOOL_HERE), 503)
     return found
 
 
@@ -158,7 +160,7 @@ def _probe(program, path):
 def add_clip(company_id, platform, product_id, raw, filename):
     """Look at one clip and store its picture, without sound and metadata."""
     acq_pictures._product(company_id, platform, product_id)
-    ffmpeg, ffprobe = _tools()
+    ffmpeg, ffprobe = _tools(company_id)
     rules, digest = pack()["rules"], hashlib.sha256(raw).hexdigest()
 
     def room(content):
@@ -314,7 +316,7 @@ def _making(video, minutes):
 def begin(company_id, platform, product_id, store):
     """Claim one store's video for one run. Returns what `make` needs."""
     acq_pictures._product(company_id, platform, product_id)
-    _tools()
+    _tools(company_id)
     data = pack()
     if store not in data["stores"]:
         raise ProductError("没有这个店铺平台。", 404)
@@ -373,7 +375,7 @@ def _film(company_id, board, clips, store, data, ffmpeg, home):
 
 def _render(company_id, platform, product_id, store_key):
     """(the finished file, {seconds, stamp})."""
-    ffmpeg, ffprobe = _tools()
+    ffmpeg, ffprobe = _tools(company_id)
     data = pack()
     store, rules = data["stores"][store_key], data["rules"]
     boards, clips, _photos = _boards(company_id, platform, product_id,
@@ -497,7 +499,8 @@ def payload(company_id, platform, product_id):
                        "video": _state(content["videos"].get(key, {}), board["stamp"],
                                        rules["stuck_minutes"])})
     return {"product": product, "photos": photos, "stores": stores,
-            "tool": config.video_tools() is not None, "install": data["install"],
+            "tool": config.video_tools() is not None,
+            "install": data["install"] if site_owner.runs_it(company_id) else [],
             "clips": [{k: c[k] for k in ("id", "name", "seconds", "size", "start", "length",
                                          "caption", "problems")} for c in clips],
             "limits": {k: rules[k] for k in ("max_clips", "max_clip_mb", "max_clip_seconds")}}

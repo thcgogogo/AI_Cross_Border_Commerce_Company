@@ -9,7 +9,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { esc } from "../components.js";
-import { isAuthError, requestLogin } from "../errors.js";
+import { isAuthError, ownerOr, requestLogin } from "../errors.js";
 
 const POLL_MS = 2500;
 const keyOf = (p) => `${p.platform}:${p.product_id}`;      // the same ID may be on two platforms
@@ -143,7 +143,10 @@ export function videosCard({ platforms, product }) {
   function show(next, clips = true) {
     const before = work && JSON.stringify([work.stores, store]);
     work = next;
-    part("tool").innerHTML = work.tool ? "" : `<div class="acq-why"><p>这台服务器还没有安装做视频的工具 ffmpeg。装好以后就能用：</p>
+    // How to install it is only sent to the owner.
+    part("tool").innerHTML = work.tool ? "" : `<div class="acq-why"><p>${work.install.length
+      ? "这台服务器还没有安装做视频的工具 ffmpeg。装好以后就能用："
+      : ownerOr("", "这个站点还没有装好做视频的工具，要由站点所有者来装。照片和片段可以先准备好。", "no_video_tool")}</p>
       <ul class="acq-notes">${work.install.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`;
     if (clips) {
       part("clips").innerHTML = clipsHTML(work);

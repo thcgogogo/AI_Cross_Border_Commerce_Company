@@ -440,8 +440,10 @@ export const onboardingGenerate = () => postJSON("/api/onboarding/generate");
 export const onboardingSchedule = (channels) => postJSON("/api/onboarding/schedule", { channels });
 
 // ---- 聊天 -----------------------------------------------------------------------
+// `start` of the first is the list of a new seller, or null.
 // A chat is {id, turns: [{question, state, answer, …}], answered, today, writing}.
 export const getChatHome = () => getJSON("/api/chat");
+export const putAwayFirstSteps = () => delJSON("/api/chat/start");
 export const getChat = (id) => getJSON(`/api/chat/${encodeURIComponent(id)}`);
 export const askChat = (question, chat) => postJSON("/api/chat/ask", { question, chat });
 // The chat, or {ask: {key, text, lines, options, dates}}: the files come again with the answer.

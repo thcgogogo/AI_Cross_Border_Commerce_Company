@@ -13,7 +13,8 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { esc, pageHead, skeletonCard } from "../components.js";
-import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
+import { isAuthError, ownerOr, renderErrorState, requestLogin } from "../errors.js";
+import { loadUsage } from "../state.js";
 import { mountKeys } from "./model_keys.js";
 import { mountMyData } from "./my_data.js";
 import { mountPassword } from "./password.js";
@@ -101,7 +102,8 @@ function digestHTML(d) {
         <label class="ob-check"><input type="checkbox" id="tdDigestEmail" ${on("email")}> 邮箱 ${esc(d.email)}</label>
         <label class="ob-check"><input type="checkbox" id="tdDigestWechat" ${on("wechat")} ${d.wechat_ready || on("wechat") ? "" : "disabled"}> 企业微信群机器人</label>
       </div>
-      ${d.email_ready ? "" : `<p class="muted">这个站点还没有配置发信服务（.env 里的 SMTP_*），邮件暂时发不出去。</p>`}
+      ${d.email_ready ? "" : `<p class="muted">${ownerOr("这个站点还没有配置发信服务（.env 里的 SMTP_*），邮件暂时发不出去。",
+    "这个站点还没有设置发邮件，邮件暂时发不出去。", "no_mail")}</p>`}
       ${d.wechat_ready ? "" : `<p class="muted">要发到企业微信，请先在<a href="/schedule" data-nav>定时与送达</a>保存群机器人地址。</p>`}
       <div class="td-actions"><button type="button" class="ghost-btn td-digest-save">保存</button></div>
       <p class="td-msg form-error" hidden></p>
@@ -133,7 +135,7 @@ export async function mount(el) {
   function showPickup(d) {
     if (!page.isConnected) return;
     const open = part("pickup").querySelector("details[open]");
-    part("pickup").innerHTML = pickupHTML(d);
+    part("pickup").innerHTML = d.offered ? pickupHTML(d) : "";      // on a server the folder is the owner's alone
     if (open) part("pickup").querySelector("details").open = true;
     clearTimeout(timer);
     if (!d.checking) return;
@@ -200,6 +202,6 @@ export async function mount(el) {
   const [stopKeys] = await Promise.all([mountKeys(part("keys")), mountMyData(part("mine")),
     load("costs", api.getAcquisition, (d) => { part("costs").innerHTML = costsHTML(d); }),
     load("pickup", api.getTodayPickup, showPickup),
-    load("digest", api.getTodayDigest, (d) => { part("digest").innerHTML = digestHTML(d); })]);
+    load("digest", async () => (await Promise.all([api.getTodayDigest(), loadUsage()]))[0], (d) => { part("digest").innerHTML = digestHTML(d); })]);
   return () => { clearTimeout(timer); stopKeys(); };
 }

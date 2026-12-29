@@ -40,10 +40,13 @@ export const noticeHTML = (n, here = false) => (n ? `<section class="card key-no
     <p class="muted">${esc(n.on)} 发现的。定时任务没有关掉，密钥能用以后会照常进行。${
   here ? "" : `<a class="acq-link" href="/settings" data-nav>查看密钥</a>`}</p></section>` : "");
 
-function savedHTML(p) {
+// The key that pays while the account has none, where the site lets everybody use it.
+const siteKey = (data) => (data.seller ? "这个站点的密钥" : "服务器 .env 里的密钥");
+
+function savedHTML(p, data) {
   const s = p.saved;
   if (!s) {
-    return `<p class="muted">还没有填你的密钥。${p.server ? "现在用的是服务器 .env 里的密钥。" : ""}</p>`;
+    return `<p class="muted">还没有填你的密钥。${p.server ? `现在用的是${siteKey(data)}。` : ""}</p>`;
   }
   if (s.unreadable) {
     return `<p class="acq-why">你存的密钥读不出来了，可能是服务器的加密设置变了。请重新填写，或者删除它。</p>
@@ -76,16 +79,17 @@ const guideHTML = (p) => (p.guide ? `<details class="acq-more" ${p.saved ? "" : 
       <ol class="acq-notes">${p.guide.steps.map((s) => `<li>${linked(s, p.guide.pages)}</li>`).join("")}</ol>
       <p class="muted">${linked(p.guide.free, p.guide.pages)}</p></details>` : "");
 
-const cardHTML = (p) => `<section class="card" data-provider="${esc(p.key)}">
+const cardHTML = (p, data) => `<section class="card" data-provider="${esc(p.key)}">
     <h2 class="acq-h">${esc(p.label)}</h2>
     <p class="muted">${esc(p.uses)}</p>
-    ${savedHTML(p)}${formHTML(p)}
+    ${savedHTML(p, data)}${formHTML(p)}
     <div class="acq-msg" role="status"></div>
     ${guideHTML(p)}
     <p class="muted acq-id">怕花太多：${link(p.limit[0], p.limit[1])}。这要在服务商的后台设，这里管不住它的账单。</p>
   </section>`;
 
-function writerHTML({ all, missing, providers, writer: w }) {
+function writerHTML(data) {
+  const { all, missing, providers, writer: w } = data;
   if (all && missing) {
     const why = providers.some((p) => p.models.length && p.saved) ? missing
       : "这里的 AI 要用你自己的阿里云百炼密钥，填在下面就能用，费用由阿里云直接向你收取。";
@@ -96,7 +100,7 @@ function writerHTML({ all, missing, providers, writer: w }) {
     return `这里的 AI 都由你自己的密钥付费${names.length ? `，用的模型是 <b>${names.map(esc).join("、")}</b>` : ""}。`;
   }
   if (!w) return "写文案、写消息和分类现在没有可用的模型，填好阿里云百炼的密钥就能用。";
-  return `写文案、写消息和分类现在用 <b>${esc(w.label)}</b>，由${w.own ? "你的密钥" : "服务器 .env 里的密钥"}付费。`;
+  return `写文案、写消息和分类现在用 <b>${esc(w.label)}</b>，由${w.own ? "你的密钥" : siteKey(data)}付费。`;
 }
 
 const costHTML = ({ all, cost: { month, yuan } }) => `<section class="card"><h2 class="acq-h">这个月的 AI 费用</h2>
@@ -108,16 +112,16 @@ const keysHTML = (data) => `
     ${noticeHTML(data.notice, true)}
     ${exposed() ? `<div class="card"><p class="acq-why">这个网址以 http 开头，没有加密，别人可能在网络上看到你输入的密钥。请先给网站开启 https，再来填写。</p></div>` : ""}
     <p class="mk-writer">${writerHTML(data)}</p>
-    ${data.providers.map((p, i) => cardHTML(p) + (i ? "" : costHTML(data))).join("")}
+    ${data.providers.map((p, i) => cardHTML(p, data) + (i ? "" : costHTML(data))).join("")}
     <details class="acq-more"><summary>密钥放在哪里，会怎么用</summary>
       <ul class="acq-notes">
         <li>密钥加密后存在这个站点的服务器上，不进数据库，也不在数据库的备份里。</li>
         <li>保存以后只显示最后 4 位，谁都不能在页面上再看到完整的密钥。</li>
-        <li>只有你的账号会用你的密钥。${data.all ? "定时生成的报告也用它，在你没有登录的时候也会用到。" : "没有填的时候，用服务器 .env 里的密钥。"}</li>
+        <li>只有你的账号会用你的密钥。${data.all ? "定时生成的报告也用它，在你没有登录的时候也会用到。" : `没有填的时候，用${siteKey(data)}。`}</li>
         <li>能登录这台服务器的人，还是有办法读到它。不信任的服务器，请不要填。</li>
         <li>测试只向服务商要一份模型列表，不会生成任何内容。</li>
         <li>「可以用」是说服务商接受这个密钥，不代表账户里有余额，也不代表每个模型都已经开通。</li>
-        ${data.all ? "" : "<li>Fusion、报告和跨境财务不用这里的密钥，还是用服务器 .env 里的。</li>"}
+        ${data.all ? "" : `<li>Fusion、报告和跨境财务不用这里的密钥，还是用${siteKey(data)}。</li>`}
       </ul></details>`;
 
 export async function mountKeys(body) {

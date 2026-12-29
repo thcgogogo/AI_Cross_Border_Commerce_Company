@@ -26,8 +26,8 @@ import re
 from decimal import Decimal
 
 from . import (acq_actions, acq_costs, acq_listing, acq_outreach, acq_pictures, acq_videos, config,
-               crossborder_orchestrator, disc_candidates, file_pickup, metrics_store,
-               operator_items, operator_today)
+               crossborder_orchestrator, disc_candidates, file_pickup, first_steps, metrics_store,
+               operator_items, operator_today, site_owner)
 from . import acq_amazon_engine as ads_engine
 from . import acq_tiktok_engine as tiktok
 from . import acq_traffic_engine as traffic
@@ -42,14 +42,29 @@ OUTREACH, IDEAS = "outreach", "ideas"
 MAX_NAME = 80
 EVEN = "不算广告费的保本价"
 SPELLING = "请确认名字和报告里写的一样。"
+# What 今日 says of a shop without any data. The list of first steps says the same in its own words.
+NOTHING = "还没有数据，所以还没有建议。"
+BEGIN = ("把 Amazon 或 TikTok Shop 的报告，或者对账要用的文件，直接拖进来就可以开始。",
+         "要知道每单能赚多少、广告最多花多少，请先填写「产品成本表」。")
 COST_WORDS = {acq_costs.STATE_LOSS: "亏钱", acq_costs.STATE_NO_ROOM: "利润不够",
               acq_costs.STATE_MISSING: "缺成本", acq_costs.STATE_OK: "可以投广告"}
 
 
 def pack():
     return acq_costs.need(acq_costs.load_yaml(PACK), PACK,
-                          ("rules", "topics", "places", "buttons", "pages", "names", "words",
-                           "verdicts"))
+                          ("rules", "topics", "places", "start", "buttons", "pages", "names",
+                           "words", "verdicts", "no_folder"))
+
+
+def pack_for(company_id):
+    """The pack as this account may read it: without the folder it does not have."""
+    data = pack()
+    if not file_pickup.offered(company_id):
+        told, (href, label, _what) = data["no_folder"], data["places"]["settings"]
+        data["places"]["settings"] = [href, label, told["places"]]
+        data["pages"] = [[h, name, told["pages"] if h == href else what]
+                         for h, name, what in data["pages"]]
+    return data
 
 
 def validate_pack():
@@ -68,6 +83,8 @@ def validate_pack():
         "even", "promises", "fine", "up", "down", "earns", "loses"))
     for topic in data["topics"].values():
         acq_costs.need(topic, PACK, ("title", "group", "ask", "about", "link"))
+    for step in acq_costs.need(data["start"], PACK, first_steps.STEPS).values():
+        acq_costs.need(step, PACK, ("title", "gives", "tag"))
 
 
 # ---------------------------------------------------------------------------
@@ -605,7 +622,9 @@ def _videos(company_id, about):
     rows.sort(key=lambda p: (bool(p["videos"]), not (p["photos"] or p["clips"])))
     ready = sum(bool(p["photos"] or p["clips"]) and not p["videos"] for p in rows)
     done, basis = sum(bool(p["videos"]) for p in rows), [f"商品素材：{len(rows)} 个商品"]
-    notes = [] if config.video_tools() else ["这台服务器还没有安装做视频的工具，「商品视频」页面上写了怎么装。"]
+    notes = [] if config.video_tools() else [site_owner.said(
+        company_id, owner="这台服务器还没有安装做视频的工具，「商品视频」页面上写了怎么装。",
+        seller=f"这个站点还没有装好做视频的工具，{site_owner.OWNERS_TURN}")]
     if about:
         found = _search(rows, about, lambda p: (p["name"], p["product_id"]), lambda p: (p["label"],))
         return _named("videos", about, "商品", found, item, sum(not p["videos"] for p in found[0]),
@@ -785,10 +804,8 @@ def _today(company_id, _about):
     weekly = acq_actions.overview(company_id)["actions"]
     due, products = acq_outreach.due(company_id), acq_costs.list_products(company_id)
     if not (page["has_data"] or weekly["has_data"] or due):
-        return _report("today", "还没有数据，所以还没有建议。", found=False, notes=[
-            "把 Amazon 或 TikTok Shop 的报告，或者对账要用的文件，直接拖进来就可以开始。",
-            "" if products else "要知道每单能赚多少、广告最多花多少，请先填写「产品成本表」。",
-            _folder(company_id)])
+        return _report("today", NOTHING, found=False, notes=[
+            BEGIN[0], "" if products else BEGIN[1], _folder(company_id)])
     # What has a deadline first, then the most valuable sales work, then the rest of the money.
     soon = [_finance(it) for it in page["act_on"] if it["tier"] == 1]
     later = [_finance(it) for it in page["act_on"] if it["tier"] != 1]

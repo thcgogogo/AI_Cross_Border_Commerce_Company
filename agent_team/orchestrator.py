@@ -611,7 +611,7 @@ class Orchestrator:
                             f"已解析数据溯源表（{len(sources)} 条来源）。", type="success")
         else:
             self.memory.log("ceo",
-                            "未能解析数据溯源表（SOURCES_JSON 缺失或格式有误），仍照常交付报告。",
+                            "没有读出数据来源表，报告照常交付。",
                             type="info")
 
         warning = ""
@@ -663,7 +663,7 @@ class Orchestrator:
         rows, origin = max(candidates, key=lambda c: len(c[0]))
         self.memory.log(
             "ceo",
-            f"SOURCES_JSON 块缺失或被截断，已从{origin}恢复 {len(rows)} 条来源"
+            f"数据来源表不完整，已从{origin}恢复 {len(rows)} 条来源"
             f"（正文共 {verification.count_anchors(body)} 个锚点）。",
             type="warning")
         return body, rows, "ok", True

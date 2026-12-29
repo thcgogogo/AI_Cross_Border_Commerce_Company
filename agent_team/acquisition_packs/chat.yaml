@@ -105,6 +105,33 @@ places:
   markets: [/markets, 市场情报, 看政策和市场新闻]
   settings: [/settings, 设置, 填写或更换 API 密钥、设置今日晨报和自动收取文件]
 
+# The three things a new seller does first, on top of the page until they are done
+# (agent_team/first_steps.py). `gives` is what the seller has afterwards, `tag` says whether it needs
+# a key, `half` stands there while a product is entered and its costs are not complete. `files`: what can be dropped in, the
+# question it answers, and the page that says how to download it.
+start:
+  costs:
+    title: 填一个商品的成本
+    gives: 马上能看到这个商品每卖一单赚多少，最多花多少钱拿一单。后面的广告报告和达人订单，也要靠成本才分得出赚亏。
+    tag: 不用密钥
+    half: 已经有商品了，还差几项成本。补全一个商品，就能算出结果。
+    open: [/acquisition, 去填成本]
+  file:
+    title: 上传第一份报告
+    gives: 程序会读出哪些事要处理，按轻重排好。
+    tag: 不用密钥
+    files:
+      - [Amazon 搜索词报告 和 推广的商品报告, 哪些广告词在浪费钱, /acquisition/amazon]
+      - [Amazon 业务报告, 哪个商品在流失买家（两段四周，各一份）, /acquisition/amazon]
+      - [TikTok Shop 联盟订单, 哪些达人真的帮你赚钱, /acquisition/tiktok]
+      - [平台结算单 和 银行流水, 平台的钱有没有到齐, /cross-border]
+      - [应收发票台账 和 回款记录, 谁还欠你钱、欠了多久, /cross-border/ar]
+  key:
+    title: 填写你自己的 AI 密钥
+    gives: 可以打字提问，也可以让 AI 写标题、文案和达人消息。费用由你直接付给阿里云，页面上写了怎样拿到密钥和免费额度。
+    tag: 不急，AI 写字时才需要
+    open: [/settings, 去填密钥]
+
 # What each button of a report opens, for the model: it may name no other button. The kinds are
 # those of `work` in chat_facts.py.
 buttons:
@@ -129,6 +156,9 @@ pages:
   - [/agents, 经营报告, 用表格生成周报、定时发送]
   - [/markets, 市场情报, 政策和市场新闻]
   - [/settings, 设置, 密钥、成本、晨报、收文件的文件夹]
+# What 设置 is for, where an account has no folder of its own on this computer
+# (file_pickup.offered): in `pages` and in `places`.
+no_folder: {pages: 密钥、成本、晨报、我的数据, places: 填写或更换 API 密钥、设置今日晨报}
 # Other names the app's own sentences use. A name in 「」 becomes a link to its page.
 names: {产品成本表: /acquisition, 商品素材: /studio, 找点子: /acquisition/discover, 模型密钥: /settings,
   定时与送达: /schedule}

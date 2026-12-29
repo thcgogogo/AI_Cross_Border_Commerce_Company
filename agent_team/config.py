@@ -202,6 +202,14 @@ def pickup_dir():
             if _env("PICKUP_DIR") else os.path.join(data_path("DATA_DIR", "data"), "pickup"))
 
 
+def pickup_for_everyone():
+    """Whether every account has 自动收取文件 (PICKUP_FOR_EVERYONE), or only the owner. The folder is
+    on the computer the app runs on, so on a server a seller cannot put anything into it. Blank
+    means the owner alone on a server (APP_ENV=production) and everyone elsewhere."""
+    return (_env("PICKUP_FOR_EVERYONE").lower() in _TRUE if _env("PICKUP_FOR_EVERYONE")
+            else not is_production())
+
+
 def database_url():
     """The SQLAlchemy URL for the company-brain DB, or None to use the local
     SQLite default (db.py falls back when this is None). Set DATABASE_URL to a
