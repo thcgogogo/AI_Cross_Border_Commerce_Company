@@ -175,7 +175,9 @@ const PLUS = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-
 
 function boxHTML(home) {
   const { ready, reason, local } = home.key;
-  const note = !ready ? `${esc(reason)} <a href="/settings" data-nav>去填写密钥</a>`
+  const listed = home.start && home.start.steps.some((s) => s.step === "key");
+  const note = !ready && listed ? `打字提问要先<a href="/settings" data-nav>填写密钥</a>。现成的问题和上传文件，现在就能用。`
+    : !ready ? `${esc(reason)} <a href="/settings" data-nav>去填写密钥</a>`
     : local ? "由这台电脑上的模型回答，不会发到外面。"
       : "打字提问时，问题和回答它需要的店铺数据会发给阿里云（千问），费用由你的密钥支付。";
   return `<form class="chat-box" novalidate>
@@ -185,6 +187,36 @@ function boxHTML(home) {
         <button type="submit" class="run-btn" ${ready ? "" : "disabled"}>发送</button></div></form>
     <input class="chat-file" type="file" accept=".xlsx,.csv,.xls,.jpg,.jpeg,.png,.webp" aria-label="上传文件" multiple hidden>
     <p class="chat-note"><span class="chat-hint">平台报告、成本表、对账要用的文件或者商品照片，都可以直接拖进来。由程序读，不用密钥，也不会发给 AI。<br></span>${note}</p>`;
+}
+
+// ---------------------------------------------------------------------------
+// The first steps of a new seller. The server ticks them off; the next one has the white button.
+// ---------------------------------------------------------------------------
+const TICK = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-8"/></svg>`;
+
+function stepHTML(s, number, next) {
+  const look = s.done ? "link-btn" : next ? "run-btn" : "ghost-btn";
+  const act = s.step === "costs" && s.done ? `<button type="button" class="${look}" data-topic="costs">看每单最多花多少</button>`
+    : s.done ? ""
+      : s.step === "file" ? `<button type="button" class="${look}" data-pick>选择文件</button>`
+        : `<a class="${look}" href="${esc(s.open[0])}" data-nav>${esc(s.open[1])}</a>`;
+  const files = s.files && !s.done ? `<details class="chat-step-files"><summary>哪些文件能用，各能回答什么</summary><ul class="acq-notes">${s.files.map(([file, answer, page]) =>
+    `<li><b>${esc(file)}</b>：${esc(answer)}。<a href="${esc(page)}" data-nav>怎么准备</a></li>`).join("")}</ul></details>` : "";
+  return `<li class="chat-step${s.done ? " is-done" : ""}">${s.done ? `<span class="chat-step-mark" role="img" aria-label="已完成">${TICK}</span>` : `<span class="chat-step-mark" aria-hidden="true">${number}</span>`}
+      <div class="chat-step-text"><h3>${esc(s.title)}</h3>${s.done ? "" : `<span class="chat-step-tag">${esc(s.tag)}</span>
+        <p>${esc(s.half || s.gives)}</p>${files}`}</div>${act}</li>`;
+}
+
+function startHTML(start) {
+  if (!start) return "";
+  const next = start.steps.findIndex((s) => !s.done);
+  return `<section class="card chat-start" aria-labelledby="chatStart">
+      <div class="chat-start-top"><h2 class="acq-h" id="chatStart">${start.finished ? "开头的几件事都做完了" : "从这几件事开始"}</h2>
+        ${start.finished ? "" : `<button type="button" class="link-btn" data-away>不用了，收起</button>`}</div>
+      <p class="muted">${start.finished ? "这份清单以后不再出现。平时把新文件拖进来，或者直接问就行。"
+    : "先做哪一件都可以，做好会自动打勾。"}</p>
+      <ol>${start.steps.map((s, i) => stepHTML(s, i + 1, i === next)).join("")}</ol>
+      ${start.also.length ? `<ul class="acq-notes">${start.also.map((n) => `<li>${linked(n)}</li>`).join("")}</ul>` : ""}</section>`;
 }
 
 // The one thing a file does not say. The buttons are what the app thinks likely; the seller knows.
@@ -232,7 +264,7 @@ export async function mount(el, ctx) {
   const works = {};                   // the cards opened so far, with what was typed in them
   const first = ctx.params.chatId;
 
-  el.innerHTML = `<div class="page acq chat"><div class="chat-main"><div data-part="head"></div>
+  el.innerHTML = `<div class="page acq chat"><div class="chat-main"><div data-part="head"></div><div data-part="start"></div>
     <div data-part="turns">${skeletonCard()}</div><div class="acq-msg" role="alert"></div>
     <div data-part="file"></div><div data-part="work"></div><div data-part="ask"></div><div data-part="rest"></div></div>
     <aside class="chat-side" data-part="side" aria-label="以前的聊天和全部页面"></aside></div>`;
@@ -249,9 +281,14 @@ export async function mount(el, ctx) {
 
   function lock() {
     const wait = busy || !!(chat && chat.writing);
-    page.querySelectorAll("[data-topic], .chat-box button, [data-act], .chat-ask button")
+    page.querySelectorAll("[data-topic], [data-pick], [data-away], .chat-box button, [data-act], .chat-ask button")
       .forEach((b) => { if (!b.closest("[data-card]")) b.disabled = wait; });
     if (!home.key.ready) page.querySelector('.chat-box [type="submit"]').disabled = true;
+  }
+
+  function drawBox() {
+    const both = [boxHTML(home), readyHTML(home)];     // without a key the box waits
+    part("ask").innerHTML = (home.key.ready ? both : both.reverse()).join("");
   }
 
   // Draws everything but the box, so that typed text is never lost.
@@ -260,9 +297,10 @@ export async function mount(el, ctx) {
     part("head").innerHTML = chat
       ? `<div class="chat-top"><h1 class="page-h">聊天</h1><a class="ghost-btn" href="/chat" data-nav>新的聊天</a></div>`
       : pageHead("问问你的店铺", "用一句话问，或者把文件拖进来。数和判断都由程序算好，不会替你改店铺里的任何东西。");
+    part("start").innerHTML = chat ? "" : startHTML(home.start);
     part("turns").innerHTML = chat ? chat.turns.map((t) => turnHTML(t, chat)).join("") : "";
-    part("rest").innerHTML = chat ? "" : `${noticeHTML(home.notice)}<section class="chat-today">
-      ${answerHTML(home.opening, {}, home.opening.date)}</section>`;
+    part("rest").innerHTML = chat ? "" : `${noticeHTML(home.notice)}${home.start && home.start.instead ? "" : `<section class="chat-today">
+      ${answerHTML(home.opening, {}, home.opening.date)}</section>`}`;
     lock();
   }
 
@@ -404,8 +442,7 @@ export async function mount(el, ctx) {
     }
     if (!page.isConnected) return;
     ({ names, outside } = home);
-    const both = [boxHTML(home), readyHTML(home)];     // without a key the box waits
-    part("ask").innerHTML = (home.key.ready ? both : both.reverse()).join("");
+    drawBox();
     if (unsent.who === me()) text().value = unsent.text;
     draw();
     drawSide();
@@ -459,6 +496,11 @@ export async function mount(el, ctx) {
       part("work").replaceChildren();
       const last = page.querySelector(".chat-turn:last-child");
       if (last) last.scrollIntoView({ block: "start" });
+    } else if ("away" in button.dataset) {
+      if (!await send(() => api.putAwayFirstSteps()) || !page.isConnected) return;
+      home.start = null;
+      draw();
+      drawBox();
     } else if ("cancel" in button.dataset) {
       drop = null;
       part("file").innerHTML = "";

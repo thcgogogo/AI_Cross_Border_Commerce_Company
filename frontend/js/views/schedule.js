@@ -8,7 +8,8 @@
 //   drag-drop add and per-file remove (no run is started).
 // ===========================================================================
 import * as api from "../api.js";
-import { state } from "../state.js";
+import { runsSite } from "../errors.js";
+import { loadUsage, state } from "../state.js";
 import { esc, fmtBytes, pageHead, skeleton, skeletonCard } from "../components.js";
 
 // Weekdays are composed as NAMES (mon…sun), never numbers: APScheduler's
@@ -51,7 +52,7 @@ const goalLabel = (goal) => {
   return t ? t.label : "经营周报";
 };
 
-// 今日晨报 and 自动收取文件 are set up on the 今日 page; here they can be paused or deleted
+// 今日晨报 and 自动收取文件 are set up on 设置; here they can be paused or deleted
 // like any job.
 export const isDigest = (job) => job.engine_kind === "today_digest";
 export const isPickup = (job) => job.engine_kind === "file_pickup";
@@ -65,6 +66,7 @@ export async function mount(el, ctx) {
     ${pageHead("定时与送达", "设定「每周一 08:00」，报告自动生成并送到企业微信和邮箱 — 你什么都不用做。")}
     <div id="schBody">${skeletonCard({ lines: 4, title: true })}</div>
   </div>`;
+  await loadUsage();                    // only the owner knows where files lie on the server
   return renderEditors(el.querySelector("#schBody"), ctx);
 }
 
@@ -111,7 +113,7 @@ async function renderEditors(body, ctx) {
       <label class="field-label" for="schSource">数据来源</label>
       <select id="schSource" class="ob-select">
         <option value="latest_upload" selected>最新上传（数据收件箱里的文件）</option>
-        <option value="fixed_files">固定文件（指定路径）</option>
+        ${runsSite() ? `<option value="fixed_files">固定文件（指定路径）</option>` : ""}
       </select>
       <div id="schFixedWrap" hidden>
         <label class="field-label" for="schFixed">固定文件路径（每行一个，相对项目目录）</label>

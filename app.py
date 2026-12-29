@@ -82,6 +82,7 @@ from agent_team import (  # noqa: E402
     disc_trends,
     file_lock,
     file_pickup,
+    first_steps,
     fusion_attachments,
     fusion_runtime,
     helpdocs,
@@ -98,6 +99,7 @@ from agent_team import (  # noqa: E402
     sales_totals,
     security,
     settlement_templates,
+    site_owner,
     sms,
     studio,
     support,
@@ -773,6 +775,9 @@ def meta():
         "password_by_email": account_mail.resets(),
         # Whether every account may open /fusion, or the owner alone.
         "fusion": not config.sellers_pay(),
+        # On a server the browser keeps a sign-in only over https. On http it is gone at once,
+        # and the pages say so instead of asking for the password again and again.
+        "https_only": bool(app.config["SESSION_COOKIE_SECURE"]),
         # The project's GitHub Issues, or ISSUES_URL: where 问题反馈 leads the owner of the site.
         "issues_url": config.issues_url(),
         # Where it leads somebody without an account. A seller writes in the app (/api/messages).
@@ -1103,7 +1108,8 @@ def _deliver_market_intel(company_id, run_id, company_name, memory, *, occurrenc
         company_name=company_name or "本公司",
         # No scheduled_jobs row behind this delivery: memory.job_id is the run's
         # in-memory key, not deliveries.job_id (an integer FK to scheduled_jobs).
-        recipient_email=email, job_id=None, occurrence=occurrence)
+        recipient_email=email, job_id=None, occurrence=occurrence,
+        title="跨境市场情报日报")
 
 
 def _run_crossborder(memory, kind, files_by_role, period_label=None,
@@ -1149,7 +1155,8 @@ def _deliver_cash_position(company_id, run_id, company_name, memory, *, occurren
         company_name=company_name or "本公司",
         # No scheduled_jobs row behind this delivery: memory.job_id is the run's
         # in-memory key, not deliveries.job_id (an integer FK to scheduled_jobs).
-        recipient_email=email, job_id=None, occurrence=occurrence)
+        recipient_email=email, job_id=None, occurrence=occurrence,
+        title="现金位置报告")
 
 
 def _run_cash_position_cadence():
@@ -1252,8 +1259,10 @@ def _fixed_paths_rejected(paths, company_id):
     return [p for p in paths if _fixed_file_path(p, company_id) is None]
 
 
-_FIXED_PATH_ERROR = ("固定文件只能来自你上传过的文件，或站点所有者在 TANGENT_WORKSPACE_ROOTS "
-                     "中允许的文件夹。")
+def _fixed_path_error(customer):
+    return jsonify({"error": (
+        "固定文件只能来自你上传过的文件，或站点所有者在 TANGENT_WORKSPACE_ROOTS 中允许的文件夹。"
+        if _runs_site(customer) else "固定文件只能来自你自己上传过的文件。")}), 400
 
 
 def _scheduled_job_source_files(job, company_id):
@@ -1387,7 +1396,8 @@ def _execute_scheduled_job(job, llm=None):
                 company_id=company_id, run_id=run_id, channels=channels,
                 pdf_path=pdf_path, report_markdown=report_md,
                 company_name=company_name, recipient_email=recipient_email,
-                job_id=job_id, occurrence=job.get("occurrence"))
+                job_id=job_id, occurrence=job.get("occurrence"),
+                title=crossborder_orchestrator.REGISTRY[engine_kind]["report_title"])
         except Exception:
             pass
         metrics_store.mark_job_run(job_id, status)
@@ -1579,9 +1589,15 @@ _SECRETISH_RE = re.compile(
 _SELLERS_WORDS_RE = re.compile(r"^(?:Hit an error: )?(?:KeyRefused: )?(?=[\u4e00-\u9fff])")
 
 
+# An error that names a setting of the server says nothing to a seller: only the owner reads it.
+_SETTING_RE = re.compile(r"\.env\b|_API_KEY\b")
+
+
 def _public_run_error(text):
     """A run error safe to show: key-shaped substrings redacted, length capped."""
     msg = _SECRETISH_RE.sub("[redacted]", str(text or "").strip()) or "未知错误"
+    if _SETTING_RE.search(msg) and not _runs_site(_current_customer()):
+        return f"这个站点的模型没有设置好，{site_owner.OWNERS_TURN}"
     msg = _SELLERS_WORDS_RE.sub("", msg)
     if len(msg) > _RUN_ERROR_MAX_CHARS:
         msg = msg[:_RUN_ERROR_MAX_CHARS].rstrip() + "…"
@@ -2525,6 +2541,14 @@ def _clean_engine_kind(raw):
     return kind if known else None
 
 
+def _no_folder(company_id):
+    """The refusal for an account without 自动收取文件 here (file_pickup.offered), else None."""
+    if file_pickup.offered(company_id):
+        return None
+    return jsonify({"error": "自动收取文件用的是这台服务器上的文件夹，只有站点所有者能用。"
+                             "请把文件拖进「聊天」。", "code": "owner_only"}), 403
+
+
 # The scheduler runs Asia/Shanghai (agent_team.scheduler.DEFAULT_TIMEZONE) — the
 # wall clock the customer typed their 每周一 08:00 in.
 _SCHEDULE_TZ = "Asia/Shanghai"
@@ -2551,10 +2575,21 @@ def _job_next_run_at(job):
 def _jobs_payload(company_id, customer=None):
     """The account's jobs, each enriched with next_run_at (every jobs response
     carries it so the UI can re-render from any CRUD reply)."""
-    jobs = metrics_store.list_scheduled_jobs(company_id)
+    runs_site, folder = _runs_site(customer), file_pickup.offered(company_id)
+    jobs = [j for j in metrics_store.list_scheduled_jobs(company_id)
+            if folder or j["engine_kind"] != file_pickup.JOB_KIND]
     for j in jobs:
         j["next_run_at"] = _job_next_run_at(j)
+        if not runs_site:           # where files lie on the server is not a seller's business
+            j["fixed_file_paths"] = [
+                {**p, "path": os.path.basename(p.get("path") or "")} if isinstance(p, dict)
+                else os.path.basename(str(p)) for p in j["fixed_file_paths"]]
     return jobs
+
+
+def _mail_error(customer, error):
+    """Why a message was not sent, for whoever reads it."""
+    return error if _runs_site(customer) else delivery.for_seller(error)
 
 
 def _cleanup_sched_pinned_files(job):
@@ -2606,7 +2641,10 @@ def scheduled_jobs():
         return jsonify({"error": "频率无效（cron 表达式无法解析）。"}), 400
     source_mode = data.get("source_mode") or SOURCE_LATEST_UPLOAD
     if _fixed_paths_rejected(data.get("fixed_file_paths") or [], company_id):
-        return jsonify({"error": _FIXED_PATH_ERROR}), 400
+        return _fixed_path_error(customer)
+    engine_kind = _clean_engine_kind(data.get("engine_kind"))
+    if engine_kind == file_pickup.JOB_KIND and (refused := _no_folder(company_id)):
+        return refused
     job_id = metrics_store.create_scheduled_job(
         company_id, name_cn, cron_expr,
         goal_template=(data.get("goal_template") or "").strip(),
@@ -2615,7 +2653,7 @@ def scheduled_jobs():
         fixed_file_paths=data.get("fixed_file_paths") or [],
         delivery_channels=_clean_channels(data.get("delivery_channels")),
         active=bool(data.get("active", True)),
-        engine_kind=_clean_engine_kind(data.get("engine_kind")),
+        engine_kind=engine_kind,
     )
     SCHEDULER.reload()
     return jsonify({"jobs": _jobs_payload(company_id, customer),
@@ -2636,11 +2674,13 @@ def scheduled_jobs_update():
         "active", "engine_kind") if k in data}
     if "engine_kind" in fields:
         fields["engine_kind"] = _clean_engine_kind(fields["engine_kind"])
+        if fields["engine_kind"] == file_pickup.JOB_KIND and (refused := _no_folder(company_id)):
+            return refused
     if "cron_expr" in fields and not _valid_cron((fields.get("cron_expr") or "").strip()):
         return jsonify({"error": "频率无效（cron 表达式无法解析）。"}), 400
     if "fixed_file_paths" in fields and _fixed_paths_rejected(
             fields["fixed_file_paths"] or [], company_id):
-        return jsonify({"error": _FIXED_PATH_ERROR}), 400
+        return _fixed_path_error(customer)
     if "delivery_channels" in fields:
         fields["delivery_channels"] = _clean_channels(fields["delivery_channels"])
     ok = metrics_store.update_scheduled_job(company_id, data.get("id"), **fields)
@@ -2709,7 +2749,7 @@ def delivery_test():
         pass
     if ok:
         return jsonify({"ok": True})
-    return jsonify({"ok": False, "error": err})
+    return jsonify({"ok": False, "error": _mail_error(customer, err)})
 
 
 # ---------------------------------------------------------------------------
@@ -3118,6 +3158,7 @@ def recon_reports_list():
 # ---------------------------------------------------------------------------
 _MI_DISABLED_MESSAGE = ("市场情报未开启：在服务器的 .env 中设置 MI_ENABLED=1 和博查搜索密钥 "
                         "MI_SEARCH_API_KEY，重启后每天早 8 点自动采集。")
+_MI_NOT_HERE = "这个站点还没有开启市场情报，" + site_owner.OWNERS_TURN
 
 
 @app.route("/api/market-intel/watchlist", methods=["GET"])
@@ -3128,7 +3169,8 @@ def market_intel_watchlist_get():
     wl = (metrics_store.get_mi_watchlist(company_id) if company_id else None) or {}
     return jsonify({"watchlist": wl, "sections": [t for _k, t in config.MI_SECTIONS],
                     # Off until MI_ENABLED=1: no daily collection runs, so the page says so.
-                    "enabled": config.mi_enabled()})
+                    # Only who runs the site reads how to turn it on.
+                    "enabled": config.mi_enabled(), "seller": not _runs_site(customer)})
 
 
 @app.route("/api/market-intel/watchlist", methods=["POST"])
@@ -3223,7 +3265,8 @@ def market_intel_run():
         return jsonify({"error": "请先在「关注列表」中设置平台、市场与类目。"}), 400
     pool = metrics_store.get_latest_mi_pool()
     if not pool and not config.mi_enabled():
-        return jsonify({"code": "mi_disabled", "error": _MI_DISABLED_MESSAGE}), 409
+        return jsonify({"code": "mi_disabled", "error": (
+            _MI_DISABLED_MESSAGE if _runs_site(customer) else _MI_NOT_HERE)}), 409
     if not pool:
         return jsonify({"error": "今日情报尚未采集，系统每天早 8 点自动采集并送达。"}), 409
 
@@ -3913,7 +3956,7 @@ def ar_dunning_send(msg_id):
     if not ok:
         # Delivery failed — release the claim so the human can retry.
         metrics_store.release_dunning_claim(company_id, msg_id, prior_state, claim["claimed_at"])
-        return jsonify({"ok": False, "error": err or "发送失败"}), 502
+        return jsonify({"ok": False, "error": _mail_error(customer, err) or "发送失败"}), 502
     updated = metrics_store.finalize_dunning_sent(
         company_id, msg_id, channel=channel, delivery_id=did, claimed_at=claim["claimed_at"])
     return jsonify({"ok": True, "message": updated})
@@ -4257,7 +4300,7 @@ def _digest_payload(company_id, customer):
     job = operator_digest.get_job(company_id)
     latest = {}      # the newest attempt per channel
     for d in (metrics_store.list_deliveries(job_id=job["id"], limit=20) if job else []):
-        latest.setdefault(d["channel"], d)
+        latest.setdefault(d["channel"], {**d, "error": _mail_error(customer, d["error"])})
     return {
         "enabled": bool(job and job["active"]),
         "time": (operator_digest.job_time(job) if job else operator_digest.DEFAULT_TIME),
@@ -4316,18 +4359,23 @@ def _start_pickup_check(company_id, account_id):
 @app.route("/api/today/pickup", methods=["GET", "POST"])
 def today_pickup():
     """The seller's 自动收取文件 setting and what the last check saw. POST {enabled} turns it
-    on or off; it is off until the seller turns it on."""
+    on or off; it is off until the seller turns it on. On a server only the owner has it: the
+    answer to anybody else is {offered: false}, and a POST is refused."""
     company_id, err = _today_company()
     if err:
         return err
     if request.method == "POST":
+        if refused := _no_folder(company_id):
+            return refused
         enabled = (request.get_json(silent=True) or {}).get("enabled")
         if not isinstance(enabled, bool):
             return jsonify({"error": "请选择开启或关闭自动收取。"}), 400
         try:
             file_pickup.save_job(company_id, enabled=enabled)
         except OSError:
-            return jsonify({"error": "文件夹无法创建，请检查磁盘空间和 PICKUP_DIR 的写入权限。"}), 500
+            return jsonify({"error": "文件夹无法创建，请检查磁盘空间和 PICKUP_DIR 的写入权限。" if (
+                _runs_site(_current_customer())) else
+                f"文件夹无法创建，{site_owner.OWNERS_TURN}"}), 500
         SCHEDULER.reload()
     return jsonify(file_pickup.payload(company_id))
 
@@ -4339,6 +4387,8 @@ def today_pickup_check():
     company_id, err = _today_company()
     if err:
         return err
+    if refused := _no_folder(company_id):
+        return refused
     if not (file_pickup.get_job(company_id) or {}).get("active"):
         return jsonify({"error": "请先开启自动收取。"}), 400
     _start_pickup_check(company_id, _current_customer()["id"])
@@ -4422,8 +4472,14 @@ def _is_owner(customer):
     return bool(customer) and customer["id"] == CUSTOMERS.owner_id()
 
 
+def _runs_site(customer):
+    """site_owner.runs_it for a signed-in account: who can read about a setting of the server."""
+    return bool(customer) and (not config.is_production() or _is_owner(customer))
+
+
 def _usage_view(customer, company_id):
-    return jsonify({**usage.standing(company_id), "is_owner": _is_owner(customer)})
+    return jsonify({**usage.standing(company_id), "is_owner": _is_owner(customer),
+                    "runs_site": _runs_site(customer)})
 
 
 @app.route("/api/usage")
@@ -4828,6 +4884,16 @@ def chat_home():
     config.load_env()
     company_id, err = _today_company()
     return err or jsonify(chat.home(company_id))
+
+
+@app.route("/api/chat/start", methods=["DELETE"])
+def chat_start_away():
+    """Put the list of first steps away for good."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    first_steps.put_away(company_id)
+    return jsonify({"ok": True})
 
 
 @app.route("/api/chat/ready", methods=["POST"])
@@ -6551,7 +6617,7 @@ def _read_import_job(path, at_work):
     for item in files:
         if isinstance(item, dict) and item.get("status") == "working" and not at_work:
             item["status"] = "error"
-            item["error"] = item.get("error") or "服务重启，本文件未完成。"
+            item["error"] = item.get("error") or "处理中断了，这个文件没有读完，请重新导入。"
     record["done"] = sum(1 for item in files
                          if isinstance(item, dict)
                          and item.get("status") in ("done", "error"))

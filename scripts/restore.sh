@@ -94,6 +94,9 @@ if [ -n "$FILES" ]; then
     find memory_store -mindepth 1 -not -path "memory_store/model_keys*" -delete &&
     tar -xzf -' < "$FILES" || fail "the files could not be put back. Run the same command again."
 fi
+# What is on the site now was last saved on that day, whatever the owner page said before.
+docker compose run --rm -T --no-deps --entrypoint sh app -c \
+  "echo ${DAY}T00:00:00Z > /app/memory_store/last_backup" < /dev/null || true
 trap - EXIT
 docker compose up -d app scheduler
 docker compose restart nginx          # it remembers the old address of the app container

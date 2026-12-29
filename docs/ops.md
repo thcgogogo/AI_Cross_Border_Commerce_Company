@@ -93,6 +93,9 @@ anyone who reaches the page can claim it.
 
 ### 自动收取文件 in Docker (optional)
 
+On a server only the owner's account has 自动收取文件, because a seller cannot put files into a folder of the
+server; sellers drop them into 聊天. If yours can reach that folder, set `PICKUP_FOR_EVERYONE=1`.
+
 The folder shown on the 设置 page is inside the container. To drop exports into a folder
 on the host instead, mount one into **both** `app` and `scheduler`. Create
 `docker-compose.override.yml`:
@@ -326,7 +329,10 @@ and add this line at the end (02:30, by the clock of the server):
 ```
 
 When something could not be saved, the script ends with `ERROR` and leaves no file that looks like a
-backup. **Nothing sends you a message then**, so look at `backups/backup.log` now and then.
+backup; `backups/backup.log` says why. The owner page (`/owner`, under **Problems**) shows when the last good
+backup was made, and you get an email when that is more than 36 hours ago (`BACKUP_LATE_HOURS`; set it to 200 if
+you make them by hand once a week). While none has ever been made, only the page says so. After a restore the
+page shows the day that was brought back, until the next backup.
 
 **A copy elsewhere (recommended).** The backups lie on the same disk as the site. Install
 [rclone](https://rclone.org), set up your storage in it (any S3-compatible one), and name it in `.env`:
@@ -453,6 +459,7 @@ no file and no figure.
 | The timed work stopped (`scheduler` container) | after 10 minutes without a sign of life |
 | Email stopped working | on `/owner` at once; by WeCom if your own account has a group in its settings, else by email once it works again |
 | A disk is nearly full (`DISK_FULL_PERCENT`, 90) | in the next round |
+| The last good backup is too old (`BACKUP_LATE_HOURS`, 36) | in the next round |
 | A seller wrote | in the next round |
 
 - **At most one email an hour, and none while all is well.** A fault that lasts is mentioned again after a week.
@@ -596,7 +603,8 @@ both of these; this is the why, and what to change if your setup differs:
 
 ## 9. Help pages and changelog
 
-- `/help` → `docs/help/*.md` (快速上手 / 常见问题 / 数据安全说明), re-read per request —
+- `/help` → `docs/help/*.md` (快速上手 / 常见问题 / 数据安全说明 / 使用记录和你的数据 for sellers,
+  给站点所有者 for you; only that last one names settings), re-read per request —
   edit the markdown, refresh, done. Rendered by the escape-first mini-renderer in
   `agent_team/helpdocs.py`.
 - `/changelog` → `CHANGELOG.md`. Add a release as a new `## ` heading at the top; every

@@ -236,7 +236,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
         // IMPORT_JOBS is in-memory: a restart turns the poll into a 404 —
         // stop gracefully instead of error-looping.
         showErr(err.status === 404
-          ? "导入任务已结束或服务已重启 — 刷新页面查看最新统计。"
+          ? "导入已经结束，或者中途断了。刷新页面可以看到最新的统计。"
           : err.message);
         paintActions();
         return;

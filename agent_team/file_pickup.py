@@ -46,6 +46,7 @@ from sqlalchemy import or_
 from . import (ar_aging_engine, ar_templates, config, coverage, crossborder_adapters,
                crossborder_orchestrator, crypto, db, invoice_audit_engine, metrics_store,
                operator_items, rebate_engine, security, settlement_engine, settlement_templates,
+               site_owner,
                threeflow_engine, vatexempt_engine)
 from .commerce_workflows import AR_LABELS, RECON_LABELS
 from .memory import SharedMemory
@@ -153,6 +154,13 @@ class _FileChanged(Exception):
 # ---------------------------------------------------------------------------
 # The seller's setting (one 定时任务 row) and the folder
 # ---------------------------------------------------------------------------
+def offered(company_id):
+    """Whether this account can put files into its folder: the owner always can, and everybody can
+    where the app runs on their own computer. Without it the card is not shown, a request is
+    refused, and a folder that was switched on before is left alone until it is offered again."""
+    return config.pickup_for_everyone() or site_owner.is_owner(company_id)
+
+
 def folder(company_id):
     return os.path.join(config.pickup_dir(), str(int(company_id)))
 
@@ -739,7 +747,7 @@ def check(company_id, account_id, *, patient=False):
     """Look in the folder once and run every workflow whose files are complete. Returns the
     status also stored on the job row, or None when the pickup is off or a check is already
     running. `patient` waits for files that were only just dropped in (the 立即检查 button)."""
-    job = get_job(company_id)
+    job = get_job(company_id) if offered(company_id) else None
     if not job or not job["active"] or not _claim(job["id"]):
         return None
     status = RUN_FAILED
@@ -824,7 +832,10 @@ def _check(company_id, account_id, job_id, state, patient):
 # What the page shows
 # ---------------------------------------------------------------------------
 def payload(company_id):
-    """The 自动收取文件 card: the setting and what the last check saw."""
+    """The 自动收取文件 card: the setting and what the last check saw. For an account that has no
+    folder here only that."""
+    if not offered(company_id):
+        return {"offered": False, "enabled": False}
     job = get_job(company_id)
     state = _load_state(company_id) if job else {}
     recent = []
@@ -835,6 +846,7 @@ def payload(company_id):
             recent.append({**r, "label": SOURCE_LABELS[r["source"]],
                            "link": f"/cross-border/{page}/{r['run_id']}"})
     return {
+        "offered": True,
         "enabled": bool(job and job["active"]),
         "folder": folder(company_id),
         "every_minutes": EVERY_MINUTES,

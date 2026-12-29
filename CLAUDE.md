@@ -234,7 +234,10 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
   rather than guess: files of a run cover the same days, a file the last run used is waited
   for, two shops in one role stop that workflow. Never twice: used files are known by their
   `upload_coverage` digest, tried combinations by `runs.report_path` (a fixed `pickup-…` job
-  id). It only ever reads the seller's files. An 应收 list counts for the day its file was
+  id). It only ever reads the seller's files. The folder is on the
+  computer the app runs on, so `file_pickup.offered` (`PICKUP_FOR_EVERYONE`, else everyone except with `APP_ENV=production`)
+  leaves it to the owner alone on a server: a seller finds no card, note or job of it, `chat_facts.pack_for` leaves it out of
+  what 设置 is said to hold, a request gets 403 `owner_only`, and a folder that was on before is not opened. An 应收 list counts for the day its file was
   saved (`saved_on`, which the upload form also sends), so an unchanged list of a later day
   is a new one.
   The Company Lab scores the items and the page over simulated 30-day months
@@ -504,6 +507,10 @@ the idea or category the seller names.
 chat page is open; opening starts nothing, and no model can press it. The page ignores events from inside a
 card (`mine`), and a link away asks first while a card has unsaved work. 存成 PDF is `chat.pdf`: made on
 request from the stored answer, no copy kept.
+**The first visit** (`first_steps.py`, `start` in `chat.yaml`): on top of the chat a new account finds three things to do, costs,
+a first report, an own key. The list begins on the first visit of an account that has done none of them, each step ticks itself
+from what is stored (`model_keys.works`: a refused key is no tick), and `profile_json["first_steps"]` only keeps whether it is
+still there. `chat._first_steps` never fails the page; on an empty shop the list stands in the place of today's summary (`instead`).
 **The front page**: `main.js` sends a signed-in seller from `/` and `/login` to `/chat` and draws 「← 回到聊天」 on
 every other page. `chat.home` must never fail, because every page is reached from it: a summary that cannot be
 made (`chat._start`) or a chat that cannot be decrypted (`chat._facts`) leaves the rest standing. 今日 is no longer
@@ -541,6 +548,14 @@ switched off, so unblocking brings everything back. **History** is the audit log
 as `block cus_…` or `invite link:12`, without an address. The texts of `access.py` are English, those of `app.py` Chinese.
 `terms_acceptances` is an empty table for a later step.
 
+**Who reads a message.** A seller on somebody else's site has no `.env` and no terminal. A text that names a setting, a command or a
+restart is written twice: `site_owner.said(company_id, owner=…, seller=…)`, `app._mail_error` / `delivery.for_seller` for mail, and
+`ownerOr(…)` in `errors.js` (after `loadUsage()`), which adds 「告诉站点所有者」 (the key and market pages, whose helpers a test fixes, get `seller` in their answer). Who reads the setting is `site_owner.runs_it`
+(`runs_site` in `/api/usage`): the owner, and everybody without `APP_ENV=production`, because there the app runs on their own computer. The help pages are split the same way: only
+`docs/help/site-owner.md` names settings. **`tests/test_plain_words.py` reads every Chinese text of the app and fails** on a server word
+that is not in its list of texts for the owner. On plain http a browser keeps no sign-in with `APP_ENV=production` (`https_only` in
+`/api/meta`): the sign-in box and the invitation say so before anything is sent (`needsHttps`).
+
 **Nobody reaches another account's things.** `tests/test_two_sellers.py` builds two shops with everything in them and sends
 every request of the app as the other seller, the owner, a visitor and a blocked seller. **A new route must be entered in one
 of its tables**, with a request that works for its own seller, or the test fails and says so.
@@ -563,7 +578,9 @@ own 企业微信 group): counts and kinds only. The same facts are "Problems" on
 `runs`, `acq_drafts`, `scheduled_jobs` and `deliveries`, **never from `usage_*`**, and `_reason` turns an error into plain English:
 the text of an error never leaves that function. A fault of the seller's own (`KeyRefused`, a message without a class name in
 front) is shown and never sent, so **a workflow that refuses a file must keep raising it that way**. `marks.py` keeps names with a
-time in `scheduler_heartbeat`, for everything that must hold over processes and restarts.
+time in `scheduler_heartbeat`, for everything that must hold over processes and restarts. On a server the last good backup is one of
+the things it watches: `backup.sh` leaves its time in `memory_store/last_backup` when all of it worked, `restore.sh` the day it brought
+back, and the copy itself leaves the file out (`BACKUP_LATE_HOURS`, 36).
 `run_repair.py` ends a run after `RUN_SILENT_MINUTES` without a sign of life: the time of its stored state, which every step
 writes. There is no status "interrupted" in the table: the row is `failed`, and `was_cut` knows it by `interrupted` in the stored
 state or by `-cut` at the end of `report_path`. A new kind of run needs a stored state, or must end within the hour.
@@ -634,7 +651,8 @@ product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok S
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
 (own keys for 聊天 and the writers of 商品素材 and 获客, and on a server for everything a seller does with AI); usage records with the owner page, a copy of an account's data and its
 deletion; invitations, blocking and reset links from the owner page; password links, invitations and notes by email; messages to the
-owner, warnings by email and the repair of interrupted work. Planned (no code
+owner, warnings by email and the repair of interrupted work; the first steps of a new
+seller on 聊天, and help pages for sellers and for the owner. Planned (no code
 yet): Amazon
 SP-API / TikTok Shop connectors (data comes in as uploads today), listing & margin-safe pricing,
 invoicing, the "Experience Architecture", a setup wizard for keys, an action ledger.

@@ -128,6 +128,7 @@ Everything is optional except one model key. The full list with comments is in
 | `OWN_MAILBOX_FOR_REMINDERS` | `1`: every seller except the owner sends payment reminders (催收) from their own mailbox, and the address in `SMTP_FROM` never writes to their customers. `0`: the app sends them for everybody. Left out: `1` with `APP_ENV=production`, else `0` |
 | `MI_ENABLED=1`, `MI_SEARCH_API_KEY` | Turn on the daily 市场情报 report (博查 web search) |
 | `PICKUP_DIR` | Where 自动收取文件 (on the 设置 page) looks for your exports (default: `data/pickup`) |
+| `PICKUP_FOR_EVERYONE` | `1`: every account has 自动收取文件. `0`: only the owner, because the folder is on the computer the app runs on. Left out: `0` with `APP_ENV=production`, else `1` |
 | `FERNET_KEYS` | Encrypt uploads, PDFs and Fusion chats at rest |
 | `PHONE_VERIFICATION=1` | SMS codes for sign-up and password reset (off by default) |
 

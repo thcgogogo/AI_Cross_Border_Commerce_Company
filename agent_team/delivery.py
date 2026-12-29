@@ -26,8 +26,11 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid, parseaddr
 from urllib.parse import urlparse
 
-from . import config, crypto, fusion_tools, metrics_store, pdf_report
+from . import config, crypto, fusion_tools, metrics_store, pdf_report, site_owner
 from .models import DELIVERY_FAILED, DELIVERY_SENT, DELIVERY_SKIPPED
+
+NO_SMTP, SMTP_FAILED = "SMTP 未配置", "SMTP 发送失败："     # account_mail knows these words too
+WEEKLY = "经营周报"
 
 
 def valid_wechat_webhook(url):
@@ -72,6 +75,18 @@ def email_settings_from_env():
     }
 
 
+def for_seller(error):
+    """A failed delivery in the words of somebody who cannot set up the mail. The table keeps the
+    exact reason, which is for the owner of the site."""
+    text = str(error or "")
+    if text == NO_SMTP:
+        return f"这个站点还没有设置发邮件，{site_owner.OWNERS_TURN}"
+    if text.startswith(SMTP_FAILED):
+        return ("对方的邮箱不收这封邮件，请检查地址有没有写错。" if text.endswith("SMTPRecipientsRefused")
+                else "邮件没有发出去，是站点的邮件服务出了问题，" + site_owner.OWNERS_TURN)
+    return error
+
+
 class DeliveryUncertain(str):
     """The transport may have accepted the message before its acknowledgement was lost."""
 
@@ -82,7 +97,7 @@ def send_email(to_addr, subject, body_text, attachment_path=None,
     The error is deliberately credential-free."""
     settings = settings or email_settings_from_env()
     if not settings:
-        return False, "SMTP 未配置"
+        return False, NO_SMTP
     if not to_addr:
         return False, "缺少收件人邮箱"
 
@@ -120,7 +135,7 @@ def send_email(to_addr, subject, body_text, attachment_path=None,
             server.send_message(msg)
         return True, None
     except Exception as e:  # noqa: BLE001 — report type only, never the creds/host
-        reason = "SMTP 发送失败：%s" % type(e).__name__
+        reason = SMTP_FAILED + type(e).__name__
         rejected = isinstance(e, (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused,
                                   smtplib.SMTPDataError))
         return False, DeliveryUncertain(reason) if attempted and not rejected else reason
@@ -186,18 +201,18 @@ def report_view_url(run_id):
     return "%s/reports/%s" % (config.app_base_url(), run_id)
 
 
-def _summary_blurb(report_markdown):
+def _summary_blurb(report_markdown, title=WEEKLY):
     blurb = pdf_report.extract_section(report_markdown or "", "核心结论", max_lines=3)
-    return blurb or "本期经营周报已生成，详见附件。"
+    return blurb or "本期%s已生成，详见附件。" % title
 
 
 def _deliver_email(company_name, blurb, pdf_path, recipient_email, download_url,
-                   view_url=None):
+                   view_url=None, title=WEEKLY):
     if not recipient_email:
         return False, "缺少账户邮箱"
-    subject = "%s · 经营周报" % company_name
-    body = ("%s 您好：\n\n本期经营周报已生成。\n\n本周核心结论：\n%s\n"
-            % (company_name, blurb))
+    subject = "%s · %s" % (company_name, title)
+    body = ("%s 您好：\n\n本期%s已生成。\n\n%s核心结论：\n%s\n"
+            % (company_name, title, "本周" if title == WEEKLY else "", blurb))
     if view_url:
         body += "\n在线查看报告（需登录）：%s\n" % view_url
     if download_url:
@@ -209,11 +224,12 @@ def _deliver_email(company_name, blurb, pdf_path, recipient_email, download_url,
         return send_email(recipient_email, subject, body, attachment_path=plain)
 
 
-def _deliver_wechat(company_id, company_name, blurb, download_url, view_url=None):
+def _deliver_wechat(company_id, company_name, blurb, download_url, view_url=None, title=WEEKLY):
     webhook = metrics_store.get_branding(company_id).get("wechat_webhook")
     if not webhook:
         return False, "未配置企业微信群机器人 webhook"
-    lines = ["### %s · 经营周报" % company_name, "", "**本周核心结论：**", blurb]
+    lines = ["### %s · %s" % (company_name, title), "",
+             "**%s核心结论：**" % ("本周" if title == WEEKLY else ""), blurb]
     if view_url:
         lines += ["", "[在线查看报告（需登录）](%s)" % view_url]
     if download_url:
@@ -267,8 +283,8 @@ def _send_each_once(company_id, channels, scope, send, *, job_id=None, run_id=No
 
 def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
                    company_name, recipient_email=None, job_id=None,
-                   download_url=None, log=None, occurrence=None):
-    """Deliver a finished report over each requested channel, logging one
+                   download_url=None, log=None, occurrence=None, title=WEEKLY):
+    """Deliver a finished report, called `title`, over each requested channel, logging one
     deliveries row per channel. Returns a list of per-channel result dicts.
     Best-effort: a channel failure is recorded, never raised."""
     company_name = (company_name or "本公司").strip() or "本公司"
@@ -277,16 +293,16 @@ def deliver_report(*, company_id, run_id, channels, pdf_path, report_markdown,
     # The B7 deep link: the mobile-readable web report at /reports/<run_id>.
     # Only meaningful when the run row exists (history-less fires send PDF only).
     view_url = report_view_url(run_id) if run_id else None
-    blurb = _summary_blurb(report_markdown)
+    blurb = _summary_blurb(report_markdown, title)
 
     def send(ch):
         if ch == "email":
             return _deliver_email(company_name, blurb, pdf_path,
                                   recipient_email, download_url,
-                                  view_url=view_url)
+                                  view_url=view_url, title=title)
         if ch == "wechat":
             return _deliver_wechat(company_id, company_name, blurb,
-                                   download_url, view_url=view_url)
+                                   download_url, view_url=view_url, title=title)
         if ch in ("service_account", "service-account", "fwh"):
             return send_service_account_template(company_id, {})
         return False, "未知交付渠道：%s" % (ch or "(空)")

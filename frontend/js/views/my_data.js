@@ -33,7 +33,7 @@ const copyHTML = () => `<section class="card"><h3 class="acq-h">下载我的数�
 function endHTML(u) {
   return `<section class="card"><h3 class="acq-h">删除账户</h3>${u.is_owner
     ? `<p class="muted">你是站点所有者，这个账户不能在这里删除，否则另一个账户会变成所有者。</p>`
-    : `<p class="muted">删除你的账户和本站保存的全部内容，包括上传的文件、报告、聊天、成本表、模型密钥和使用记录。<b>不能恢复。</b>想留一份的话，请先下载。自动收取文件的文件夹是你自己的，不会改动。备份里的副本由站点所有者按期清除。</p>
+    : `<p class="muted">删除你的账户和本站保存的全部内容，包括上传的文件、报告、聊天、成本表、模型密钥和使用记录。<b>不能恢复。</b>想留一份的话，请先下载。你电脑里的原文件不会改动。备份里的副本由站点所有者按期清除。</p>
       <details class="td-group"><summary>我要删除账户</summary>
         <form data-end><label class="field-label" for="endPassword">输入登录密码确认</label>
           <input class="field-input" type="password" id="endPassword" autocomplete="current-password" required>
@@ -45,7 +45,7 @@ function gone(left) {
   return `<div class="page page-narrow"><section class="card" style="margin-top:40px">
       <h1 class="acq-h">账户已经删除</h1>
       <p>你的账户和本站保存的内容都已删除。</p>
-      ${left ? `<p class="form-error">有 ${esc(left)} 个文件或文件夹没有删掉。请告诉站点所有者，服务器日志里有它们的位置。</p>` : ""}
+      ${left ? `<p class="form-error">有 ${esc(left)} 个文件或文件夹没有删掉。请告诉站点所有者，程序的记录里写着是哪些。</p>` : ""}
       <p><a class="acq-link" href="/" data-nav>回到首页</a></p></section></div>`;
 }
 

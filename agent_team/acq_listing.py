@@ -236,7 +236,7 @@ def begin(company_id, product_id, task=LISTING):
     """Claim the product's row for one run: to write a listing, or to find facts in the
     supplier's text. Returns what `write` needs; the caller starts it in the background."""
     _product(company_id, product_id)
-    name = acq_drafts.need_model("从资料里找事实" if task == SUPPLIER else "写文案")
+    name = acq_drafts.need_model(company_id, "从资料里找事实" if task == SUPPLIER else "写文案")
     with session_scope() as session:
         row = _rows(session, company_id, product_id).first()
         content = _read(row.facts_json) if row else None

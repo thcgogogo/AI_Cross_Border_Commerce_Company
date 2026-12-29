@@ -274,7 +274,7 @@ def delete(company_id, list_id):
 def begin(company_id, list_id):
     """Claim the list for one run. Returns what `write` needs; the caller starts it in the
     background."""
-    rules, name = pack(), acq_drafts.need_model("分类")
+    rules, name = pack(), acq_drafts.need_model(company_id, "分类")
     with session_scope() as session:
         facts = acq_drafts.read(_row(session, company_id, list_id).facts_json)
     if all(w["word"] in facts["fixed"] for w in facts["words"]):

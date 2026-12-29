@@ -23,6 +23,12 @@ export function requestLogin() {
   bus.dispatchEvent(new Event("auth-required"));
 }
 
+// On a server the browser keeps a sign-in only over https. With this address it would be gone at
+// the next click, so the pages say what is wrong instead of asking for the password once more.
+export const NEEDS_HTTPS = "这个网址以 http 开头，没有加密，所以登录保存不下来。请把网址开头改成 https 再打开；打不开的话，请告诉站点所有者。";
+export const needsHttps = () => !!(state.meta && state.meta.https_only) && location.protocol === "http:"
+  && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
 // ---- HTML blocks (pure builders; renderErrorState wires the buttons) --------
 export function networkRetryHTML(retryId = "errRetry") {
   return `<div class="empty err-state" style="border:none;padding:26px 10px;">
@@ -34,6 +40,10 @@ export function networkRetryHTML(retryId = "errRetry") {
 }
 
 export function loginRequiredHTML() {
+  if (needsHttps()) {
+    return `<div class="empty err-state" style="border:none;padding:26px 10px;">
+      <div class="empty-title">这个网址登录不了</div><p class="empty-lead">${NEEDS_HTTPS}</p></div>`;
+  }
   return `<div class="empty err-state" style="border:none;padding:26px 10px;">
       <div class="empty-icon" aria-hidden="true"></div>
       <div class="empty-title">登录已过期</div>
@@ -46,6 +56,12 @@ export function tellOwnerHTML(code) {
   if (!state.account || !state.usage || state.usage.is_owner) return "";
   return `<span class="err-tell"><button type="button" class="link-btn" data-message="${esc(code)}">告诉站点所有者</button></span>`;
 }
+
+// The same message for whoever can act on it: the owner reads the exact setting, a seller that it
+// is the owner's turn, with the way to tell them. Needs loadUsage() first; without it nobody is
+// taken for the owner.
+export const runsSite = () => !!(state.usage && state.usage.runs_site);
+export const ownerOr = (owner, seller, code) => (runsSite() ? owner : `${seller}${tellOwnerHTML(code)}`);
 
 export function errorRetryHTML(message, retryId = "errRetry", code = "") {
   return `<div class="empty err-state" style="border:none;padding:26px 10px;">

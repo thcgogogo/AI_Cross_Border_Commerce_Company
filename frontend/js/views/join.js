@@ -10,7 +10,7 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { esc, skeletonCard } from "../components.js";
-import { renderErrorState } from "../errors.js";
+import { needsHttps, NEEDS_HTTPS, renderErrorState } from "../errors.js";
 import { loadChangelogState, loadMeta, setAccount, state } from "../state.js";
 import { NOTICE, NOTICE_MORE } from "../usage.js";
 import { closeLoginModal, openLoginModal, openResetModal, passwordByEmail } from "./auth.js";
@@ -42,7 +42,7 @@ function formHTML(kind, email, notice) {
       <button type="submit" class="run-btn">${TEXT[kind].send}</button></form>`;
 }
 
-const message = (title, text, button) => `<section class="card"><h2 class="acq-h">${title}</h2>
+const message = (title, text, button = "") => `<section class="card"><h2 class="acq-h">${title}</h2>
       <p>${esc(text)}</p>${button}</section>`;
 
 export async function mount(el, { params: { kind, token }, navigate }) {
@@ -101,6 +101,10 @@ export async function mount(el, { params: { kind, token }, navigate }) {
   }
 
   async function load() {
+    if (needsHttps()) {             // the account would be made, and nobody signed in to it
+      box.innerHTML = message("请换一个网址打开", `${NEEDS_HTTPS}这个链接还没有用掉。`);
+      return;
+    }
     let email;
     try {
       ({ email } = await api.checkLink(kind, token));

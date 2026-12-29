@@ -202,6 +202,14 @@ def pickup_dir():
             if _env("PICKUP_DIR") else os.path.join(data_path("DATA_DIR", "data"), "pickup"))
 
 
+def pickup_for_everyone():
+    """Whether every account has 自动收取文件 (PICKUP_FOR_EVERYONE), or only the owner. The folder is
+    on the computer the app runs on, so on a server a seller cannot put anything into it. Blank
+    means the owner alone on a server (APP_ENV=production) and everyone elsewhere."""
+    return (_env("PICKUP_FOR_EVERYONE").lower() in _TRUE if _env("PICKUP_FOR_EVERYONE")
+            else not is_production())
+
+
 def database_url():
     """The SQLAlchemy URL for the company-brain DB, or None to use the local
     SQLite default (db.py falls back when this is None). Set DATABASE_URL to a
@@ -523,6 +531,12 @@ def run_silent_minutes():
     """How long a run may give no sign of life before it counts as cut off (RUN_SILENT_MINUTES,
     default 60). One call of a model can be silent for ten minutes, so less than 30 is not wise."""
     return _env_int("RUN_SILENT_MINUTES", 60) or 60
+
+
+def backup_late_hours():
+    """How old the last good backup of a server may be before the owner hears of it
+    (BACKUP_LATE_HOURS, default 36: the afternoon after a night without one)."""
+    return _env_int("BACKUP_LATE_HOURS", 36) or 36
 
 
 def disk_full_percent():

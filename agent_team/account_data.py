@@ -45,8 +45,8 @@ data/      数据库里属于你的记录，每张表一个文件（JSON）。�
 files/     你上传的文件、生成的报告、商品照片和视频、对话附件。
 
 不包含：你的密码（我们只有无法还原的摘要）和模型密钥（请到模型平台查看或更换）。
-「自动收取文件」的文件夹是你自己的，程序只读取，所以不在这里。
-"""
+{folder}"""
+FOLDER = "「自动收取文件」的文件夹是你自己的，程序只读取，所以不在这里。\n"
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +168,7 @@ def export(account, company_id):
     try:
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as packed, session_scope() as session:
             packed.writestr("README.txt", README.format(
+                folder=FOLDER if file_pickup.offered(company_id) else "",
                 now=datetime.utcnow().strftime("%Y-%m-%d %H:%M")))
             for table, mine in _tables(account, company_id):
                 rows = [{k: _plain(v) for k, v in row._mapping.items() if k not in SECRET}
