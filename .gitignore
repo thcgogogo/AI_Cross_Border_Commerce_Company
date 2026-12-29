@@ -13,6 +13,9 @@ outputs/
 # Persistent company-brain SQLite database
 data/
 
+# Backups of a server (scripts/backup.sh): the data of every account
+backups/
+
 # Python
 __pycache__/
 *.py[cod]

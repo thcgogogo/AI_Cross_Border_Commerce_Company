@@ -71,6 +71,8 @@ python scripts/reset_password.py you@example.com    # the owner's forgotten pass
 # Server
 docker compose up -d                    # nginx → gunicorn app + scheduler worker + Postgres 16 + redis
 alembic upgrade head                    # Postgres schema; head = 0027_account_access
+./scripts/backup.sh                     # database + files; ./scripts/restore.sh check, or a day to bring back
+python3 scripts/load_test.py https://…  # how many sellers fit (makes test sellers and deletes them again)
 ```
 
 There is **no configured linter/formatter**; match the surrounding style. `pytest` and
@@ -88,6 +90,9 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
+  A server runs four web processes, and any of them may get the next request: what must be known or
+  done once across them goes through the database, a file or `file_lock.take` (a lock on a file that
+  ends with its process: imports, uploads, open photos, videos), never through a dict or a `threading.Lock` alone.
 - **`agent_team/config.py`** — the control panel: the org chart (`AGENTS`: ceo →
   document_analyst / records_manager / research_agent / data_analyst / report_writer /
   media_producer), the model + provider catalog, report goal templates, product identity,
@@ -451,8 +456,8 @@ and `broken`, the last look at the finished file. A clip is always opened as MP4
 (`_IN`), because other formats can name addresses ffmpeg would visit. `acq_videos.py` keeps one
 `acq_drafts` row of kind `videos` per product (the storage helpers are those of `acq_pictures`), clips
 without sound, place and phone, and per store the last video with a `stamp` of what it showed, so the page
-can say that it is out of date. `begin` claims a store's video, `make` runs in a thread, one at a time per
-process; a run that a restart cut off can start again after `stuck_minutes`. TikTok Shop gets no captions,
+can say that it is out of date. `begin` claims a store's video, `make` runs in a thread, one at a time on
+the whole server; a run that a restart cut off can start again after `stuck_minutes`. TikTok Shop gets no captions,
 to be careful: its rule names pictures only. Rules are in `product_videos.yaml`. No real photo or phone
 clip of a seller has been tried, and no silent video has been uploaded to Amazon.
 
@@ -535,6 +540,10 @@ None, so every route sees a visitor. Timed work asks for itself: a **new built-i
 switched off, so unblocking brings everything back. **History** is the audit log in English words; the owner's actions are stored
 as `block cus_…` or `invite link:12`, without an address. The texts of `access.py` are English, those of `app.py` Chinese.
 `terms_acceptances` is an empty table for a later step.
+
+**Nobody reaches another account's things.** `tests/test_two_sellers.py` builds two shops with everything in them and sends
+every request of the app as the other seller, the owner, a visitor and a blocked seller. **A new route must be entered in one
+of its tables**, with a request that works for its own seller, or the test fails and says so.
 
 **Mail about accounts** is `account_mail.py`: 忘记密码 (`/api/forgot`), invitations, a note after every new password, the owner's
 test. Off without `SMTP_HOST`, and then all of the above works as it is; `/api/meta` says `password_by_email`, off too on a server
@@ -639,6 +648,8 @@ invoicing, the "Experience Architecture", a setup wizard for keys, an action led
 - **A test has the same name every day.** The evaluator pins the names, and a parametrised test without `ids` is named after its
   values: give it `ids` when a value comes from today's date (`tests/test_fixed_test_names.py` checks). Five that did not made
   baseline v8 measurable on one day only.
+- `docker-compose.yml` gives `app` and `scheduler` the same volumes; a new folder of the app needs one in both and a place in
+  `backup_common.sh` (`tests/test_backup_scripts.py` runs the backup scripts with a stand-in for Docker).
 - GitHub runs the test files in four parts at once (`regression.yml`); a new test file needs nothing, but may not depend on another.
 - **Never make real model calls while developing**: the local `.env` may hold paid keys.
   Smoke runs use `SKIP_DOTENV=1` and no keys.

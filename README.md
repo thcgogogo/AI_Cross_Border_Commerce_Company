@@ -293,7 +293,7 @@ Company_Agent_Demo/
 │   ├── crypto.py / security.py / sms.py
 │   ├── pdf_report.py / delivery.py / scheduler.py
 │   └── customers.py / onboarding.py / helpdocs.py / workspace.py
-├── scripts/                ← reset_password.py · backup.sh · entrypoint.sh
+├── scripts/                ← reset_password.py · backup.sh · restore.sh · load_test.py · entrypoint.sh
 ├── migrations/             ← Alembic 0001–0022 (`alembic upgrade head`)
 ├── templates_industry/ templates_ar/ templates_platforms/  ← editable YAML packs (platforms: amazon + generic)
 ├── frontend/               ← vanilla-JS SPA: index.html + style.css + js/

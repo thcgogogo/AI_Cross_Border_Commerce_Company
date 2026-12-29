@@ -4,6 +4,8 @@ How to deploy, back up, restore and monitor Tangent AI on your own server (any
 Docker host: a cloud VM, a home server, a NAS). For running it on your own computer,
 the README's Quick start is all you need.
 
+Take a server with at least 2 processors and 4 GB of memory.
+
 The server stack runs with **Docker Compose**: an nginx reverse proxy in front of
 the Flask app (gunicorn), a separate scheduler worker, PostgreSQL 16 and redis.
 
@@ -28,8 +30,8 @@ client →│  nginx  │ →   │ app (gunicorn) │ →   │ postgres:16│
 - **postgres** — data lives in the named volume `pgdata` (survives `docker compose
   down`; only `down -v` deletes it).
 - **redis** — shared rate-limit counters for the gunicorn workers (no user data).
-- Generated reports, uploads, attachments and model overrides live in the named
-  volumes `appdata` / `outputs` / `memory` / `backups`.
+- Reports, uploads, photos, videos and the state of the runs live in the named volumes `appdata` /
+  `outputs` / `uploads` / `memory`, which the app and the scheduler share.
 
 ---
 
@@ -48,7 +50,8 @@ cp .env.example .env
 nano .env                      # set a model key, SECRET_KEY, POSTGRES_PASSWORD,
                                # APP_ENV=production  (see .env.example for the full list)
 
-#    Generate a strong SECRET_KEY:
+#    Generate a strong SECRET_KEY, and once more for POSTGRES_PASSWORD (only letters and digits there,
+#    because it becomes part of an address):
 python3 -c "import secrets; print(secrets.token_hex(32))"
 
 # 3. Build and start everything in the background.
@@ -58,10 +61,21 @@ docker compose up -d --build
 docker compose logs -f app
 ```
 
-Open `http://<server-ip>/` and click **开始使用** — the first account is the
-owner. Do this right away: until the owner exists, anyone who reaches the page can
-claim it. To put a domain + HTTPS in front, terminate TLS at your load balancer, or add
-a `443` server block + certs to `nginx.conf`.
+**Nobody can sign in over plain `http://`.** With `APP_ENV=production` the browser sends the sign-in
+cookie over HTTPS only. On `http://<server-ip>/` the password is taken and the next page says 登录已过期
+(session expired). So before anybody signs in, set up HTTPS: you need a domain that points to the
+server and a certificate for it. Put the two files into `certs/` and follow the four steps at the
+bottom of `nginx.conf`, or let a load balancer in front do it.
+
+Until then you can look at the site from your own computer. Type this **there**, not on the server,
+with your own user and address, leave it open, and open `http://localhost:8080` in Chrome:
+
+```bash
+ssh -L 8080:localhost:80 user@your-server
+```
+
+Then click **开始使用** — the first account is the owner. Do this right away: until the owner exists,
+anyone who reaches the page can claim it.
 
 > **`DATABASE_URL`:** in Compose it is built from `POSTGRES_USER` /
 > `POSTGRES_PASSWORD` / `POSTGRES_DB` and points at the `postgres` service, so you
@@ -104,10 +118,17 @@ must be readable by uid 10001.
 
 ### Upgrading an existing install
 
+Make a backup first (§3), then:
+
 ```bash
 git pull
 docker compose up -d --build     # the app container runs `alembic upgrade head`
+docker compose restart nginx     # it remembers the old address of the app container
 ```
+
+An install from before the `uploads` volume loses the files that were pinned to scheduled finance
+checks at this step, as it did at every upgrade. Choose them again on the page of the check.
+
 Migration `0020_oss_drop_business` removes the tables and columns of the old hosted
 service (payments, subscriptions, balances, devices, analytics). Accounts, companies,
 runs, metrics, schedules and Fusion conversations are kept. Take a backup first (§3).
@@ -265,100 +286,122 @@ Good to know:
 
 ## 3. Backups
 
-`scripts/backup.sh` dumps Postgres to `backups/YYYY-MM-DD.sql.gz`, keeps a weekly
-snapshot under `backups/weekly/`, optionally uploads offsite via rclone, and prunes
-to **14 daily + 8 weekly**.
+Type this on the server, in the folder of the app:
 
-Run it manually:
 ```bash
+cd /opt/tangent
 ./scripts/backup.sh
 ls -lh backups/
 ```
 
-Schedule it (host crontab, as a docker-capable user; 02:30 daily):
+It ends with `[backup] done.` and leaves two files with the date of the day:
+
+| File | What is in it | Kept |
+|---|---|---|
+| `2027-01-31.sql.gz` | the database: accounts, figures, chats, schedules | the 14 newest, and 8 weekly ones in `backups/weekly/` |
+| `2027-01-31.files.tar.gz` | the files: uploads, report PDFs, product photos, clips and videos | the 3 newest, because they are large (`BACKUP_KEEP_FILES` in `.env`) |
+
+**Not in the backup, so keep them yourself:**
+
+- **`.env`.** Copy it once to a safe place that is not this server, such as a password manager, and again
+  after each change. Without its `FERNET_KEYS` nobody can read the encrypted texts and files of a backup.
+- **The model keys of the sellers.** They lie in the `memory` volume, in `memory_store/model_keys/`, and are
+  left out on purpose: a copy of them is as dangerous as the keys. After a restore on a new server each
+  seller enters the key again, which takes a minute.
+- **The folders of 自动收取文件**, if you mounted `pickup/` yourself (§1).
+
+A backup holds the data of every account. Only the user who made it can read the files. Never put them into
+the repository or send them by mail.
+
+**Every night.** Open the list of timed commands:
+
 ```bash
 crontab -e
-# add:
-30 2 * * *  /opt/tangent/scripts/backup.sh >> /var/log/tangent-backup.log 2>&1
 ```
 
-**Offsite copy (recommended).** Install + configure [rclone](https://rclone.org)
-with a remote for your bucket (any S3-compatible storage), then set `BACKUP_REMOTE`
-in `.env`, e.g.:
+and add this line at the end (02:30, by the clock of the server):
+
+```
+30 2 * * *  /opt/tangent/scripts/backup.sh >> /opt/tangent/backups/backup.log 2>&1
+```
+
+When something could not be saved, the script ends with `ERROR` and leaves no file that looks like a
+backup. **Nothing sends you a message then**, so look at `backups/backup.log` now and then.
+
+**A copy elsewhere (recommended).** The backups lie on the same disk as the site. Install
+[rclone](https://rclone.org), set up your storage in it (any S3-compatible one), and name it in `.env`:
 ```ini
 BACKUP_REMOTE=oss:my-bucket/tangent
 ```
-Each run then also `rclone copy`s the dump to that bucket.
+Each run then also copies both files there. Old ones are not deleted there.
 
-The database dump does not include files: back up the `appdata` volume too (uploads,
-report PDFs, Fusion attachments, and the product photos, clips and store videos of 商品素材 in `pictures/`). If you set `FERNET_KEYS`, keep the keys somewhere
-safe — encrypted files cannot be read without them.
-
-Keys entered on the 模型密钥 page are in neither: they live in the `memory` volume, in
-`memory_store/model_keys/`. Leave that folder out of ordinary backups; a seller can enter
-a key again in a minute. If you do back it up, treat the copy like the keys themselves.
+**Without Docker** (`python app.py`, one SQLite file): stop the app, then copy the four folders `data`,
+`outputs`, `uploads` and `memory_store`. `memory_store/model_keys` holds the model keys; see above.
 
 ---
 
-## 4. Restore (tested)
+## 4. Restore
 
-### 4a. Verify a backup into a SCRATCH database
+> **Rehearsed on 2026-12-30** with these containers and invented sellers, both on the same server (4b) and on a
+> new one after everything was deleted (4c). The sellers signed in with their old passwords and found their
+> figures, reports as PDF, photos, videos, chats and schedules; the site was off for less than ten seconds. It was
+> not tried with a large database or on a rented server. So do 4a and 4b once on your own server before you
+> invite anybody, while there is nothing to lose.
 
-Restores the latest dump into a throwaway database and compares row counts to the
-live one. **Non-destructive** — it never touches the production DB.
+### 4a. Try whether the newest backup can be read
 
-```bash
-LATEST=$(ls -1 backups/*.sql.gz | sort -r | head -1)
-echo "Restoring $LATEST into scratch DB 'restore_check' …"
-
-# 1. Create an empty scratch DB inside the postgres container.
-docker compose exec -T postgres createdb -U "$POSTGRES_USER" restore_check
-
-# 2. Load the dump into it.
-gunzip -c "$LATEST" | docker compose exec -T postgres psql -U "$POSTGRES_USER" -d restore_check
-
-# 3. Compare row counts, live vs. restored, for the core tables.
-for t in accounts companies runs metrics scheduled_jobs deliveries feedback; do
-  live=$(docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from $t")
-  rest=$(docker compose exec -T postgres psql -U "$POSTGRES_USER" -d restore_check  -tAc "select count(*) from $t")
-  printf "%-16s live=%-8s restored=%-8s %s\n" "$t" "$live" "$rest" "$([ "$live" = "$rest" ] && echo OK || echo MISMATCH)"
-done
-
-# 4. Drop the scratch DB.
-docker compose exec -T postgres dropdb -U "$POSTGRES_USER" restore_check
-```
-Every row should print `OK`.
-
-### 4b. Restore into PRODUCTION (disaster recovery — destructive)
-
-> This **replaces** the live database. Stop the app + scheduler first so nothing
-> writes during the restore.
+This changes nothing on the site. Do it once after the first backup, and every few months.
 
 ```bash
-LATEST=$(ls -1 backups/*.sql.gz | sort -r | head -1)   # or a specific file
-
-# 1. Stop the writers (keep postgres running).
-docker compose stop app scheduler
-
-# 2. Drop & recreate the database, then load the dump.
-docker compose exec -T postgres dropdb   -U "$POSTGRES_USER" "$POSTGRES_DB"
-docker compose exec -T postgres createdb -U "$POSTGRES_USER" "$POSTGRES_DB"
-gunzip -c "$LATEST" | docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-
-# 3. Bring the app back (it runs `alembic upgrade head`, a no-op if the dump is current).
-docker compose up -d app scheduler
-curl -fsS http://localhost/healthz
+./scripts/restore.sh check
 ```
 
-Restoring from an **offsite** copy: `rclone copy oss:my-bucket/tangent/<file>.sql.gz ./backups/` first, then follow the steps above.
+It reads the whole backup into a database of its own, shows how many accounts, reports and so on are in it
+beside the numbers of now, and deletes that database again. The numbers of now may be a little higher, because
+people went on working. It ends with `This backup can be read.`
+
+### 4b. Bring a backup back
+
+> The site goes back to that day. New accounts, files, reports and messages since then are gone from it, and
+> accounts that were deleted since then come back: delete them again. The site is off for some minutes.
+
+```bash
+./scripts/restore.sh 2027-01-31
+```
+
+It reads the backup first and changes nothing when that fails. Then it shows the numbers and asks; only
+`yes` goes on. The database there was and its files are kept, and the last lines say how to remove them
+once all is well. Afterwards:
+
+```bash
+curl -fsSLk http://localhost/healthz
+```
+
+Then sign in, open a report as PDF, a product with photos and an old chat. When the texts look like
+`gAAAAA…`, the `FERNET_KEYS` in `.env` are not those of the backup.
+
+The files of a day are kept for a shorter time than the database. For an older day the script takes the files
+of the closest day and says so: photos and PDFs that were deleted in between are missing then.
+
+### 4c. A new server
+
+1. Set the server up as in §1, with the `.env` you kept instead of a new one, and wait until
+   `docker compose ps` shows the app as healthy. Create no account.
+2. Copy the two files of the backup into `/opt/tangent/backups/`, for example from the other storage:
+   ```bash
+   rclone copy oss:my-bucket/tangent/2027-01-31.sql.gz ./backups/
+   rclone copy oss:my-bucket/tangent/2027-01-31.files.tar.gz ./backups/
+   ```
+3. Bring them back as in 4b. The sellers sign in with their old passwords and enter their model key again.
 
 ---
 
 ## 5. Checks after a deploy
 
 ```bash
-# The site and the database answer; the scheduler heartbeat is fresh.
-curl -fsS http://localhost/healthz | python3 -m json.tool
+# The site and the database answer; the scheduler heartbeat is fresh. (-L and -k, because with HTTPS the
+# answer is on the https address, whose certificate is for your domain and not for "localhost".)
+curl -fsSLk http://localhost/healthz | python3 -m json.tool
 #   → {"status":"ok","db":"ok","scheduler":"<iso>","scheduler_stale":false}
 
 # The schema matches the models (no drift).
@@ -430,6 +473,45 @@ translates one message into English, and your English answer into Chinese, which
 Your own AI key pays for that. The seller finds the answer in the app; the email they get says only that there
 is one, because Chinese mail services refuse mail that mentions WeChat or QQ, and the text is private.
 
+### How many sellers fit
+
+`scripts/load_test.py` measures it on your own server. It invites test sellers, lets them open pages, load
+reports and photos at the same moment, more and more of them, until the answers get slow, and deletes them
+again. No AI is asked, so it costs nothing. The site is slow for everybody meanwhile: run it before you
+invite real sellers, or at night, from your own computer or on the server:
+
+```bash
+python3 scripts/load_test.py https://app.your-domain.com
+```
+
+It asks for the email address and password of the owner. The site takes five sign-ins a minute from one address,
+so inviting 40 test sellers and deleting them takes about 20 minutes. Ctrl+C stops it early and still deletes
+them. If one is left over, it is named `load-test-…` on the owner page: block it there.
+
+Look at the memory while it runs, because it is what gives way first. When it is full, Linux ends one of the
+four web processes. A new one starts by itself, but a report that ran in the old one is lost:
+
+```bash
+docker stats --no-stream
+```
+
+Measured on 2026-12-30 with these containers, held to 2 processors and 4 GB on a laptop with an Apple chip:
+
+| Sellers working at the same moment | 95 of 100 answers within | The app uses |
+|---|---|---|
+| 20 | 0.2 s | 1.0 GB |
+| 80 | 0.2 s | 1.3 GB |
+| 40, with less than half of the processor time | 0.4 s (a photo: 4.6 s) | |
+
+An earlier run on 2026-12-29 was much slower: on the two slow processors of the same laptop, with a slowed disk,
+without Docker and with SQLite, 8 at the same moment were fast enough (1.2 s) and 12 were not (2.2 s, a photo up
+to 20 s). It is no measurement of the containers above, but a weak rented server may lie closer to it than to
+the table. So measure your own. Until then, 20 **invited** sellers on 2 processors and 4 GB is a careful start only
+because they hardly ever all work at the same moment: count on about 8 who do. Product photos are the
+slowest part, then finance checks. One photo and one video are worked on at a time on the whole
+server; the others wait. The database, the scheduler and the rest took another 0.6 GB. The test starts no
+reports with AI.
+
 ## 7. Day-2 commands
 
 ```bash
@@ -437,7 +519,7 @@ docker compose ps                      # what's running
 docker compose logs -f app scheduler   # tail app + scheduler logs
 docker compose restart app             # restart just the app
 docker compose exec app alembic current   # current migration revision
-docker compose exec postgres psql -U "$POSTGRES_USER" "$POSTGRES_DB"   # a psql shell
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'   # a psql shell
 docker compose down                    # stop everything (KEEPS data volumes)
 docker compose down -v                 # stop AND delete data volumes (destroys the DB!)
 ```
@@ -478,8 +560,8 @@ file content or webhook secret. The owner page shows it for one account at a tim
 addresses and downloads. The switch for usage records does not affect this log.
 
 ```bash
-docker compose exec postgres psql -U "$POSTGRES_USER" "$POSTGRES_DB" \
-  -c "SELECT created_at, account_id, action, ip, detail FROM audit_log ORDER BY id DESC LIMIT 50;"
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" \
+  -c "SELECT created_at, account_id, action, ip, detail FROM audit_log ORDER BY id DESC LIMIT 50;"'
 ```
 
 ### 8.3 Boot-time secret scan

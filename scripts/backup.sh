@@ -1,86 +1,75 @@
 #!/usr/bin/env bash
 #
-# backup.sh — nightly Postgres backup (Phase 7).
+# backup.sh — backup of a server that runs with Docker Compose (docs/ops.md, section 3).
 #
-#   pg_dump | gzip  →  backups/YYYY-MM-DD.sql.gz
-#   (on Sundays also  →  backups/weekly/YYYY-MM-DD.sql.gz)
-#   optional offsite copy via rclone when BACKUP_REMOTE is set (Alibaba OSS /
-#   Tencent COS or any S3-compatible target)
-#   retention: keep the 14 most recent daily dumps + the 8 most recent weekly dumps
+#   backups/YYYY-MM-DD.sql.gz          the database         (14 newest are kept)
+#   backups/YYYY-MM-DD.files.tar.gz    uploads, reports, photos, videos  (BACKUP_KEEP_FILES, 3)
+#   backups/weekly/YYYY-MM-DD.sql.gz   on Sundays           (8 newest are kept)
+#   and a copy elsewhere with rclone when BACKUP_REMOTE is set (Alibaba OSS, Tencent COS or any
+#   S3-compatible storage)
 #
-# By default the dump runs INSIDE the `postgres` compose service, so the host needs
-# no postgresql-client — just Docker. To dump a managed/external Postgres instead,
-# set BACKUP_PGDUMP_DIRECT=1 (uses `pg_dump "$DATABASE_URL"`, requires pg_dump on PATH).
+# Not in it: .env, and the model keys of the sellers. It ends with an error, and leaves no file that
+# looks like a backup, when something could not be saved.
 #
-# Cron example (run as a docker-capable user, 02:30 daily):
-#   30 2 * * *  /opt/company-agent/scripts/backup.sh >> /var/log/company-backup.log 2>&1
+# The dump runs inside the `postgres` container, so the host needs only Docker. For a managed or
+# external Postgres set BACKUP_PGDUMP_DIRECT=1 (runs `pg_dump "$DATABASE_URL"` on this host).
 set -euo pipefail
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-cd "$PROJECT_DIR"
-
-# Load .env so POSTGRES_* / DATABASE_URL / BACKUP_REMOTE are available.
-set -a
-[ -f .env ] && . ./.env
-set +a
-
-BACKUP_DIR="${BACKUP_DIR:-$PROJECT_DIR/backups}"
-WEEKLY_DIR="$BACKUP_DIR/weekly"
-mkdir -p "$BACKUP_DIR" "$WEEKLY_DIR"
-
-POSTGRES_DB="${POSTGRES_DB:-company}"
-POSTGRES_USER="${POSTGRES_USER:-company}"
+. "$(dirname "${BASH_SOURCE[0]}")/backup_common.sh"
 
 STAMP="$(date +%F)"               # YYYY-MM-DD (sorts chronologically = lexically)
 OUT="$BACKUP_DIR/$STAMP.sql.gz"
+FILES="$BACKUP_DIR/$STAMP.files.tar.gz"
+trap 'rm -f "$OUT.part" "$FILES.part"' EXIT
 
-echo "[backup] $(date -u +%FT%TZ) dumping database '$POSTGRES_DB' → $OUT"
-if [ "${BACKUP_PGDUMP_DIRECT:-0}" = "1" ]; then
-  # Direct dump of DATABASE_URL (managed Postgres / host with postgresql-client).
-  : "${DATABASE_URL:?BACKUP_PGDUMP_DIRECT=1 needs DATABASE_URL set}"
-  pg_dump "$DATABASE_URL" | gzip > "$OUT"
+fail() { echo "[backup] ERROR: $1" >&2; exit 1; }
+
+echo "[backup] $(date -u +%FT%TZ) database '$DB' → $OUT"
+if [ "$(setting BACKUP_PGDUMP_DIRECT 0)" = "1" ]; then
+  URL="$(setting DATABASE_URL)"
+  [ -n "$URL" ] || fail "BACKUP_PGDUMP_DIRECT=1 needs DATABASE_URL"
+  pg_dump "$URL" | gzip > "$OUT.part" || fail "the database could not be read"
 else
-  # Dump from inside the running postgres container (-T: no TTY → clean pipe).
-  docker compose exec -T postgres pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip > "$OUT"
+  docker compose exec -T postgres pg_dump -U "$DB_USER" "$DB" | gzip > "$OUT.part" \
+    || fail "the database could not be read"
 fi
+# pg_dump writes this line last, so a dump that broke off is never kept.
+gunzip -c "$OUT.part" | tail -n 5 | grep -q "PostgreSQL database dump complete" \
+  || fail "the copy of the database is not complete"
+mv "$OUT.part" "$OUT"
+echo "[backup] wrote $(du -h "$OUT" | cut -f1)"
 
-# A failed/empty dump must NOT masquerade as a good backup.
-if [ ! -s "$OUT" ]; then
-  echo "[backup] ERROR: dump is empty — removing $OUT" >&2
-  rm -f "$OUT"
-  exit 1
-fi
-echo "[backup] wrote $(du -h "$OUT" | cut -f1) → $OUT"
-
-# Sunday (date +%u == 7) → also keep a weekly snapshot.
 if [ "$(date +%u)" = "7" ]; then
   cp -f "$OUT" "$WEEKLY_DIR/$STAMP.sql.gz"
-  echo "[backup] weekly snapshot → $WEEKLY_DIR/$STAMP.sql.gz"
+  echo "[backup] weekly copy → $WEEKLY_DIR/$STAMP.sql.gz"
 fi
 
-# Optional offsite upload (only when BACKUP_REMOTE is set). rclone must be
-# configured on the host with a remote matching the BACKUP_REMOTE prefix.
-if [ -n "${BACKUP_REMOTE:-}" ]; then
-  if command -v rclone >/dev/null 2>&1; then
-    echo "[backup] uploading $OUT → $BACKUP_REMOTE/"
-    rclone copy "$OUT" "$BACKUP_REMOTE/"
-    [ -f "$WEEKLY_DIR/$STAMP.sql.gz" ] && rclone copy "$WEEKLY_DIR/$STAMP.sql.gz" "$BACKUP_REMOTE/weekly/"
-  else
-    echo "[backup] WARNING: BACKUP_REMOTE set but rclone is not installed; skipping upload." >&2
+# After the database, so that every file the database speaks of is in it.
+echo "[backup] files → $FILES"
+save_files "$FILES" || fail "the files could not be saved (is the app container running?)"
+echo "[backup] wrote $(du -h "$FILES" | cut -f1)"
+
+REMOTE="$(setting BACKUP_REMOTE)"
+if [ -n "$REMOTE" ]; then
+  command -v rclone >/dev/null 2>&1 || fail "BACKUP_REMOTE is set but rclone is not installed"
+  echo "[backup] uploading → $REMOTE/"
+  rclone copy "$OUT" "$REMOTE/"
+  rclone copy "$FILES" "$REMOTE/"
+  if [ -f "$WEEKLY_DIR/$STAMP.sql.gz" ]; then
+    rclone copy "$WEEKLY_DIR/$STAMP.sql.gz" "$REMOTE/weekly/"
   fi
 fi
 
-# Retention: keep the newest N files, delete the rest. Filenames are YYYY-MM-DD so
-# a reverse lexical sort is newest-first.
-prune_keep() {
-  local dir="$1" keep="$2" f
-  ls -1 "$dir"/*.sql.gz 2>/dev/null | sort -r | tail -n +"$((keep + 1))" | while read -r f; do
-    echo "[backup] pruning old backup: $f"
-    rm -f "$f"
+# Keep the newest N; the names are dates, so sorting them is enough. Others are left alone.
+keep_newest() {
+  local count="$1" old
+  shift
+  { ls -1 "$@" 2>/dev/null || true; } | sort -r | tail -n +"$((count + 1))" | while read -r old; do
+    echo "[backup] deleting an old one: $old"
+    rm -f "$old"
   done
 }
-prune_keep "$BACKUP_DIR" 14
-prune_keep "$WEEKLY_DIR" 8
+keep_newest 14 "$BACKUP_DIR"/20??-??-??.sql.gz
+keep_newest 8 "$WEEKLY_DIR"/20??-??-??.sql.gz
+keep_newest "$(setting BACKUP_KEEP_FILES 3)" "$BACKUP_DIR"/20??-??-??.files.tar.gz
 
 echo "[backup] done."
