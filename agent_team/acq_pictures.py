@@ -11,6 +11,7 @@ A photo is stored upright, in ordinary screen colours and without its metadata: 
 place where it was taken into the file. A file that says AI made it is refused, because its mark
 would be lost on the way and the sets are made from real photos.
 """
+import functools
 import hashlib
 import io
 import json
@@ -18,6 +19,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import uuid
 import zipfile
 from datetime import datetime
@@ -26,7 +28,7 @@ from decimal import Decimal, InvalidOperation
 import numpy as np
 from PIL import Image, ImageCms, ImageOps
 
-from . import acq_costs, acq_drafts, acq_listing, acq_outreach, config, crypto, studio
+from . import acq_costs, acq_drafts, acq_listing, acq_outreach, config, crypto, file_lock, studio
 from . import acq_pictures_engine as engine
 from .acq_costs import PackError, ProductError
 from .acq_imports import AMAZON
@@ -41,7 +43,20 @@ UNITS = ("in", "cm")
 OLD = "页面不是最新的，请刷新后再试。"
 _HEIC = re.compile(rb"ftyp(?:heic|heix|hevc|hevx|heim|heis|mif1|msf1)")
 _BY_AI = re.compile(rb"trainedalgorithmicmedia|contains-synthetic-performer|AIGC", re.I)
+BUSY = "现在同时处理的照片太多，请过一分钟再试。"
+WAIT = 60                       # seconds: a photo takes one or two
+_ONE = threading.Lock()
 log = logging.getLogger(__name__)
+
+
+def _one_at_a_time(work):
+    """An open photo takes 150 to 600 MB. They wait for each other on the whole server, or a few
+    sellers with a photo at the same moment fill its memory and Linux ends a web process."""
+    @functools.wraps(work)
+    def waits(*args, **kwargs):
+        with _ONE, file_lock.alone("photos", WAIT, ProductError(BUSY, 503)):
+            return work(*args, **kwargs)
+    return waits
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +310,7 @@ def _change(company_id, platform, product_id, change, kind=ACQ_PICTURES, empty=_
 # ---------------------------------------------------------------------------
 # What the seller does
 # ---------------------------------------------------------------------------
+@_one_at_a_time
 def add_photo(company_id, platform, product_id, raw, filename):
     """Measure one photo, store it and propose an outline."""
     _product(company_id, platform, product_id)
@@ -614,6 +630,7 @@ def _set(company_id, platform, product_id, store):
                                 _asin(platform, product_id))["pictures"], data
 
 
+@_one_at_a_time
 def draw(company_id, content, picture, data, longest=None):
     """One finished picture of a set, as RGB."""
     photo = _photo(content, picture["photo"])

@@ -63,10 +63,12 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - appdata:/app/data           # Postgres in prod, but logos/PDFs live here
+      # Both programs need the same folders: a scheduled check reads files that the web program
+      # took in. tests/test_backup_scripts.py keeps the two lists equal.
+      - appdata:/app/data           # inbox, logos, PDFs, photos and videos
       - outputs:/app/outputs        # generated report files
-      - memory:/app/memory_store    # tokens.json, model overrides, flask secret
-      - backups:/app/backups        # pg_dump archives (shared with backup.sh)
+      - uploads:/app/uploads        # files of a run, and those pinned to a scheduled check
+      - memory:/app/memory_store    # state of the runs, model overrides, the sellers' model keys
     expose:
       - "8000"
     healthcheck:
@@ -100,8 +102,8 @@ services:
     volumes:
       - appdata:/app/data
       - outputs:/app/outputs
+      - uploads:/app/uploads
       - memory:/app/memory_store
-      - backups:/app/backups
 
   nginx:
     image: nginx:1.27-alpine
@@ -124,5 +126,5 @@ volumes:
   pgdata:
   appdata:
   outputs:
+  uploads:
   memory:
-  backups:

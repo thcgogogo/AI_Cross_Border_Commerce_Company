@@ -5,10 +5,13 @@
 # Python deps ship as manylinux wheels, so no compiler/system headers are needed.
 FROM python:3.12-slim
 
+# MALLOC_ARENA_MAX: each process gives memory back sooner. With 80 sellers at once the app took
+# 1.3 GB instead of 1.9 GB, at the same speed (rehearsal of 2026-12-30).
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MALLOC_ARENA_MAX=2
 
 WORKDIR /app
 

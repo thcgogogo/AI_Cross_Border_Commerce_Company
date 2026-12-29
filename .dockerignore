@@ -17,6 +17,7 @@ data/
 outputs/
 uploads/
 backups/
+certs/
 
 # Local SQLite databases must never bake into the image.
 *.db

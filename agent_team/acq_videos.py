@@ -24,7 +24,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
-from . import acq_costs, acq_drafts, acq_listing, acq_pictures, config, crypto, studio
+from . import acq_costs, acq_drafts, acq_listing, acq_pictures, config, crypto, file_lock, studio
 from . import acq_videos_engine as engine
 from .acq_costs import PackError, ProductError
 from .acq_pictures import OLD
@@ -36,6 +36,7 @@ RULES = ("fps", "picture_seconds", "zoom", "max_clips", "max_clip_mb", "max_clip
 NO_TOOL = "这台服务器还没有安装做视频的工具 ffmpeg，所以现在不能做视频。"
 BAD_CLIP = "这段视频打不开。请上传手机直接拍的 MP4 或 MOV 视频。"
 FAILED = "视频没有做成。请再试一次；如果还是不行，删掉刚加的那段手机视频再试。"
+BUSY = "现在排队的视频太多，请过一会儿再试。"
 # A box of the MP4/MOV family stands at the very start.
 _MP4 = re.compile(rb"....(?:ftyp|moov|mdat|wide|free|skip)", re.S)
 _BY_AI = re.compile(rb"trainedalgorithmicmedia|contains-synthetic-performer", re.I)
@@ -412,7 +413,9 @@ def make(company_id, platform, product_id, store, token):
     """Make the video that `begin` claimed. Never raises."""
     name, done, error = None, {}, ""
     try:
-        with _ONE:
+        # One on the whole server: ffmpeg takes both processors and much memory.
+        with _ONE, file_lock.alone("videos", pack()["rules"]["stuck_minutes"] * 60,
+                                   ProductError(BUSY)):
             raw, done = _render(company_id, platform, product_id, store)
         name = acq_pictures._put(company_id, raw)
         done = {**done, "file": name, "bytes": len(raw), "made": datetime.utcnow().isoformat()}

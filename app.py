@@ -80,6 +80,7 @@ from agent_team import (  # noqa: E402
     disc_test,
     disc_rules,
     disc_trends,
+    file_lock,
     file_pickup,
     fusion_attachments,
     fusion_runtime,
@@ -2766,17 +2767,10 @@ def _inbox_safe_filename(filename, fallback="file"):
 # concurrent /api/uploads for the SAME company both read the same "prev", each
 # builds its own new batch, and whichever finishes second silently drops the
 # other's file (reproduced race, Phase 6 E1). One lock per company serializes
-# the swap; different companies never contend.
-_UPLOAD_LOCKS = {}
-_UPLOAD_LOCKS_GUARD = threading.Lock()
-
-
+# the swap, over all web processes; different companies never contend.
 def _company_upload_lock(company_id):
-    with _UPLOAD_LOCKS_GUARD:
-        lock = _UPLOAD_LOCKS.get(company_id)
-        if lock is None:
-            lock = _UPLOAD_LOCKS[company_id] = threading.Lock()
-        return lock
+    return file_lock.take(os.path.join(config.data_path("DATA_DIR", "data"), "locks",
+                                       f"upload-{int(company_id)}.lock"), wait=60)
 
 
 @app.route("/api/uploads", methods=["POST"])
@@ -2837,7 +2831,10 @@ def uploads_modify():
     # The whole read-prev → new-batch → write sequence runs under the company's
     # upload lock: concurrent calls would otherwise both copy forward from the
     # same prev batch and silently lose one call's files (E1).
-    with _company_upload_lock(company_id):
+    held = _company_upload_lock(company_id)
+    if held is None:
+        return jsonify({"error": "另一次上传还没有完成，请稍后再试。"}), 409
+    with held:
         # Resolve the CURRENT batch before creating the new one — new_upload_batch_dir
         # creates its (newer) directory immediately, which would become the "latest".
         prev = metrics_store.latest_upload_dir(company_id)
@@ -3305,10 +3302,15 @@ def market_intel_reports_list():
 @limiter.limit(config.run_rate_limit, key_func=_run_rate_key)
 def market_intel_collect():
     """Run the shared web-search collection now (instead of waiting for the daily
-    08:00 job), so 立即生成 has a fresh pool to personalize."""
+    08:00 job), so 立即生成 has a fresh pool to personalize. It searches for every account
+    on the site's own search key: where each seller's own key pays, only the owner may."""
     config.load_env()
-    if not _current_customer():
+    customer = _current_customer()
+    if not customer:
         return jsonify({"error": "请先登录。"}), 401
+    if config.sellers_pay() and not _is_owner(customer):
+        return jsonify({"error": "情报每天早 8 点为所有人自动采集一次，只有站点所有者可以提前采集。",
+                        "code": "owner_only"}), 403
     pool = _collect_market_intel_pool()
     if not pool:
         return jsonify({"error": "没有任何启用的关注列表，无法采集。"}), 409
@@ -6458,6 +6460,12 @@ def _import_job_path(job_id):
     return os.path.join(UPLOAD_DIR, "import_jobs", job_id + ".json")
 
 
+def _import_job_lock(job_id, wait=0.0):
+    """Held by the process that works on an import, for as long as it does. None: another one has
+    it."""
+    return file_lock.take(_import_job_path(job_id)[:-len(".json")] + ".lock", wait)
+
+
 def _public_import_job(job):
     """Progress payload: never expose ownership ids or the retained input text."""
     out = {k: v for k, v in job.items() if not k.startswith("_")
@@ -6471,7 +6479,7 @@ def _prune_import_jobs(directory):
     cutoff = time.time() - _IMPORT_JOB_RETENTION_SECONDS
     try:
         for name in os.listdir(directory):
-            if not name.endswith(".json"):
+            if not name.endswith((".json", ".lock")):
                 continue
             path = os.path.join(directory, name)
             try:
@@ -6512,13 +6520,24 @@ def _persist_import_job(job):
         pass
 
 
-def _load_import_job(job_id):
+def _load_import_job(job_id, held=False):
     """Load a persisted job. A job left running by a dead server is reported as
-    interrupted; its working file becomes retryable. Returns None when the
+    interrupted; its working file becomes retryable. One that another process works on is
+    reported as it is. `held`: the caller has the lock of the job. Returns None when the
     record is absent or unreadable."""
     path = _import_job_path(job_id)
     if not path or not os.path.isfile(path):
         return None
+    # The lock comes first: an import that ends in between is then read as finished.
+    lock = None if held else _import_job_lock(job_id)
+    try:
+        return _read_import_job(path, at_work=not held and lock is None)
+    finally:
+        if lock:
+            lock.close()
+
+
+def _read_import_job(path, at_work):
     try:
         with open(path, "rb") as fh:
             record = json.loads(fh.read().decode("utf-8"))
@@ -6530,13 +6549,13 @@ def _load_import_job(job_id):
     if not isinstance(files, list):
         return None
     for item in files:
-        if isinstance(item, dict) and item.get("status") == "working":
+        if isinstance(item, dict) and item.get("status") == "working" and not at_work:
             item["status"] = "error"
             item["error"] = item.get("error") or "服务重启，本文件未完成。"
     record["done"] = sum(1 for item in files
                          if isinstance(item, dict)
                          and item.get("status") in ("done", "error"))
-    if record.get("status") == "running":
+    if record.get("status") == "running" and not at_work:
         record["status"] = "interrupted"
     record["_onboarding"] = bool(record.get("_onboarding"))
     inputs = []
@@ -6551,6 +6570,27 @@ def _load_import_job(job_id):
         inputs.append((pair[0], text))
     record["_inputs"] = inputs
     return record
+
+
+def _import_job(job_id, company_id, held=False):
+    """The account's import as it stands now, or None. While it runs in this process, and once it
+    is done, that is what memory says; else its record, because another process may have gone on
+    with it."""
+    job = IMPORT_JOBS.get(job_id)
+    if job is None or job.get("status") not in ("running", "done"):
+        job = _load_import_job(job_id, held) or job
+    return job if job and job.get("company_id") == company_id else None
+
+
+def _start_import(job, held, customer_id, files, **how):
+    """Work on an import in the background, with the lock of the job until it is over."""
+    IMPORT_JOBS[job["job_id"]] = job
+    _persist_import_job(job)
+
+    def work():
+        with held:
+            _run_import_job(job, customer_id, job["company_id"], files, **how)
+    threading.Thread(target=work, daemon=True).start()
 
 
 def _delete_import_job(job):
@@ -6686,32 +6726,24 @@ def brain_import_start():
         "_inputs": parsed,           # retained (encrypted on disk) for file-level retry
         "_onboarding": onboarding_step,
     }
-    IMPORT_JOBS[job_id] = job
-    _persist_import_job(job)
-    thread = threading.Thread(
-        target=_run_import_job,
-        args=(job, customer["id"], company_id, parsed),
-        kwargs={"onboarding_step": onboarding_step}, daemon=True)
-    thread.start()
+    _start_import(job, _import_job_lock(job_id), customer["id"], parsed,
+                  onboarding_step=onboarding_step)
     return jsonify({"job_id": job_id})
 
 
 @app.route("/api/company-brain/import/<job_id>")
 def brain_import_status(job_id):
     """Progress poll. Login + ownership gated (jobs are per-company).
-    The in-memory registry is authoritative; after a server restart the
-    persisted record is returned as "interrupted" so the operator sees what
-    completed and can retry the rest."""
+    Any web process may be asked. After a server restart the persisted record is
+    returned as "interrupted" so the operator sees what completed and can retry
+    the rest."""
     customer, company_id = _brain_company()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
-    job = IMPORT_JOBS.get(job_id)
-    if job is None or job.get("company_id") != company_id:
-        persisted = _load_import_job(job_id)
-        if persisted is None or persisted.get("company_id") != company_id:
-            # Same 404 for "never existed" and "not yours" — no existence oracle.
-            return jsonify({"error": "未知的导入任务。"}), 404
-        job = persisted
+    job = _import_job(job_id, company_id)
+    if job is None:
+        # Same 404 for "never existed" and "not yours" — no existence oracle.
+        return jsonify({"error": "未知的导入任务。"}), 404
     return jsonify(_public_import_job(job))
 
 
@@ -6727,37 +6759,39 @@ def brain_import_retry(job_id):
     customer, company_id = _brain_company()
     if not customer:
         return jsonify({"error": "请先登录。"}), 401
-    job = IMPORT_JOBS.get(job_id)
-    if job is None or job.get("company_id") != company_id:
-        job = _load_import_job(job_id)
-        if job is None or job.get("company_id") != company_id:
-            return jsonify({"error": "未知的导入任务。"}), 404
-    if job.get("status") == "running":
+    if _import_job(job_id, company_id) is None:
+        return jsonify({"error": "未知的导入任务。"}), 404
+    held = _import_job_lock(job_id, wait=2)
+    if held is None:
         return jsonify({"error": "导入仍在进行中，请稍候。"}), 409
-    files = job.get("files") or []
-    indices = [i for i, item in enumerate(files) if item.get("status") != "done"]
-    if not indices:
-        return jsonify({"error": "没有需要重试的文件。"}), 409
-    refused = _needs_key(company_id)
-    if refused:
-        return refused
-    inputs = job.get("_inputs")
-    if inputs is None or len(inputs) != len(files):
-        return jsonify({"error": "导入输入已不可用（可能已过期或加密密钥变更），"
-                                "请重新上传未完成的文件。"}), 409
-    for i in indices:
-        files[i]["status"] = "pending"
-        files[i].pop("error", None)
-    job["status"] = "running"
-    IMPORT_JOBS[job_id] = job
-    _persist_import_job(job)
-    thread = threading.Thread(
-        target=_run_import_job,
-        args=(job, job.get("customer_id") or customer["id"], company_id, inputs),
-        kwargs={"only_indices": indices, "onboarding_step": bool(job.get("_onboarding"))},
-        daemon=True)
-    thread.start()
-    return jsonify({"job_id": job_id, "retrying": len(indices)})
+    try:
+        job = _import_job(job_id, company_id, held=True)
+        if job is None:
+            return jsonify({"error": "未知的导入任务。"}), 404
+        if job.get("status") == "running":
+            return jsonify({"error": "导入仍在进行中，请稍候。"}), 409
+        files = job.get("files") or []
+        indices = [i for i, item in enumerate(files) if item.get("status") != "done"]
+        if not indices:
+            return jsonify({"error": "没有需要重试的文件。"}), 409
+        refused = _needs_key(company_id)
+        if refused:
+            return refused
+        inputs = job.get("_inputs")
+        if inputs is None or len(inputs) != len(files):
+            return jsonify({"error": "导入输入已不可用（可能已过期或加密密钥变更），"
+                                    "请重新上传未完成的文件。"}), 409
+        for i in indices:
+            files[i]["status"] = "pending"
+            files[i].pop("error", None)
+        job["status"] = "running"
+        _start_import(job, held, job.get("customer_id") or customer["id"], inputs,
+                      only_indices=indices, onboarding_step=bool(job.get("_onboarding")))
+        held = None                         # the import gives it back
+        return jsonify({"job_id": job_id, "retrying": len(indices)})
+    finally:
+        if held:
+            held.close()
 
 
 def _run_import_job(job, customer_id, company_id, files, **how):
@@ -6823,6 +6857,7 @@ def _import_files(job, customer_id, company_id, files, llm=None,
         if fj:
             fj["status"] = "working"
             fj.pop("error", None)
+            _persist_import_job(job)
         try:
             n = metrics_store.extract_metrics_to_db(text, company_id, run_id, llm=router,
                                                     require_result=bool(getattr(router, "fusion_enabled", False)))
@@ -6858,11 +6893,9 @@ def _import_files(job, customer_id, company_id, files, llm=None,
     all_done = all(item.get("status") == "done" for item in job.get("files") or [])
     if job["status"] == "running":
         job["status"] = "done" if final_status == RUN_SUCCEEDED and all_done else "error"
-    if job["status"] == "done":
-        # Nothing left to recover; don't keep a copy of the parsed inputs.
-        _delete_import_job(job)
-    else:
-        _persist_import_job(job)
+    # Once all is done there is nothing to recover: the record stays, so that every web process can
+    # say so, but without the parsed inputs.
+    _persist_import_job({**job, "_inputs": []} if job["status"] == "done" else job)
 
 
 # ---------------------------------------------------------------------------
