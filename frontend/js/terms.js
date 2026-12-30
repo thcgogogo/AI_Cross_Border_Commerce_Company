@@ -43,7 +43,7 @@ function draw(terms) {
     ? `你同意过 ${esc(terms.accepted)} 版。请看过新的版本，再决定要不要继续使用。` : "条款写明了谁在运行这个站点、数据怎样处理、各自负责什么。"}同意之前，不能上传文件或开始新的工作；查看内容、下载数据和删除账户不受影响，已开启的定时报告照常发送。</p>
     <form>${boxHTML("termsTick", terms.version)}
       <div class="usage-acts"><button type="submit" class="run-btn">同意并继续</button>
-        <span class="muted">不同意的话，可以在<a href="/settings" data-nav>设置</a>里下载数据或删除账户，也可以<a href="#messages">给站点所有者留言</a>。</span></div>
+        <span class="muted">不同意的话，可以在<a href="/settings?part=data" data-nav>设置</a>里下载数据或删除账户，也可以<a href="#messages">给站点所有者留言</a>。</span></div>
       <p class="form-error" role="alert" hidden></p></form></div>`;
   bar.querySelector("form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -84,7 +84,7 @@ window.addEventListener("refused", (e) => {
 export async function mountTerms(el) {
   const show = (terms) => {
     if (!el.isConnected) return;
-    el.innerHTML = terms && terms.version ? `<section class="card"><h3 class="acq-h">使用条款</h3>
+    el.innerHTML = terms && terms.version ? `<section class="card"><h2 class="acq-h">使用条款</h2>
       <p class="muted">${terms.accepted ? `你在 ${esc(day(terms.at))} 同意了 ${esc(terms.accepted)} 版。` : "你还没有同意使用条款。"}${
   terms.needed && terms.accepted ? "现在有了新版本，请在页面上方看过再决定。" : ""}</p>
       <div class="usage-acts"><a class="ghost-btn" href="/help/terms" target="_blank" rel="noopener">查看使用条款</a></div></section>` : "";

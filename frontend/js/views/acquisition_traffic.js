@@ -4,8 +4,8 @@
 // Python compares each product with its own four weeks before and words the reason
 // (GET /api/acquisition/traffic); this only lays it out. acquisition.js owns the listeners.
 // ===========================================================================
-import { esc } from "../components.js";
-import { answers, day, money } from "./acquisition_ads.js";
+import { act, esc, factsHTML, rowHTML } from "../components.js";
+import { answered, costBadge, day, money, said } from "./acquisition_ads.js";
 
 const range = (p) => `${day(p.from)} 到 ${day(p.to)}`;
 const num = (n) => (n == null ? "—" : Number(n).toLocaleString("zh-CN"));
@@ -15,7 +15,7 @@ const pct = (n) => (n == null ? "—" : `${n}%`);
 // report still missing: it fills in the dates and opens the file picker.
 function uploadHTML(t, products) {
   const first = t.wanted[0] || t.now;
-  const buttons = t.wanted.map((p) => `<button type="button" class="${t.now ? "ghost-btn" : "run-btn"}"
+  const buttons = t.wanted.map((p) => `<button type="button" class="ghost-btn"
       data-act="traffic-pick" data-from="${esc(p.from)}" data-to="${esc(p.to)}">上传 ${esc(range(p))} 的报告</button>`).join("");
   return `<div class="acq-tools">${buttons || `<span class="muted">报告已经是最新的。</span>`}
       <input type="file" accept=".xlsx,.csv" class="acq-traffic-file" multiple hidden></div>
@@ -34,10 +34,10 @@ function uploadHTML(t, products) {
         <label class="acq-inline">商品 <select class="field-input" id="acqAsin"><option value="">按文件里写的</option>
           ${products.map((p) => `<option value="${esc(p.product_id)}">${esc(p.name || p.product_id)}</option>`).join("")}</select></label>
         <button type="button" class="ghost-btn" data-act="traffic-pick">选择文件</button></div>
-      ${t.reports.length ? `<ul class="acq-handled">${t.reports.map((r) => `<li><span>${esc(r.label)}</span>
-        <span>${esc(range(r))}<span class="muted"> · ${esc(r.product_id || `${r.rows} 个商品`)}</span></span>
-        <button type="button" class="link-btn acq-del" data-act="traffic-delete" data-kind="${esc(r.kind)}"
-          data-from="${esc(r.from)}" data-to="${esc(r.to)}" data-product="${esc(r.product_id)}">删除</button></li>`).join("")}</ul>` : ""}
+      ${t.reports.length ? `<div class="rows two">${t.reports.map((r) => `<div><span><b>${esc(r.label)}</b>
+        <small>${esc(range(r))} · ${esc(r.product_id || `${r.rows} 个商品`)}</small></span>
+        <button type="button" class="link-btn" data-act="traffic-delete" data-kind="${esc(r.kind)}"
+          data-from="${esc(r.from)}" data-to="${esc(r.to)}" data-product="${esc(r.product_id)}">删除</button></div>`).join("")}</div>` : ""}
     </details>`;
 }
 
@@ -53,33 +53,22 @@ function searchesHTML(rows) {
 
 function productRow(p) {
   const was = p.was || {};
-  const act = !p.fix ? "" : p.answer
-    ? `<span class="muted">${esc(p.answer.label)}</span>
-       <button type="button" class="link-btn" data-act="undo" data-id="${esc(p.answer.id)}">撤销</button>` : answers(p);
-  const figures = [
-    `访客 ${change(was.sessions, p.now.sessions, num)}`,
-    `转化率 ${change(was.conversion, p.now.conversion, pct)}`,
-    p.now.buy_button == null ? "" : `购买按钮 ${pct(p.now.buy_button)}`,
-  ].filter(Boolean).join(" · ");
-  return `<tr><td><span class="pill ${p.fix ? "pill-error" : "pill-idle"}">${esc(p.label)}</span> <b>${esc(p.title)}</b>
-        ${p.costs_stale ? `<span class="td-badge td-badge-stale">成本 ${esc(p.costs_age_days)} 天没更新</span>` : ""}
-        <div class="muted acq-id">ASIN ${esc(p.product_id)} · ${esc(figures)}</div>
-        <div class="acq-reason">${esc(p.why)}</div>
-        ${p.how ? `<div class="acq-how">${esc(p.how)}${p.rewrite && !p.answer
-          ? ` <a href="/studio?product=${esc(encodeURIComponent(p.product_id))}" data-nav>写新文案</a>` : ""}</div>` : ""}${searchesHTML(p.searches)}</td>
-      <td class="num">${esc(change(was.units, p.now.units, num))}</td>
-      <td class="num acq-wide">${p.fix ? esc(money(p.stake, p.currency)) : "—"}</td>
-      <td class="acq-row-acts">${act}</td></tr>`;
+  const figures = [["销量", esc(change(was.units, p.now.units, num))], ["访客", esc(change(was.sessions, p.now.sessions, num))],
+    ["转化率", esc(change(was.conversion, p.now.conversion, pct))]];
+  if (p.now.buy_button != null) figures.push(["购买按钮", esc(pct(p.now.buy_button))]);
+  return rowHTML({ act: act(p.label, p.fix && !p.answer ? "bad" : "off"), name: p.title, mark: costBadge(p) + answered(p), why: p.why,
+    value: p.fix ? money(p.stake, p.currency) : `${change(was.units, p.now.units, num)} 件`, unit: p.fix ? "少赚约" : "销量",
+    more: `${p.how ? `<p>${esc(p.how)}${p.rewrite && !p.answer
+      ? ` <a href="/studio?product=${esc(encodeURIComponent(p.product_id))}" data-nav>写新文案</a>` : ""}</p>` : ""}
+      ${factsHTML(figures)}<p class="muted">ASIN ${esc(p.product_id)}</p>${searchesHTML(p.searches)}${p.fix ? said(p) : ""}` });
 }
 
-const tableHTML = (rows) => `<div class="acq-scroll"><table class="acq-table">
-    <thead><tr><th>商品</th><th class="num">销量</th><th class="num acq-wide">少赚约</th><th></th></tr></thead>
-    <tbody>${rows.map(productRow).join("")}</tbody></table></div>`;
+const tableHTML = (rows) => `<div class="rows">${rows.map(productRow).join("")}</div>`;
 
 const named = (list) => list.map((p) => (p.title && p.title !== p.product_id ? `${p.title}（${p.product_id}）` : p.product_id));
 
 export function trafficHTML(t, products) {
-  const head = `<h2 class="acq-h">流失诊断</h2>
+  const head = `<h2>流失诊断</h2>
     <p class="muted">把每个商品最近四周和再之前四周比，找出卖得少的原因，以及最该先改的一件事。</p>
     ${uploadHTML(t, products)}`;
   if (!t.now) return `<section class="card">${head}</section>`;

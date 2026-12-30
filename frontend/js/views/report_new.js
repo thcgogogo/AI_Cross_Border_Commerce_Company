@@ -1,13 +1,13 @@
 // ===========================================================================
-// report_new.js — 生成报告 (plan §3.3). Zero-prompt surface: report-type cards
-// composed from /api/meta's goal templates + a 自定义分析 card (its 补充说明
+// report_new.js — 生成报告. Zero-prompt surface: the report types
+// composed from /api/meta's goal templates + 自定义分析 (its 补充说明
 // textarea IS the goal), industry from the company profile, drag-drop files,
-// one big 开始生成 button, then the live customer-filtered feed. On completion
-// it lands on the branded report view at /reports/<run_id>.
+// one 开始生成 button, then the live customer-filtered feed. On completion
+// it lands on the report view at /reports/<run_id>.
 // ===========================================================================
 import * as api from "../api.js";
 import { state, loadAgents, loadIndustries } from "../state.js";
-import { esc, fmtBytes, pageHead, statusPillHTML, renderMarkdown } from "../components.js";
+import { esc, fmtBytes, statusPillHTML, renderMarkdown } from "../components.js";
 import { tellOwnerHTML } from "../errors.js";
 import { startRunFeed } from "../run_feed.js";
 import { askForKey } from "./model_keys.js";
@@ -32,44 +32,30 @@ export function mount(el, ctx) {
   // feed would show raw agent ids ("report_writer") instead of 报告撰写人.
   loadAgents();
 
-  el.innerHTML = `<div class="page page-narrow">
-    ${pageHead("生成报告", "选择报告类型、拖入数据文件，点一个按钮 — 不用写任何提示词。")}
-    <div id="rnKey"></div>
-    <div id="rnForm">
-      <div class="card">
-        <h3 class="card-title">报告类型</h3>
-        <div class="rn-type-grid" id="rnTypes"></div>
-        <div id="rnCustomWrap" hidden>
-          <label class="field-label" for="rnCustom">补充说明 <span class="field-optional">（可选）</span></label>
-          <textarea id="rnCustom" class="field-input" rows="3"
-            placeholder="想分析什么？例如：对比各渠道的退货率变化，并给出改进建议。"></textarea>
-        </div>
-        <label class="field-label" for="rnIndustry">所属行业</label>
-        <select id="rnIndustry" class="ob-select"></select>
-        <h3 class="card-title" style="margin-top:18px;">数据文件</h3>
-        <div class="drop-zone" id="rnDrop" tabindex="0">
-          <div class="dz-icon" aria-hidden="true"></div>
-          <div class="dz-title">拖拽文件到这里，或点击选择</div>
-          <div class="dz-sub">Excel（.xlsx）或 CSV 都可以，单文件 ≤ 25MB</div>
-          <input id="rnFile" type="file" multiple accept=".csv,.xlsx,.xls" hidden>
-        </div>
-        <ul class="file-list" id="rnFiles"></ul>
-        <p class="form-error" id="rnErr" hidden></p>
-        <button type="button" class="run-btn" id="rnStart">开始生成</button>
+  ctx.head({ title: "选好类型，放入数据，就得到一份报告。", say: "不用写任何提示词，每个数字都可溯源。" });
+  el.innerHTML = `<div id="rnKey"></div>
+    <div id="rnForm" class="sec fin-form">
+      <div class="choices" id="rnTypes" role="group" aria-label="报告类型"></div>
+      <label class="field" id="rnCustomWrap" hidden><span class="field-label">补充说明（可选）</span>
+        <textarea id="rnCustom" class="field-input" rows="3"
+          placeholder="想分析什么？例如：对比各渠道的退货率变化，并给出改进建议。"></textarea></label>
+      <div class="drop-zone" id="rnDrop" tabindex="0" role="button">
+        <div class="dz-title">拖拽文件到这里，或点击选择</div>
+        <div class="dz-sub">Excel（.xlsx）或 CSV 都可以，单文件 ≤ 25MB</div>
+        <input id="rnFile" type="file" multiple accept=".csv,.xlsx,.xls" hidden>
       </div>
+      <ul class="file-list" id="rnFiles"></ul>
+      <label class="field fin-one"><span class="field-label">所属行业</span><select id="rnIndustry" class="ob-select"></select></label>
+      <p class="form-error" id="rnErr" role="alert" hidden></p>
+      <div class="acts"><button type="button" class="go" id="rnStart">开始生成</button></div>
     </div>
-    <div id="rnLive" hidden>
-      <div class="card">
-        <div class="rn-live-head">
-          <h3 class="card-title" style="margin:0;">AI 团队正在为你工作</h3>
-          <span id="rnPill">${statusPillHTML("starting")}</span>
-        </div>
-        <p class="muted" style="margin:6px 0 0;">全程直播每位专家的进展，完成后自动打开报告。</p>
-        <ul class="feed run-feed" id="rnFeed"></ul>
-      </div>
+    <div id="rnLive" class="sec" hidden>
+      <h2>AI 团队正在为你工作</h2>
+      <p>全程直播每位专家的进展，完成后自动打开报告。</p>
+      <p id="rnPill">${statusPillHTML("starting")}</p>
+      <ul class="feed run-feed" id="rnFeed" aria-live="polite"></ul>
       <div id="rnResult"></div>
-    </div>
-  </div>`;
+    </div>`;
 
   const $ = (id) => el.querySelector("#" + id);
 
@@ -82,10 +68,7 @@ export function mount(el, ctx) {
 
   function renderTypes() {
     $("rnTypes").innerHTML = TYPE_CARDS.map((c) => `
-      <button type="button" class="rn-type ${typeCode === c.code ? "on" : ""}" data-code="${esc(c.code)}">
-        <span class="rn-type-name">${esc(c.label)}</span>
-        <span class="rn-type-sub">${esc(c.sub)}</span>
-      </button>`).join("");
+      <button type="button" class="rn-type" data-code="${esc(c.code)}" aria-pressed="${typeCode === c.code}"><span><b>${esc(c.label)}</b><small>${esc(c.sub)}</small></span></button>`).join("");
     $("rnCustomWrap").hidden = typeCode !== "custom";
   }
   renderTypes();
@@ -201,10 +184,7 @@ export function mount(el, ctx) {
         // No run row (company brain was unavailable) — show the result inline.
         const box = $("rnResult");
         if (box) {
-          box.innerHTML = `<div class="card">
-            <h3 class="card-title">报告已生成</h3>
-            <div class="report-body">${renderMarkdown(snap.final_report || "")}</div>
-          </div>`;
+          box.innerHTML = `<h2>报告已生成</h2><div class="prose">${renderMarkdown(snap.final_report || "")}</div>`;
         }
       },
       onError(msg) {

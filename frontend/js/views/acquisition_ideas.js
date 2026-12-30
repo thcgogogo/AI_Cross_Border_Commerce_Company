@@ -9,10 +9,10 @@
 // One list per category; the category picked above decides which one is shown.
 // ===========================================================================
 import * as api from "../api.js";
-import { esc, skeletonCard } from "../components.js";
+import { esc, rowHTML, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { errorHTML, money } from "./acquisition_ads.js";
-import { trendCells, trendHead } from "./acquisition_discover.js";
+import { trendAct, trendFacts } from "./acquisition_discover.js";
 
 const POLL_MS = 2000;
 const TYPED = "#ideasText, #ideasWeeks, #ideasBranded";       // stays when the card is drawn again
@@ -27,7 +27,7 @@ function bringHTML(category, list) {
         <li><a href="${esc(category.url)}" target="_blank" rel="noopener">打开 Google Trends</a>。类目、美国、过去 12 个月和「Google 购物」应该已经选好，不对的话请改过来。</li>
         <li>在「热度上升的搜索」上面点下载 CSV 文件，选「热度上升的查询」。</li>
         <li>回到这里上传，不要改文件名。也可以把列表复制下来，粘贴到下面。</li></ol>
-      <div class="acq-tools"><button type="button" class="${list ? "ghost-btn" : "run-btn"}" data-do="file">上传列表</button>
+      <div class="acq-tools"><button type="button" class="ghost-btn" data-do="file">上传列表</button>
         <input type="file" accept=".csv,.xlsx" data-send="list" hidden></div>
       <div class="field"><label class="field-label" for="ideasText">粘贴列表</label>
         <textarea class="field-input" id="ideasText" rows="4"></textarea>
@@ -45,7 +45,7 @@ function stateHTML(list) {
   const open = list.words.filter((w) => !w.kind).length;
   return `<div class="acq-block">${failed}<p>${open === list.words.length ? `共 ${esc(open)} 个词，还没有分类。`
     : `还有 ${esc(open)} 个词没有分类。`}${esc(left)}</p>
-      <div class="acq-tools"><button type="button" class="run-btn" data-do="sort">分类</button></div>
+      <div class="acq-tools"><button type="button" class="ghost-btn" data-do="sort">分类</button></div>
       <p class="muted acq-id">会调用一次你自己配置的模型，把词分成商品、品牌或 IP、不是商品。也可以在「分类结果」里自己选。<a href="/model-keys" data-nav>模型密钥</a></p></div>`;
 }
 
@@ -72,29 +72,24 @@ function lookUpHTML(list) {
         esc(l.words.join("、"))}</a></li>`).join("")}</ul>`;
 }
 
-function wordRow(w) {
+function wordRow(w, open) {
   const t = w.trend;
-  const why = t && (!t.forecast || t.answer === "no") ? `<div class="muted acq-id">${esc(t.reason)}${
-    t.short === "small" ? ` <a href="${esc(w.url)}" target="_blank" rel="noopener">单独查这个词</a>` : ""}</div>` : "";
-  return `<tr data-word="${esc(w.word)}"><td>${esc(w.word)}${why}</td><td class="num">${esc(grown(w))}</td>
-      ${t ? trendCells(t) : ""}
-      <td class="acq-row-acts">${w.added ? `<span class="muted">已在候选清单</span>`
-    : `<button type="button" class="link-btn" data-do="add">加入候选清单</button>
-        <button type="button" class="link-btn acq-del" data-do="hide">不要</button>`}</td></tr>`;
+  const unsure = t && (!t.forecast || t.answer === "no");
+  return rowHTML({ act: t ? trendAct(t) : "", name: w.word, why: unsure ? t.reason : "", value: grown(w), unit: "列表里的涨幅", open,
+    attrs: ` data-word="${esc(w.word)}"`, more: `${t ? trendFacts(t) : ""}
+      ${unsure && t.short === "small" ? `<p><a href="${esc(w.url)}" target="_blank" rel="noopener">单独查这个词</a></p>` : ""}
+      ${w.added ? `<p class="muted">已在候选清单</p>` : `<div class="acq-answers"><button type="button" class="link-btn" data-do="add">加入候选清单</button>
+        <button type="button" class="link-btn" data-do="hide">不要</button></div>`}` });
 }
 
-function tableHTML(rows) {
-  const judged = rows.filter((w) => w.trend).map((w) => w.trend);
-  return `<div class="acq-scroll"><table class="acq-table"><thead><tr><th>搜索词</th><th class="num">列表里<br>的涨幅</th>
-      ${judged.length ? trendHead(judged) : ""}<th></th></tr></thead><tbody>${rows.map(wordRow).join("")}</tbody></table></div>`;
-}
+const tableHTML = (rows, open = false) => `<div class="rows${rows.some((w) => w.trend) ? "" : " two"}">${rows.map((w) => wordRow(w, open)).join("")}</div>`;
 
 function groupsHTML(list, labels) {
   const found = (key) => words(list, key);
   const folded = (key) => (found(key).length ? `<details class="acq-more" data-keep="${key}"><summary>${esc(labels[key])}（${
     found(key).length}）</summary>${tableHTML(found(key))}</details>` : "");
   const judged = ["worth", "burst", "rest"].some((key) => found(key).length);
-  return `${judged ? `<h3 class="acq-sub">${esc(labels.worth)}</h3>${found("worth").length ? tableHTML(found("worth"))
+  return `${judged ? `<h3 class="acq-sub">${esc(labels.worth)}</h3>${found("worth").length ? tableHTML(found("worth"), true)
     : `<p class="muted">查过走势的词里，还没有值得查的。</p>`}` : ""}
       ${found("burst").length ? `<h3 class="acq-sub">${esc(labels.burst)}</h3>
         <p class="muted">最近才突然涨起来，可能只是一阵热度。</p>${tableHTML(found("burst"))}` : ""}
@@ -164,7 +159,7 @@ export function ideasCard({ onAdded }) {
     const typed = [...el.querySelectorAll(TYPED)].map((field) => [field.id, field.value]);
     const list = shown();
     const have = new Map(page.lists.map((l) => [l.category, l.words.length]));
-    el.innerHTML = `<section class="card"><h2 class="acq-h">找点子</h2>
+    el.innerHTML = `<section class="card"><h2>找点子</h2>
       <p class="muted">从美国人在 Google 购物上越搜越多的词里找商品，再看它们是真的在涨，还是一阵风。</p>
       <div class="field"><label class="field-label" for="ideasCategory">类目</label>
         <select class="field-input" id="ideasCategory">${page.categories.map((c) => `<option value="${esc(c.id)}"${

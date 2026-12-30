@@ -6691,36 +6691,41 @@ def _feedback_link():
 
 def _public_page(title, body_html, active=None, extra_nav="", status=200, lang="zh-CN"):
     """A standalone server-rendered page (help docs, changelog, an unknown address) in the look
-    of the app (style.css, .doc), with the shared top nav."""
+    of the app (ui.css, style.css .doc): one column of text, the line under its title and the
+    planet below it (js/planet.js), with the shared top nav."""
     nav_links = "".join(
         '<a href="/help/%s"%s>%s</a>'
         % (d["slug"], ' class="active" aria-current="page"' if d["slug"] == active else "",
            _h(d["title"]))
         for d in helpdocs.list_help_docs())
     nav = ('<header class="doc-top"><a class="brand" href="/">' + _BRAND_MARK
-           + "<span>" + _h(config.product_name()) + "</span></a>"
-           '<a class="ghost-btn" href="/">← 返回控制台</a></header>'
+           + '<b class="brand-name">' + _h(config.product_name()) + "</b></a>"
+           '<a class="quiet s" href="/">返回控制台</a></header>'
            '<nav class="doc-nav" aria-label="帮助">' + nav_links
            + '<a href="/changelog"%s>更新日志</a>'
              % (' class="active" aria-current="page"' if active == "changelog" else "")
            + extra_nav
            + _feedback_link() + "</nav>")
+    # The line lies under the title, on the lower edge of an empty band.
+    body = body_html.replace("</h1>", '</h1><div class="stage flat" data-stage></div>', 1)
     return Response(
         f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<meta name="theme-color" content="#05070d">'
+        '<meta name="theme-color" content="#04060d">'
         "<title>" + _h(title) + " · " + _h(config.product_name()) + "</title>"
         '<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">'
+        '<link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/ui.css">'
         '<link rel="stylesheet" href="/style.css"></head><body class="doc">'
-        + nav + '<main class="report-body">' + body_html + "</main></body></html>",
+        '<canvas id="globe" aria-hidden="true"></canvas><div id="labels" hidden></div>'
+        + nav + '<main id="view"><article class="prose cover%s" data-camera="soon">' % (" short" if status != 200 else "")
+        + body + '</article></main><script type="module" src="/js/planet.js"></script></body></html>',
         status=status, mimetype="text/html; charset=utf-8")
 
 
 # The mark of the app: a curve and the line that touches it (as in frontend/index.html).
 _BRAND_MARK = (
-    '<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 26 26" fill="none" '
-    'stroke-width="2.2" stroke-linecap="round"><path d="M3 24A15 15 0 0 1 25 12.5" '
-    'stroke="#edf3ff"/><path d="M1 13.4 24 3" stroke="#a9caff"/></svg></span>')
+    '<span class="brand-mark" aria-hidden="true"><svg class="mark" viewBox="0 0 40 40">'
+    '<path d="M5.6 39A29 29 0 0 1 38 9.3"/><line x1="2.6" y1="19" x2="35.5" y2="3.7"/></svg></span>')
 
 
 @app.errorhandler(404)
@@ -6755,7 +6760,8 @@ def terms_page():
     note = "" if terms.in_force() else (
         "> **这份条款还没有生效，现在不用同意。** 方括号里的内容要由站点所有者填写。\n\n"
         if config.terms_of_use() else "> 这个站点不要求同意使用条款，下面的文字仅供参考。\n\n")
-    return _public_page("使用条款", helpdocs.render_markdown(note + terms.text(terms.CHINESE)))
+    head, _, text = terms.text(terms.CHINESE).partition("\n")          # the note stands under the title
+    return _public_page("使用条款", helpdocs.render_markdown(f"{head}\n\n{note}{text}"))
 
 
 @app.route("/help/terms/en")

@@ -9,7 +9,7 @@
 // that does not work gets the same answer whatever the reason.
 // ===========================================================================
 import * as api from "../api.js";
-import { esc, skeletonCard } from "../components.js";
+import { esc, skeleton } from "../components.js";
 import { needsHttps, NEEDS_HTTPS, renderErrorState } from "../errors.js";
 import { loadChangelogState, loadMeta, setAccount, state } from "../state.js";
 import { NOT_TICKED, termsBox, ticked } from "../terms.js";
@@ -31,8 +31,8 @@ const usageNotice = () => (state.meta && state.meta.usage && state.meta.usage.no
 function formHTML(kind, email, notice) {
   const other = state.account && state.account.email !== email
     ? `<p class="muted">这个浏览器现在登录的是 ${esc(state.account.email)}。继续的话，会退出那个账户。</p>` : "";
-  return `<form class="card" data-join>
-      <p>${TEXT[kind].lead}</p>${other}
+  return `<form class="join-form" data-join>
+      ${other}
       ${field("joinEmail", "邮箱", `type="email" value="${esc(email)}" autocomplete="username" readonly`)}
       ${kind === "invite" ? field("joinName", "姓名", `type="text" autocomplete="name" placeholder="王老板" required`)
     + field("joinCompany", `公司 <span class="field-optional">（选填）</span>`, `type="text" autocomplete="organization" placeholder="星河跨境贸易"`) : ""}
@@ -44,18 +44,22 @@ function formHTML(kind, email, notice) {
       <button type="submit" class="run-btn">${TEXT[kind].send}</button></form>`;
 }
 
-const message = (title, text, button = "") => `<section class="card"><h2 class="acq-h">${title}</h2>
-      <p>${esc(text)}</p>${button}</section>`;
-
 export async function mount(el, { params: { kind, token }, navigate }) {
   closeLoginModal();                    // it may be open when the link was pasted into this window
-  el.innerHTML = `<div class="page page-narrow join"><h1 class="page-h">${TEXT[kind].title}</h1>
-    <div data-part="link">${skeletonCard()}</div></div>`;
-  const box = el.querySelector("[data-part]");
+  el.innerHTML = `<div class="page join" data-camera="soon"><h1 data-part="title">${TEXT[kind].title}</h1>
+    <p class="say" data-part="lead">${TEXT[kind].lead}</p><div class="stage flat" data-stage></div>
+    <div class="cover" data-part="link">${skeleton()}</div></div>`;
+  const box = el.querySelector('[data-part="link"]');
+  // How it ended: the title of the page says it.
+  const tell = (title, text, button = "") => {
+    el.querySelector('[data-part="title"]').textContent = title;
+    el.querySelector('[data-part="lead"]').textContent = text;
+    box.innerHTML = button ? `<div class="acts">${button}</div>` : "";
+  };
 
   const gone = (e) => {
     const again = kind === "reset" && passwordByEmail();     // the seller can get another one alone
-    box.innerHTML = message("链接不能用了", again
+    tell("链接不能用了", again
       ? "这个链接可能已经用过，或者过期了。可以马上再要一封邮件。" : e.message,
     `${again ? `<button type="button" class="run-btn" data-again>再发一封邮件</button> ` : ""
     }<a class="ghost-btn" href="/" data-nav>回到首页</a>`);
@@ -92,7 +96,7 @@ export async function mount(el, { params: { kind, token }, navigate }) {
         try { await api.logout(); } catch (e) { /* the server ended it already */ }
         setAccount(null);
       }
-      box.innerHTML = message("新密码已保存", "请用新密码登录。",
+      tell("新密码已保存", "请用新密码登录。",
         `<button type="button" class="run-btn" data-sign-in>登录</button>`);
       box.querySelector("[data-sign-in]").addEventListener("click", openLoginModal);
     } catch (e) {
@@ -106,7 +110,7 @@ export async function mount(el, { params: { kind, token }, navigate }) {
 
   async function load() {
     if (needsHttps()) {             // the account would be made, and nobody signed in to it
-      box.innerHTML = message("请换一个网址打开", `${NEEDS_HTTPS}这个链接还没有用掉。`);
+      tell("请换一个网址打开", `${NEEDS_HTTPS}这个链接还没有用掉。`);
       return;
     }
     let email;

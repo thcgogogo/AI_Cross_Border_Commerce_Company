@@ -31,21 +31,19 @@ export const needsHttps = () => !!(state.meta && state.meta.https_only) && locat
 
 // ---- HTML blocks (pure builders; renderErrorState wires the buttons) --------
 export function networkRetryHTML(retryId = "errRetry") {
-  return `<div class="empty err-state" style="border:none;padding:26px 10px;">
-      <div class="empty-icon" aria-hidden="true"></div>
+  return `<div class="empty err-state">
       <div class="empty-title">网络似乎断开了</div>
       <p class="empty-lead">数据暂时取不回来，可能是网络波动。检查一下网络，再试一次。</p>
-      <button type="button" class="run-btn" id="${esc(retryId)}" style="max-width:240px;">重试</button>
+      <button type="button" class="run-btn" id="${esc(retryId)}">重试</button>
     </div>`;
 }
 
 export function loginRequiredHTML() {
   if (needsHttps()) {
-    return `<div class="empty err-state" style="border:none;padding:26px 10px;">
+    return `<div class="empty err-state">
       <div class="empty-title">这个网址登录不了</div><p class="empty-lead">${NEEDS_HTTPS}</p></div>`;
   }
-  return `<div class="empty err-state" style="border:none;padding:26px 10px;">
-      <div class="empty-icon" aria-hidden="true"></div>
+  return `<div class="empty err-state">
       <div class="empty-title">登录已过期</div>
       <p class="empty-lead">为了保护你的经营数据，长时间未操作需要重新登录。</p>
     </div>`;
@@ -64,11 +62,10 @@ export const runsSite = () => !!(state.usage && state.usage.runs_site);
 export const ownerOr = (owner, seller, code) => (runsSite() ? owner : `${seller}${tellOwnerHTML(code)}`);
 
 export function errorRetryHTML(message, retryId = "errRetry", code = "") {
-  return `<div class="empty err-state" style="border:none;padding:26px 10px;">
-      <div class="empty-icon" aria-hidden="true"></div>
+  return `<div class="empty err-state">
       <div class="empty-title">暂时无法加载</div>
       <p class="empty-lead">${esc(message || "出了点小问题，稍等片刻再试一次。")}</p>
-      <button type="button" class="run-btn" id="${esc(retryId)}" style="max-width:240px;">重试</button>
+      <button type="button" class="run-btn" id="${esc(retryId)}">重试</button>
       ${code ? tellOwnerHTML(code) : ""}
     </div>`;
 }

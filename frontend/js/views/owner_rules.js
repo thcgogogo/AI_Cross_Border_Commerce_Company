@@ -1,5 +1,5 @@
 // ===========================================================================
-// owner_rules.js — two cards of the owner page:
+// owner_rules.js — two parts of the owner page:
 //
 //   Storage        how much room every account takes, and another limit for one of them (storage.py)
 //   Terms of use   whether sellers are asked to accept them, what is missing in the text, and who
@@ -46,7 +46,8 @@ function storageHTML(rooms, open) {
     <p class="form-error" role="alert" hidden></p>
     ${table([
     ["Account", (r) => esc(r.email)],
-    ["Used", (r) => `${nowrap(size(r.used))}<div class="muted acq-id">${esc(parts(r))}</div>`],
+    ["Used", (r) => `${nowrap(size(r.used))}`, false, true],
+    ["What takes the room", (r) => esc(parts(r)) || "—"],
     ["Limit", (r) => (r.limit ? `${nowrap(size(r.limit))}${r.own ? `<div class="muted acq-id">only this account</div>` : ""}` : `<span class="muted">none</span>`)],
     ["", (r) => STATES[r.state] || ""],
     ["", (r) => (r.limit ? `<button type="button" class="link-btn" data-do="edit" data-id="${esc(r.id)}" aria-expanded="${r.id === open}">Change limit</button>` : ""), true],

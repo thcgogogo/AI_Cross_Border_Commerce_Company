@@ -185,8 +185,11 @@ def leave(seller):
 
 
 def site_files(seller):
-    """What a browser loads before it shows a page: the style and every script, by their imports."""
-    found, todo = ["/", "/style.css"], ["/js/main.js"]
+    """What a browser loads before it shows a page: the styles, the planet and every script, by their imports.
+    Not the pieces of the Chinese font: which of them a page needs depends on its words."""
+    found = ["/", "/fonts.css", "/ui.css", "/style.css", "/assets/fonts/sora.woff2", "/planet/data.js", "/planet/three.min.js",
+             "/planet/globe.js"]
+    todo = ["/js/main.js"]
     while todo:
         path = todo.pop()
         found.append(path)

@@ -61,8 +61,8 @@ function messageHTML(c, rules) {
       ${m.chinese ? `<details class="acq-more"><summary>中文意思</summary><p class="acq-quote">${esc(m.chinese)}</p>
         <p class="muted acq-id">这是模型自己的翻译，只供参考。</p></details>` : ""}</div>
     <div class="acq-tools">
-      ${m.text ? "" : `<button type="button" class="run-btn" data-do="write">写消息</button>${act("own", "自己写")}`}
-      <button type="button" class="run-btn" data-do="copy" ${m.text ? "" : "hidden"}>复制</button>
+      ${m.text ? "" : `<button type="button" class="ghost-btn" data-do="write">写消息</button>${act("own", "自己写")}`}
+      <button type="button" class="ghost-btn" data-do="copy" ${m.text ? "" : "hidden"}>复制</button>
       <button type="button" class="ghost-btn" data-do="sent">已发送</button>
       <button type="button" class="ghost-btn" data-do="save" ${m.text ? "" : "hidden"}>保存修改并检查</button>
       ${m.text ? act("write", "重新写") : ""}
@@ -179,7 +179,7 @@ const formsHTML = (data) => `<details class="acq-more" data-form="facts"><summar
         <label class="acq-inline">佣金 <input class="field-input acq-short" name="commission_pct" inputmode="decimal" autocomplete="off"> %</label>
         <label class="acq-inline"><input type="checkbox" name="sample" checked> 送免费样品</label></div>
       <p class="acq-id" data-limit></p>
-      <div class="acq-tools"><button type="submit" class="run-btn">加入名单</button></div></form>
+      <div class="acq-tools"><button type="submit" class="ghost-btn">加入名单</button></div></form>
       <div class="acq-msg" role="status"></div></details>
   <p class="muted acq-id">「写消息」会把商品资料、佣金、达人用户名和你的备注发给你自己配置的模型，费用由模型服务商直接向你收取。<a href="/model-keys" data-nav>模型密钥</a><br>
     这里不会替你发送，请复制到 TikTok 里发，再回来点「已发送」。</p>`;
@@ -196,7 +196,7 @@ function limitHTML(p) {
 // `onSamples` runs after a change to the samples, which 达人利润榜 counts too.
 export function outreachCard({ onSamples }) {
   const el = Object.assign(document.createElement("section"), { className: "card acq-outreach" });
-  el.innerHTML = `<h2 class="acq-h">邀请与样品跟进</h2>
+  el.innerHTML = `<h2>邀请与样品跟进</h2>
     <p class="muted">今天该联系谁、消息怎么写，还有哪些样品一直没有视频。</p>
     <div class="acq-msg" role="alert" data-top></div><div data-lists></div><div data-forms></div>`;
   const lists = el.querySelector("[data-lists]");

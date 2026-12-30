@@ -270,6 +270,7 @@ def home(company_id):
             "question_chars": rules["rules"]["question_chars"], "pages": rules["pages"],
             "names": {**{label: href for href, label, _what in rules["pages"]}, **rules["names"]},
             "outside": model_keys.pages(),
+            "files": rules["start"]["file"]["files"],       # what can be dropped in: also after the first steps
             "questions": [{"topic": key, "ask": t["ask"], "group": t["group"]}
                           for key, t in rules["topics"].items()]}
 

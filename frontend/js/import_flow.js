@@ -43,9 +43,8 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
 
   function paint() {
     root.innerHTML = `
-      <p class="muted" style="margin:4px 0 0;">${esc(lead || "")}</p>
-      <div class="drop-zone" id="impDrop" tabindex="0" style="margin-top:12px;">
-        <div class="dz-icon" aria-hidden="true"></div>
+      <p class="muted">${esc(lead || "")}</p>
+      <div class="drop-zone" id="impDrop" tabindex="0">
         <div class="dz-title">拖拽历史数据到这里，或点击选择</div>
         <div class="dz-sub">Excel（.xlsx）或 CSV，可多选，单文件 ≤ 25MB</div>
         <input id="impFile" type="file" multiple accept=".csv,.xlsx,.xls" hidden>
@@ -118,7 +117,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     // The model cost at catalog prices — paid by this server's own provider keys.
     const cost = (estimate.estimated_cost != null)
       ? ` · 模型费用约 ¥${Number(estimate.estimated_cost).toFixed(2)}（按目录价估算）` : "";
-    box.innerHTML = `<p class="sch-ok" style="margin:10px 0 0;">
+    box.innerHTML = `<p class="sch-ok">
         将导入 <strong>${esc(estimate.file_count)}</strong> 个文件，预计 ${esc(fmtDuration(estimate.estimated_seconds))}${esc(cost)}。
         确认无误后点「开始导入」。</p>`;
   }
@@ -128,7 +127,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
     if (running) { box.innerHTML = ""; return; }
     if (!staged.length) { box.innerHTML = ""; return; }
     box.innerHTML = estimate
-      ? `<button type="button" class="run-btn" id="impStart" style="max-width:220px;">开始导入</button>
+      ? `<button type="button" class="go" id="impStart">开始导入</button>
          <button type="button" class="ghost-btn" id="impReset">重新选择</button>`
       : `<button type="button" class="ghost-btn" id="impEstimateBtn">评估这 ${staged.length} 个文件</button>`;
     const est = box.querySelector("#impEstimateBtn");
@@ -205,7 +204,7 @@ export function mountImportFlow(host, { lead, onboarding = false, onFinished = n
       ? `<div class="brain-add-row"><button type="button" class="ghost-btn" id="impRetry">重试未完成的文件</button></div>`
       : "";
     box.innerHTML = `
-      <div class="quota" style="margin-top:6px;">
+      <div class="quota">
         <div class="quota-caption"><span>${esc(headline)}</span><strong>${pct}%</strong></div>
         <div class="meter"><div class="meter-fill ok" style="width:${pct}%"></div></div>
       </div>${files}${retry}`;

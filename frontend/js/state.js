@@ -18,7 +18,7 @@ export const state = {
   usage: null,           // /api/usage — is this account recorded, was it asked, is it the owner
 };
 
-// Event bus: emits "account" (login/logout), "meta", "changelog", "usage".
+// Event bus: emits "account" (login/logout), "meta", "changelog", "usage", "place" (a page changed the address itself).
 export const bus = new EventTarget();
 export const emit = (name) => bus.dispatchEvent(new Event(name));
 

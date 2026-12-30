@@ -10,7 +10,7 @@ This is the agreement between you (a seller who uses this site) and the owner of
 
 - The person who runs this site (called “the owner of the site” below): {{operator}}
 - Address: {{address}}
-- Contact: {{contact}}. Once signed in, you can also write a message with 问题反馈 (Feedback) at the bottom of the page.
+- Contact: {{contact}}. Once signed in, you can also write a message with 问题反馈 (Feedback), behind the round button at the top right.
 
 ## 2. Who may use it
 

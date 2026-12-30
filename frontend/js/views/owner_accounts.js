@@ -43,7 +43,7 @@ const historyHTML = (lines) => `<ul class="td-pick-list owner-history" tabindex=
 const accountsHTML = (rows, open) => `<h3 class="acq-h">Accounts</h3>${table([
   ["Account", (a) => `${esc(a.email)}<div class="muted acq-id">${esc([a.name, a.company, a.confirmed && "address confirmed"].filter(Boolean).join(" · "))}</div>`],
   ["Joined", (a) => nowrap(time(a.joined).split(",")[0])],
-  ["Last sign-in", (a) => nowrap(time(a.last_sign_in))],
+  ["Last sign-in", (a) => nowrap(time(a.last_sign_in)), false, true],
   ["", (a) => (a.owner ? `<span class="pill pill-idle">You</span>`
     : a.blocked ? `<span class="pill pill-error">Blocked</span>` : `<span class="pill pill-done">Active</span>`)],
   ["", (a) => act("history", a.id, a.id === open.id ? "Close history" : "History") + (a.owner ? ""

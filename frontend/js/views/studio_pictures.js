@@ -57,8 +57,8 @@ function photosHTML(w) {
   return `<h3 class="acq-sub">1. 真实照片</h3>
     <details class="acq-more"${w.photos.length ? "" : " open"}><summary>怎么拍</summary>
       <ul class="acq-notes">${TIPS.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>
-    ${left > 0 ? `<div class="acq-tools"><label class="acq-inline">添加照片
-        <input type="file" class="field-input" data-files multiple accept="image/jpeg,image/png,image/webp"></label>
+    ${left > 0 ? `<div class="acq-tools"><label class="quiet">添加照片
+        <input type="file" class="sr" data-files multiple accept="image/jpeg,image/png,image/webp"></label>
       <span class="muted acq-id">JPG、PNG 或 WebP，还能加 ${esc(left)} 张</span></div>` : ""}
     <p class="muted acq-id" data-progress role="status"></p>
     ${w.photos.length ? `<p class="muted acq-id">按清晰度、亮度和大小排好了，最好的在前面。</p>

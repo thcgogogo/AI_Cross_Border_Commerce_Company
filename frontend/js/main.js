@@ -1,14 +1,14 @@
 // ===========================================================================
 // main.js — boot, path router (History API) and shell wiring (plan §5).
 //
-// IA: a signed-in seller starts at 聊天 (/chat), one box to ask about the shop. There is no menu
-// of pages: a report links to the page behind it, 全部页面 beside the chat lists them all
-// (chat.yaml), and every page but the chat has a way back to it on top. 设置 (/settings) is in the
-// account area. The pages: 今日 (/today), 获客 (/acquisition), 商品素材 (/studio), 跨境财务
+// IA: a signed-in seller starts at 聊天 (/chat), one box to ask about the shop. The menu that is pulled
+// down from the top edge (shell.js) holds the twelve pages; 设置 (/settings), the owner's page, help and
+// Fusion are on the account sheet, and a report links to the page behind it. The pages: 今日 (/today), 获客 (/acquisition), 商品素材 (/studio), 跨境财务
 // (/cross-border), 市场情报 (/markets), the report workflow (ONE page, "数据分析+报告生成",
 // views/workflow.js) and Fusion (/fusion). Logged-out visitors see the landing page.
 // ===========================================================================
 import { state, bus, loadMeta, loadMe, loadChangelogState } from "./state.js";
+import "./shell.js";                    // the planet, the menu, the account sheet
 import "./usage.js";                    // 使用记录: the notice on top, and which page was opened
 import "./support.js";                  // 给站点所有者留言: the form behind 问题反馈, and answers
 import "./terms.js";                    // 使用条款: asks an account that has not accepted them
@@ -54,7 +54,7 @@ const ROUTES = [
   { pattern: /^\/studio(?:\/([a-z]+))?$/, view: () => studio, auth: true, params: (m) => ({ tab: m[1] }) },
   // 设置 — the seller's API keys, the watched folder and the morning email; from the account area.
   { pattern: /^\/(?:settings|model-keys)$/, view: () => settings, auth: true, params: () => ({}) },
-  // How the accounts use the app: in English, for the owner alone; from the chat's 全部页面.
+  // How the accounts use the app: in English, for the owner alone; from the account sheet.
   { pattern: /^\/owner$/, view: () => owner, auth: true, params: () => ({}) },
   // The old 工作流 hub: the work surfaces (reports, finance, markets) as cards.
   { pattern: /^\/workflow$/, view: () => workflowHub, auth: true, params: () => ({}) },
@@ -82,35 +82,12 @@ const ROUTES = [
 let cleanup = null;   // the mounted view's teardown (timers etc.)
 let renderSeq = 0;    // guards against out-of-order async mounts
 
-// Every page but the chat has a way back on top, to the chat the seller came from.
-const CHAT = /^\/chat(?:\/\d+)?$/;
-let chatPath = HOME;
-
-function drawWayBack(show) {
-  let bar = $("backToChat");
-  if (bar) bar.remove();
-  if (!show) return;
-  bar = Object.assign(document.createElement("div"), { id: "backToChat", className: "back-to-chat" });
-  bar.innerHTML = `<a href="${esc(chatPath)}" data-nav>${location.pathname === "/owner" ? "← Back to the chat" : "← 回到聊天"}</a>`;
-  $("view").before(bar);
-}
-
 export function navigate(path, { replace = false } = {}) {
-  if (CHAT.test(location.pathname)) chatPath = location.pathname;   // a new chat got its number here
   if (location.pathname !== path) {
     history[replace ? "replaceState" : "pushState"]({}, "", path);
   }
-  closeNavSheet();
+  closeSheet();
   render();
-}
-
-// The topbar 返回 button: go back through in-app history; on a direct load with no
-// history, fall back to a sensible parent (/x/y → /x, else home).
-function goBack() {
-  if (history.length > 1) { history.back(); return; }
-  const p = location.pathname;
-  const m = p.match(/^(\/[^/]+)\/[^/]+$/);
-  navigate(m ? m[1] : "/");
 }
 
 async function render() {
@@ -150,25 +127,17 @@ async function render() {
     if (m) { matched = r; params = r.params ? r.params(m) : {}; break; }
   }
 
-  // The marketing landing renders its own nav + footer — hide the shared app
-  // chrome on chromeless routes (CSS: body.landing-mode .topbar/.footer { none }).
+  // The public page has a top line and a foot of its own (CSS: body.landing-mode .bar).
   document.body.classList.toggle("landing-mode", !!(matched && matched.chromeless));
   renderNav();
-  if (CHAT.test(path)) chatPath = path;
-  drawWayBack(!!state.account && !CHAT.test(path));
-  // Show 返回 on every page except the first one (where there's nowhere back to).
-  const backBtn = $("backBtn");
-  if (backBtn) backBtn.hidden = (path === "/" || path === HOME || !!link);
   window.scrollTo(0, 0);
 
   if (!matched) {
-    el.innerHTML = `<div class="page page-narrow">
-      <div class="empty" style="margin-top:40px;">
-        <div class="empty-icon" aria-hidden="true"></div>
-        <div class="empty-title">页面不存在</div>
-        <p class="empty-lead">这个地址没有对应的页面。</p>
-        <button type="button" class="run-btn" id="nfHome">回到首页</button>
-      </div>
+    el.innerHTML = `<div class="page" data-camera="soon">
+      <h1>没有这个页面</h1>
+      <p class="say">地址可能写错了，或者页面已经搬走。</p>
+      <button type="button" class="go" id="nfHome">回到首页</button>
+      <div class="stage" data-stage></div>
     </div>`;
     el.querySelector("#nfHome").addEventListener("click", () => navigate("/"));
     return;
@@ -200,24 +169,23 @@ const GATE_REPORTS = ["AI 经营分析团队",
         登录后即可生成报告、导入历史数据、设置定时送达。`];
 
 function mountGate(el, [title, lead]) {
-  el.innerHTML = `<div class="page page-narrow">
-    <div class="agents-gate">
-      <div class="empty-icon" aria-hidden="true"></div>
-      <h1>${title}</h1>
-      <p class="empty-lead">${lead}</p>
-      <div class="agents-gate-actions">
-        ${auth.signupOpen() ? `<button type="button" class="run-btn" id="agentsSignup">${esc(auth.signupLabel())}</button>` : ""}
-        <button type="button" class="${auth.signupOpen() ? "btn-ghost" : "run-btn"}" id="agentsLogin">登录</button>
-      </div>
-      ${state.meta && state.meta.fusion ? `<p class="muted" style="margin-top:26px">登录后也可以使用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>` : ""}
+  const open = auth.signupOpen();
+  el.innerHTML = `<div class="page" data-camera="soon">
+    <h1>${title}</h1>
+    <p class="say">${lead}</p>
+    <div class="acts">
+      ${open ? `<button type="button" class="go" id="agentsSignup">${esc(auth.signupLabel())}</button>` : ""}
+      <button type="button" class="${open ? "quiet" : "go"}" id="agentsLogin">登录</button>
     </div>
+    ${state.meta && state.meta.fusion ? `<p class="foot">登录后也可以使用 <a href="/fusion" data-nav>Fusion 多模型对话</a>。</p>` : ""}
+    <div class="stage" data-stage></div>
   </div>`;
   const s = $("agentsSignup"); if (s) s.addEventListener("click", () => auth.openSignupModal());
   const l = $("agentsLogin"); if (l) l.addEventListener("click", () => auth.openLoginModal());
 }
 
 // ---------------------------------------------------------------------------
-// Shell: brand, account widget (a sheet on phones), footer
+// Shell: the brand, the account button and what stands on the account sheet
 // ---------------------------------------------------------------------------
 function productName() { return (state.meta && state.meta.product_name) || "Tangent AI"; }
 
@@ -229,52 +197,31 @@ function applyMeta() {
   if (name !== "Tangent AI") $("brandMark").textContent = name.charAt(0);   // the drawn mark is Tangent's own
 }
 
-// The name leads home. On a phone the account area is in the sheet behind ☰; a visitor needs none.
+// The name leads home.
 function renderNav() {
-  const here = location.pathname;
-  const link = (path, label) => `<a class="nav-link ${here.startsWith(path) ? "active" : ""}" href="${path}" data-nav>${label}</a>`;
   document.querySelector(".brand").setAttribute("href", state.account ? HOME : "/");
-  $("navToggle").hidden = !state.account;
-  $("navSheet").innerHTML = state.account ? `${link(HOME, "聊天")}${link("/settings", "设置")}
-    <div class="nav-sheet-group">帮助</div>
-    <a class="nav-link" href="/help">帮助中心</a>
-    <a class="nav-link" href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>
-    ${issuesLinkHTML("nav-link")}
-    <div class="nav-sheet-group">${esc(state.account.email || state.account.name)}</div>
-    <button type="button" class="nav-link" data-logout>退出登录</button>` : "";
+  auth.renderAccountWidget(helpLinks());
 }
 
-function openNavSheet() {
-  $("navSheetBackdrop").hidden = false;
-  requestAnimationFrame(() => {
-    $("navSheetBackdrop").classList.add("show");
-    $("navSheet").classList.add("open");
-  });
-  $("navSheet").setAttribute("aria-hidden", "false");
-  $("navToggle").setAttribute("aria-expanded", "true");
+// The help part of the account sheet. The little light says that the changelog holds something new.
+function helpLinks() {
+  const issues = issuesLinkHTML("");
+  return `<li><a href="/changelog">更新日志${state.changelogHasNew ? '<i><span class="sr">有新内容</span></i>' : ""}</a></li>
+    <li><a href="/help">帮助中心</a></li>
+    ${state.meta && state.meta.terms ? `<li><a href="/help/terms">使用条款</a></li>` : ""}
+    ${issues ? `<li>${issues}</li>` : ""}`;
 }
 
-function closeNavSheet() {
-  const backdrop = $("navSheetBackdrop");
-  const sheet = $("navSheet");
-  sheet.classList.remove("open");
-  backdrop.classList.remove("show");
-  sheet.setAttribute("aria-hidden", "true");
-  $("navToggle").setAttribute("aria-expanded", "false");
-  setTimeout(() => { if (!sheet.classList.contains("open")) backdrop.hidden = true; }, 220);
+function closeSheet() {
+  const sheet = $("mine");
+  if (sheet.open) sheet.close();
 }
 
 function renderFooter() {
   const byline = (state.meta && state.meta.product_byline)
     || `由 ${productName()} AI 团队生成 · 每个数字可溯源`;
-  const issues = issuesLinkHTML("");
-  $("footer").innerHTML = `
-    <div class="footer-brandline">${esc(byline)}</div>
-    <div>
-      <a href="/help">帮助中心</a>·${state.meta && state.meta.terms ? `
-      <a href="/help/terms">使用条款</a>·` : ""}
-      <a href="/changelog">更新日志${state.changelogHasNew ? '<span class="menu-badge">新功能</span>' : ""}</a>${issues ? "·" + issues : ""}
-    </div>`;
+  $("footer").innerHTML = `<span>${esc(byline)}</span>
+    <span>地图：NASA 夜光影像、Natural Earth 道路与城区、GeoNames 城市。</span>`;
 }
 
 // 问题反馈: a seller writes to the owner of the site (support.js), the owner to the project
@@ -292,7 +239,6 @@ function issuesLinkHTML(cls) {
 function renderShell() {
   applyMeta();
   renderNav();
-  auth.renderAccountWidget();
   renderFooter();
 }
 
@@ -308,34 +254,21 @@ async function boot() {
     // The landing page becomes the chat; any other page is drawn again in place, so that a
     // session that ran out costs nobody their spot.
     onLogin() {
-      closeNavSheet();
       render();
       if (wantsDemo) onboarding.openOnboarding({ demo: true });
     },
     onLogout() {
       onboarding.closeOnboarding();
       navigate("/", { replace: true });
-      chatPath = HOME;                    // the next account has chats of its own
     },
   });
   onboarding.init();
   renderShell();
-  $("backBtn").addEventListener("click", goBack);
 
   // Shell chrome reacts to session / badge changes.
   bus.addEventListener("account", renderShell);
-  bus.addEventListener("changelog", () => { renderFooter(); renderNav(); });
-  bus.addEventListener("usage", () => { renderFooter(); renderNav(); });   // says who the owner is
-
-  // The sheet on phones.
-  $("navSheet").addEventListener("click", (e) => {
-    if (e.target.closest("[data-logout]")) { closeNavSheet(); auth.doLogout(); }
-  });
-  $("navToggle").addEventListener("click", openNavSheet);
-  $("navSheetBackdrop").addEventListener("click", closeNavSheet);
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && $("navSheet").classList.contains("open")) closeNavSheet();
-  });
+  bus.addEventListener("changelog", renderNav);
+  bus.addEventListener("usage", renderNav);          // says who the owner is
 
   // SPA link navigation (any <a data-nav>).
   document.addEventListener("click", (e) => {

@@ -141,7 +141,7 @@ buttons:
   outreach: 打开写消息的工具，可以让 AI 写，也可以自己写。程序不会发送，由卖家自己复制到 TikTok 里发。
   ideas: 打开候选清单，可以添加想卖的商品，也可以找点子。
 
-# The pages behind the chat, for 全部页面 beside it. There is no other menu, so a page that is
+# The pages behind the chat, for the links in its answers. The menu (PAGES in js/shell.js) holds the same ones, so a page that is
 # not here can only be found by its address.
 pages:
   - [/today, 今日, 财务上每一件要处理的事]

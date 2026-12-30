@@ -6,7 +6,7 @@
 // acquisition.js owns the listeners: buttons carry data-act, and data-key names the
 // suggestion they answer.
 // ===========================================================================
-import { esc } from "../components.js";
+import { act, esc, factsHTML, phrases, rowHTML } from "../components.js";
 
 export function money(n, currency) {
   if (n == null) return "—";
@@ -22,20 +22,11 @@ export function errorHTML(e, text = esc) {
   return list.length > 1
     ? `<ul class="acq-errors">${list.map((m) => `<li>${text(m)}</li>`).join("")}</ul>` : text(e.message);
 }
-const PILL = { stop: "pill-error", lower: "pill-running", raise: "pill-done", isolate: "pill-done", watch: "pill-idle" };
-
-export const CREATOR_PILL = { creator_more: "pill-done", creator_cut: "pill-running",
-  creator_refunds: "pill-error", creator_pause: "pill-error" };
+// The dot before a verdict: "" earns, "bad" loses, "off" rests.
+const LOOK = { stop: "bad", lower: "bad", watch: "off" };
+export const CREATOR_LOOK = { creator_more: "", creator_cut: "bad", creator_refunds: "bad", creator_pause: "bad" };
 export const costBadge = (c) => (c.costs_stale
   ? `<span class="td-badge td-badge-stale">成本 ${esc(c.costs_age_days)} 天没更新</span>` : "");
-
-// What following the suggestion is about, in money.
-function stakeText(t) {
-  const amount = money(t.stake, t.currency);
-  if (t.verdict === "stop") return `亏了 ${amount}`;
-  if (t.verdict === "lower") return `多花了 ${amount}`;
-  return `获客预算还剩 ${amount}`;
-}
 
 const howText = (t) => `${t.how}${t.bid == null ? "" : ` ${money(t.bid, t.currency)}`}`;
 
@@ -62,14 +53,15 @@ export const answers = (t) => `<button type="button" class="link-btn" data-act="
 // ---- 总览: 本周行动 --------------------------------------------------------------
 // A creator's money: what is missing to the profit to keep, or what came on top of it.
 function creatorTodo(t) {
-  return `<li class="acq-todo">
-      <div class="acq-todo-head"><span class="pill ${CREATOR_PILL[t.verdict]}">${esc(t.label)}</span>
-        <b>@${esc(t.creator)}</b><span class="acq-stake">${esc(`${t.verdict === "creator_more" ? "比目标多赚" : "少赚约"} ${money(t.stake, t.currency)}`)}</span></div>
-      <p>${esc(t.why)}</p><p><b>${esc(t.how)}</b></p>
-      <p class="muted acq-id">TikTok Shop 达人 · ${esc(t.product.name || t.product.product_id)}${t.cost == null ? "" : `：每件成本 ${esc(money(t.cost, t.currency))}`} · 利润未含广告费 ${costBadge(t)}${t.to
+  const product = `${t.product.name || t.product.product_id}${t.cost == null ? "" : `：每件成本 ${money(t.cost, t.currency)}`}`;
+  return rowHTML({ act: act(t.label, CREATOR_LOOK[t.verdict]), name: `@${t.creator}`, why: t.why,
+    value: money(t.stake, t.currency), unit: t.verdict === "creator_more" ? "比目标多赚" : "少赚约", more: `<p>${esc(t.how)}</p>
+      <p class="muted">TikTok Shop 达人 · ${esc(product)} · 利润未含广告费 ${costBadge(t)}${t.to
         ? `<br>${esc(day(t.from))} 到 ${esc(day(t.to))} 的已结算订单` : ""}</p>
-      <div class="acq-answers">${answers(t)}</div></li>`;
+      <div class="acq-answers">${answers(t)}</div>` });
 }
+
+const STAKE = { stop: "亏了", lower: "多花了" };
 
 function todoHTML(t) {
   if (t.type === "creator") return creatorTodo(t);
@@ -77,15 +69,11 @@ function todoHTML(t) {
   const place = product
     ? `ASIN ${esc(t.product_id)}：每单扣掉成本赚 ${esc(money(t.kept, t.currency))} ${costBadge(t)}`
     : `${esc(placeText(t))}<br>${esc(productText(t))} ${badges(t)}`;
-  return `<li class="acq-todo">
-      <div class="acq-todo-head"><span class="pill ${product ? "pill-error" : PILL[t.verdict]}">${esc(t.label)}</span>
-        <b>${esc(product ? t.title : t.term)}</b><span class="acq-stake">${esc(product
-          ? `少赚约 ${money(t.stake, t.currency)}` : stakeText(t))}</span></div>
-      <p>${esc(t.why)}</p>
-      <p><b>${esc(product ? t.how : howText(t))}</b>${product && t.rewrite
-        ? ` <a href="/studio?product=${esc(encodeURIComponent(t.product_id))}" data-nav>写新文案</a>` : ""}</p>
-      <p class="muted acq-id">${place}<br>${esc(day(t.from))} 到 ${esc(day(t.to))} 的数据</p>
-      <div class="acq-answers">${answers(t)}</div></li>`;
+  return rowHTML({ act: act(t.label, product ? "bad" : LOOK[t.verdict]), name: product ? t.title : t.term, why: t.why,
+    value: money(t.stake, t.currency), unit: product ? "少赚约" : STAKE[t.verdict] || "获客预算还剩", more: `<p>${esc(product ? t.how : howText(t))}${product && t.rewrite
+      ? ` <a href="/studio?product=${esc(encodeURIComponent(t.product_id))}" data-nav>写新文案</a>` : ""}</p>
+      <p class="muted">${place}<br>${esc(day(t.from))} 到 ${esc(day(t.to))} 的数据</p>
+      <div class="acq-answers">${answers(t)}</div>` });
 }
 
 const FILES = { amazon: "Amazon 的流量报告或广告报告", tiktok: "TikTok Shop 的联盟订单" };
@@ -94,21 +82,21 @@ const FILES = { amazon: "Amazon 的流量报告或广告报告", tiktok: "TikTok
 export function weeklyHTML(actions, platforms) {
   const links = platforms.map((p) => `<a href="/acquisition/${esc(p.key)}" data-nav>${esc(p.label)}</a>`).join("、");
   if (!actions.has_data) {
-    return `<section class="card"><h2 class="acq-h">本周行动</h2>
+    return `<section class="card"><h2>本周行动</h2>
       <p class="muted">上传${platforms.map((p) => FILES[p.key]).join("，或者")}后，这里会列出最值得先处理的几件事。去上传：${links}</p></section>`;
   }
   const none = actions.stale ? `数据太久没更新了，请上传新的文件：${links}` : "现在没有要处理的事。";
-  return `<section class="card"><h2 class="acq-h">本周行动</h2>
-      <div class="acq-msg" role="status"></div>
-      ${actions.items.length ? `<p class="muted">按涉及的金额排序。请到平台后台修改，改好后回来点「已做」，之后会用新的数据重新判断。</p>
-        <ol class="acq-todos">${actions.items.map(todoHTML).join("")}</ol>
-        ${actions.more ? `<p class="muted acq-id">还有 ${esc(actions.more)} 条，在这里查看：${links}</p>` : ""}`
-        : `<p class="muted">${none}</p>`}
+  const n = actions.items.length;
+  return `<section class="card"><h2>${n ? phrases(`本周先做这 ${n} 件事。`) : "本周行动"}</h2>
+      ${n ? `<p class="muted">按涉及的金额排序。请到平台后台修改，改好后回来点「已做」，之后会用新的数据重新判断。</p>
+        <div class="acq-msg" role="status"></div><div class="rows">${actions.items.map(todoHTML).join("")}</div>
+        ${actions.more ? `<p class="sample">还有 ${esc(actions.more)} 条，在这里查看：${links}</p>` : ""}`
+        : `<div class="acq-msg" role="status"></div><p class="muted">${none}</p>`}
     </section>`;
 }
 
 // ---- 总览: 效果追踪 --------------------------------------------------------------
-const RESULT_PILL = { better: "pill-done", worse: "pill-error", unclear: "pill-idle", waiting: "pill-idle" };
+const RESULT_LOOK = { better: "", worse: "bad", unclear: "off", waiting: "off" };
 
 function resultText(r) {
   if (r.note) return r.note;
@@ -133,13 +121,11 @@ function resultText(r) {
 
 export function resultsHTML(results) {
   if (!results.length) return "";
-  return `<section class="card"><h2 class="acq-h">效果追踪</h2>
+  return `<section class="card"><h2>效果追踪</h2>
       <p class="muted">你标记「已做」之后发生了什么。季节和竞争对手也会影响销量，所以变化不一定是改动带来的。</p>
-      <ul class="acq-results">${results.map((r) => `<li>
-        <span class="pill ${RESULT_PILL[r.state]}">${esc(r.state_label)}</span>
-        <div><b>${esc(r.title)}</b> <span class="muted">${esc(day(r.decided_on))} ${esc(r.label)}</span>
-          <div>${esc(resultText(r))}</div><div class="muted acq-id">${esc(r.where)}</div></div>
-        <button type="button" class="link-btn" data-act="undo" data-id="${esc(r.id)}">撤销</button></li>`).join("")}</ul>
+      <div class="rows acq-results">${results.map((r) => `<div>${act(r.state_label, RESULT_LOOK[r.state])}
+        <span><b>${esc(r.title)}</b><small>${esc(resultText(r))}</small><small>${esc(day(r.decided_on))} ${esc(r.label)} · ${esc(r.where)}</small></span>
+        <button type="button" class="link-btn" data-act="undo" data-id="${esc(r.id)}">撤销</button></div>`).join("")}</div>
     </section>`;
 }
 
@@ -190,25 +176,21 @@ function marketHTML(m, several, creditDays) {
     ? `<span class="acq-why">数据已经 ${esc(m.age_days)} 天没更新，请上传新的报告。</span>` : ""}</li>`;
 }
 
+// What the seller said about it: a word behind the name, and the way to take it back.
+export const answered = (t) => (t.answer ? ` <span class="td-badge">${esc(t.answer.label)}</span>` : "");
+
+// The same inside the row, or the buttons to say it.
+export const said = (t) => (t.answer ? `<p class="muted">你的回答：${esc(t.answer.label)}
+    <button type="button" class="link-btn" data-act="undo" data-id="${esc(t.answer.id)}">撤销</button></p>` : `<div class="acq-answers">${answers(t)}</div>`);
+
 function termRow(t) {
-  const act = t.verdict === "watch" ? "" : t.answer
-    ? `<span class="muted">${esc(t.answer.label)}</span>
-       <button type="button" class="link-btn" data-act="undo" data-id="${esc(t.answer.id)}">撤销</button>` : answers(t);
-  return `<tr><td><b>${esc(t.term)}</b> ${badges(t)}
-        <div class="muted acq-id">${esc(placeText(t))}<br>${esc(productText(t))}</div>
-        <div class="acq-reason">${esc(t.why)}</div>
-        ${t.how ? `<div class="acq-how">${esc(howText(t))}</div>` : ""}</td>
-      <td class="num acq-wide">${esc(t.clicks)}</td>
-      <td class="num acq-wide">${esc(money(t.spend, t.currency))}</td>
-      <td class="num acq-wide">${esc(t.orders)}</td>
-      <td class="num">${esc(money(t.profit, t.currency))}</td>
-      <td class="acq-row-acts">${act}</td></tr>`;
+  return rowHTML({ act: act(t.label, t.answer ? "off" : LOOK[t.verdict]), name: t.term, mark: badges(t) + answered(t), why: t.why, value: money(t.profit, t.currency),
+    unit: "广告后利润", more: `${t.how ? `<p>${esc(howText(t))}</p>` : ""}
+      ${factsHTML([["花费", esc(money(t.spend, t.currency))], ["点击", `${esc(t.clicks)} 次`], ["订单", `${esc(t.orders)} 单`]])}
+      <p class="muted">${esc(placeText(t))}<br>${esc(productText(t))}</p>${t.verdict === "watch" ? "" : said(t)}` });
 }
 
-const tableHTML = (terms) => `<div class="acq-scroll"><table class="acq-table">
-    <thead><tr><th>搜索词</th><th class="num acq-wide">点击</th><th class="num acq-wide">花费</th>
-      <th class="num acq-wide">订单</th><th class="num">广告后利润</th><th></th></tr></thead>
-    <tbody>${terms.map(termRow).join("")}</tbody></table></div>`;
+const tableHTML = (terms) => `<div class="rows">${terms.map(termRow).join("")}</div>`;
 
 const ABOUT = {
   stop: "这些词带来的订单太少，每点一次都在亏钱。",
@@ -221,12 +203,13 @@ const ABOUT = {
 // `shown` is the verdict picked in the filter.
 export function adsHTML(ads, currencies, shown) {
   const hasData = ads.markets.length > 0;
-  const head = `<h2 class="acq-h">广告词清理</h2>
+  const label = (ads.verdicts.find((v) => v.key === shown) || {}).label;
+  const head = `<h2>广告词清理</h2>
     <p class="muted">逐个检查买家搜过的词：扣掉广告费后，它带来的订单是赚还是亏。出价建议从平均点击价格算起，每次最多调 25%。</p>
     ${uploadHTML(currencies, hasData)}`;
   if (!hasData) return `<section class="card">${head}</section>`;
 
-  const terms = ads.terms.filter((t) => t.verdict === shown);
+  const terms = ads.terms.filter((t) => t.verdict === shown).map((t) => ({ label, ...t }));
   const codes = terms.filter((t) => t.code);
   const words = terms.filter((t) => !t.code);
   const open = terms.filter((t) => !t.answer);
@@ -244,7 +227,7 @@ export function adsHTML(ads, currencies, shown) {
       ${words.length ? tableHTML(words) : ""}
       ${codes.length ? `<h3 class="acq-sub">搜索词是商品编号</h3>
         <p class="muted acq-id">这些不是文字，要在 Amazon 的商品投放里处理，不能加成否定关键词。</p>${tableHTML(codes)}` : ""}
-      ${terms.length || !any ? "" : `<p class="acq-block">没有${esc((ads.verdicts.find((v) => v.key === shown) || {}).label)}的词。</p>`}
+      ${terms.length || !any ? "" : `<p class="acq-block">没有${esc(label)}的词。</p>`}
       ${hidden > 0 ? `<p class="muted acq-id">还有 ${esc(hidden)} 个花费更少的词，在下载的表格里。</p>` : ""}
       ${shown !== "watch" && open.length > 1 ? `<div class="acq-tools">
         <button type="button" class="ghost-btn" data-act="all-done">这 ${open.length} 个都做了</button></div>` : ""}
@@ -264,9 +247,9 @@ export function adsHTML(ads, currencies, shown) {
 function handledHTML(handled) {
   if (!handled.length) return "";
   return `<details class="acq-more"><summary>处理记录（${handled.length}）</summary>
-      <ul class="acq-handled">${handled.map((a) => `<li><span>${esc(day(a.decided_on))} ${esc(a.label)}</span>
-        <span><b>${esc(a.verdict)}${a.bid == null ? "" : ` ${esc(money(a.bid, a.currency))}`}</b> ${esc(a.term)}
-          <span class="muted">${esc(a.campaign)} › ${esc(a.ad_group)}${a.snooze_until ? ` · ${esc(day(a.snooze_until))} 再提醒` : ""}</span></span>
-        <button type="button" class="link-btn" data-act="undo" data-id="${esc(a.id)}">撤销</button></li>`).join("")}</ul>
+      <div class="rows">${handled.map((a) => `<div>${act(a.label, "off")}
+        <span><b>${esc(a.term)}</b><small>${esc(a.verdict)}${a.bid == null ? "" : ` ${esc(money(a.bid, a.currency))}`} · ${esc(a.campaign)} › ${esc(a.ad_group)}</small>
+          <small>${esc(day(a.decided_on))}${a.snooze_until ? `，${esc(day(a.snooze_until))} 再提醒` : ""}</small></span>
+        <button type="button" class="link-btn" data-act="undo" data-id="${esc(a.id)}">撤销</button></div>`).join("")}</div>
     </details>`;
 }
