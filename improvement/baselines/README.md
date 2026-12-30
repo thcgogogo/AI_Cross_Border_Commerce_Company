@@ -5,32 +5,33 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 12 (active)
+## Version 13 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v12` |
-| Commit | `39f5e05a635d8a94a43d019d4fc13ff88863ef22` |
-| Regression tests | 3000 |
-| Approval | Bruce Tang, 2026-12-29 |
+| Version | `v13` |
+| Commit | `6cca933998b10b781d837ed3f6f540776e9fbc35` |
+| Regression tests | 3341 |
+| Approval | Bruce Tang, 2026-12-30 |
 
-Version 12 promotes password links, invitations and notices by email (PR #52) and the rule
-that each seller's own key pays for the AI they use (#53). It also holds the evaluator in four
-parts (#50) and two tests that no longer fail by chance (#51). There is no new migration.
+Version 13 promotes the steps that made the app ready for other sellers, and the new design of
+every page (#61): payment reminders from the seller's own mailbox (#55, #56), problems and
+messages that reach the owner (#57), the faults found in the rehearsal (#58), a seller's first
+day (#59), and limits for one account with terms of use (#60). There is no new migration.
 
-The pinned inventory adds 162 tests in 4 new modules: 75 in `tests/test_sellers_pay.py`, 48 in
-`tests/test_account_mail.py`, 23 in `tests/test_sellers_pay_timed.py` and 16 in
-`tests/test_sellers_pay_pages.py`. No test was removed, renamed or skipped.
+Two protected test files changed, both because the design did. **43 of the 3000 test names of
+v12 are gone**, and 23 took their place:
 
-Protected changes since v11, each approved before it was made:
+- `tests/test_new_look.py` described the old look and is rewritten. 42 colour pairs of the old
+  look are gone. The new look has fewer colours and grounds, so the same check now covers 16
+  pairs. Six checks are new: the font files, the Chinese characters they hold, the menu, two for
+  the place of the planet, and the credit for the map. The other tests keep their names and read
+  the new files.
+- `test_the_tab_is_there_without_any_product` in `tests/test_discover.py` is now
+  `test_the_page_is_there_without_any_product`, because 发现新品 is a page in the menu.
 
-- `improvement/runner.py` runs the pinned suite in four parts and keeps the full test names
-  under pytest 9.2 (#50). The pass rules did not change.
-- One test each in `tests/test_acquisition_titles.py` and `tests/test_model_keys.py` has a new
-  body under the same name (#51). Both looked for a short word that random data can hold.
-
-The protected application code is unchanged. The commit is the merge of #51 in `main`, because
-no commit of a single branch holds all four pull requests.
+The other 361 new tests are in 20 new modules. No test is skipped. The protected application
+code is unchanged. The commit is the last one of #61 and part of `main`.
 
 `tests/test_account_data.py` has one test for each table. So a new table changes the inventory
 by itself, and the change that adds it cannot be measured against this version.
@@ -42,9 +43,17 @@ In one process the suite took about 14 min 45 s on 2026-12-28, and `runner.child
 process at 15 minutes. So the evaluator deals the test files into four fixed parts (`PARTS` in
 `runner.py`) and runs them at the same time. The slowest part took 4 min 50 s that day, and
 5 min 42 s with the 3000 tests of v12 on 2026-12-29 (about 8 min 30 s while another
-comparison ran on the same computer). A part that is stopped or lost gives `INCONCLUSIVE`,
-never a result from the other three. When the slowest part comes near 10 minutes on a quiet
-computer, change `PARTS` before the next promotion.
+comparison ran on the same computer). The whole measurement of v13 took 7 min 32 s on
+2026-12-30, so its slowest part took less than that. A part that is stopped or lost gives
+`INCONCLUSIVE`, never a result from the other three. When the slowest part comes near 10
+minutes on a quiet computer, change `PARTS` before the next promotion.
+
+## Version 12 (archived)
+
+`archive/v12.json` records password links, invitations and notices by email (PR #52), the rule
+that each seller's own key pays for the AI they use (#53), the evaluator in four parts (#50)
+and two tests that no longer fail by chance (#51). Its source commit is
+`39f5e05a635d8a94a43d019d4fc13ff88863ef22` (3000 tests).
 
 ## Version 11 (archived)
 
