@@ -1,5 +1,5 @@
 // ===========================================================================
-// auth.js — 登录 / 注册 / 重置密码 modals + the top-right account widget.
+// auth.js — 登录 / 注册 / 重置密码 modals, the account button and the links on the account sheet.
 //
 // Sign-up follows the server's policy (/api/meta → signup.mode): the first
 // account becomes the site owner; after that sellers join with a link from the
@@ -79,24 +79,26 @@ const SIGNUP_COPY = {
 // ---------------------------------------------------------------------------
 // Account widget (top-right)
 // ---------------------------------------------------------------------------
-export function renderAccountWidget() {
+const FACE = `<span class="round"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7.4" r="3"/><path d="M4.4 16.4a6.2 6.2 0 0 1 11.2 0"/></svg></span>`;
+
+// `help`: the lines of the sheet about help and news, which main.js knows.
+export function renderAccountWidget(help = "") {
   const el = $("account");
   if (!el) return;
-  el.classList.toggle("signed-in", !!state.account);      // on a phone the sheet has all of this
   if (state.account) {
-    const c = state.account;
-    el.innerHTML = `
-      <span class="account-name">
-        <span class="an-name">${esc(c.name)}</span>
-        ${c.email ? `<span class="an-email">${esc(c.email)}</span>` : ""}
-      </span>
-      <a class="account-btn" href="/settings" data-nav>设置</a>
-      <button type="button" class="account-btn" id="acctLogout" data-logout>退出登录</button>`;
-    $("acctLogout").addEventListener("click", doLogout);
+    const owner = state.usage && state.usage.is_owner;
+    el.innerHTML = `<button type="button" class="me" data-sheet aria-haspopup="dialog" aria-label="账户和设置"><b>${esc(state.account.name)}</b>${FACE}</button>`;
+    $("mineLinks").innerHTML = `<li><a href="/settings" data-nav>设置</a></li>
+      ${owner ? `<li><a href="/owner" data-nav lang="en">Owner page</a></li>` : ""}
+      ${help}
+      ${(state.meta && state.meta.fusion) || owner ? `<li><a href="/fusion" data-nav>Fusion 多模型对话</a></li>` : ""}
+      <li><button type="button" data-logout>退出登录</button></li>`;
+    $("mineLinks").querySelector("[data-logout]").addEventListener("click", doLogout);
   } else {
+    $("mineLinks").innerHTML = "";
     el.innerHTML = `
-      <button type="button" class="account-btn" id="acctLogin">登录</button>
-      ${signupOpen() ? `<button type="button" class="account-btn primary" id="acctSignup">${esc(signupLabel())}</button>` : ""}`;
+      <button type="button" class="quiet s" id="acctLogin">登录</button>
+      ${signupOpen() ? `<button type="button" class="go s" id="acctSignup">${esc(signupLabel())}</button>` : ""}`;
     $("acctLogin").addEventListener("click", openLoginModal);
     const su = $("acctSignup");
     if (su) su.addEventListener("click", openSignupModal);

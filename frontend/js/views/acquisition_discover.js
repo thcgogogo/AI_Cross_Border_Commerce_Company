@@ -13,12 +13,12 @@
 // The card is one element with its own listeners (data-do), like acquisition_outreach.js.
 // ===========================================================================
 import * as api from "../api.js";
-import { esc, skeletonCard } from "../components.js";
+import { act, esc, factsHTML, skeletonCard } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { costBadge, errorHTML, money } from "./acquisition_ads.js";
 
 const PILL = { restock: "pill-done", testing: "pill-running", try: "pill-done", papers: "pill-running", go: "pill-done", unknown: "pill-idle", no: "pill-error" };
-const TREND_PILL = { rising: "pill-done", burst: "pill-error", falling: "pill-error", flat: "pill-idle", short: "pill-idle" };
+const TREND_LOOK = { rising: "", burst: "bad", falling: "bad", flat: "off", short: "off" };
 
 // [field, label, hint, optional]. Amounts are in the candidate's currency.
 const COSTS = [
@@ -69,26 +69,19 @@ function recoverNote(c) {
     r.orders != null && r.beyond_batch ? "，比首批数量还多" : ""}。完全不投广告是 ${esc(r.without_ads)} 单。</li>`;
 }
 
-// The trend columns of a table of search words; 找点子 has them too.
-export function trendHead(words) {
-  const recent = words.some((w) => w.grain === "month") ? "近 3 个月" : "近 12 周";
-  return `<th>走势</th><th class="num">${recent}<br>比去年同期</th><th class="num">全年<br>比前一年</th>
-        <th class="num">到货时<br>现在是 100%</th>`;
-}
-
-export function trendCells(w) {
+// The trend of a search word, in words and figures; 找点子 has it too.
+export const trendAct = (w) => act(w.label_text, TREND_LOOK[w.label]);
+export function trendFacts(w) {
   const change = (n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${n}%`);
-  return `<td><span class="pill ${TREND_PILL[w.label]}">${esc(w.label_text)}</span></td>
-      <td class="num">${esc(change(w.recent_pct))}</td><td class="num">${esc(change(w.year_pct))}</td>
-      <td class="num">${w.forecast ? `${esc(w.forecast.low_pct)}% – ${esc(w.forecast.high_pct)}%` : "—"}</td>`;
+  return factsHTML([[`${w.grain === "month" ? "近 3 个月" : "近 12 周"}，比去年同期`, esc(change(w.recent_pct))], ["全年，比前一年", esc(change(w.year_pct))],
+    ["到货时（现在是 100%）", w.forecast ? `${esc(w.forecast.low_pct)}% – ${esc(w.forecast.high_pct)}%` : "—"]]);
 }
 
 // Every search word that has a file, then how the forecast of the first one was made.
 function demandHTML(c) {
   const { words, links } = c.demand;
-  const rows = words.map((w) => `<tr><td>${esc(w.word)}</td>${trendCells(w)}</tr>`).join("");
-  const table = rows ? `<div class="acq-scroll"><table class="acq-table">
-      <thead><tr><th>搜索词</th>${trendHead(words)}</tr></thead><tbody>${rows}</tbody></table></div>` : "";
+  const table = words.length ? `<div class="rows two">${words.map((w) =>
+    `<div><span><b>${esc(w.word)}</b>${trendFacts(w)}</span>${trendAct(w)}</div>`).join("")}</div>` : "";
   const open = links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${
     links.length > 1 ? esc(l.words.join("、")) : "打开 Google Trends"}</a>`).join("；");
   return `<h3 class="acq-sub">需求走势</h3>${table}
@@ -292,7 +285,7 @@ function listHTML(data, open) {
   const list = data.candidates.filter((c) => !c.test.started);
   const onSale = data.candidates.filter((c) => c.test.started);
   return `<section class="card">
-      <h2 class="acq-h">候选清单</h2>
+      <h2>候选清单</h2>
       <p class="muted">进货之前，先看这个商品能不能赚钱、最多会亏多少、有没有证书和专利的问题、到货时还有没有人搜。目前按 Amazon 美国站来算，金额都是美元。</p>
       <div class="acq-tools"><button type="button" class="${list.length ? "ghost-btn" : "run-btn"}" data-do="add">添加想卖的商品</button></div>
       <div class="acq-msg" role="status"></div>
@@ -304,7 +297,7 @@ function listHTML(data, open) {
         ${trackNote(data.forecasts)}</ul>` : ""}
     </section>
     ${onSale.length ? `<section class="card">
-      <h2 class="acq-h">试卖</h2>
+      <h2>试卖</h2>
       <p class="muted">已经上架、正在投广告的商品。每周上传一次广告报告，看是停、继续，还是补货。</p>
       <ul class="acq-todos">${onSale.map((c) => candidateHTML(c, open)).join("")}</ul></section>` : ""}`;
 }
@@ -325,7 +318,7 @@ function formHTML(data, c) {
     `<input class="field-input" name="similar_prices" inputmode="decimal" autocomplete="off"
       ${i ? "" : 'id="disc_similar"'} aria-label="同类商品的价格 ${i + 1}" value="${esc(c && c.similar_prices[i] != null ? c.similar_prices[i] : "")}">`).join("");
   return `<form class="card acq-form" data-id="${c ? esc(c.id) : ""}" novalidate>
-      <h2 class="acq-h">${c ? "编辑候选商品" : "添加想卖的商品"}</h2>
+      <h2>${c ? "编辑候选商品" : "添加想卖的商品"}</h2>
       <p class="muted">不知道的可以先空着，页面会告诉你还差什么，不会替你猜。</p>
       <h3 class="acq-sub">商品</h3>
       <div class="acq-grid">
@@ -556,6 +549,15 @@ export function discoverCard({ onChange }) {
     }
   });
 
+  // What the list says in one sentence, for the title of a page.
+  function headline() {
+    if (!data) return "";
+    const list = data.candidates.filter((c) => !c.test.started), sale = data.candidates.length - list.length;
+    const ready = list.filter((c) => ["try", "go", "papers"].includes(c.verdict.answer)).length;
+    const parts = [list.length && `${list.length} 个候选商品`, ready && `${ready} 个可以往下走`, sale && `${sale} 个正在试卖`].filter(Boolean);
+    return parts.length ? `${parts.join("，")}。` : "先找一个想卖的商品。";
+  }
+
   // A form the seller may be typing in stays; saving it loads the list again.
-  return { el, refresh: () => (el.querySelector("form:not([data-form])") ? null : load()) };
+  return { el, headline, refresh: () => (el.querySelector("form:not([data-form])") ? null : load()) };
 }

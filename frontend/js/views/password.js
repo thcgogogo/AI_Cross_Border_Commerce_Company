@@ -8,7 +8,7 @@ import { isAuthError, requestLogin } from "../errors.js";
 import { state } from "../state.js";
 import { passwordByEmail } from "./auth.js";
 
-const HTML = (email) => `<section class="card"><h3 class="acq-h">修改密码</h3>
+const HTML = (email) => `<section class="card"><h2 class="acq-h">修改密码</h2>
       <p class="muted">修改后，其他设备会退出登录，这台设备不受影响。忘记了现在的密码，${passwordByEmail()
     ? "请退出登录，再在登录框点「忘记密码？」。" : "请向站点所有者要一个重置链接。"}</p>
       <form>
@@ -19,7 +19,7 @@ const HTML = (email) => `<section class="card"><h3 class="acq-h">修改密码</h
         <input class="field-input" type="password" id="pwNew" autocomplete="new-password" required>
         <label class="field-label" for="pwAgain">再输入一次新密码</label>
         <input class="field-input" type="password" id="pwAgain" autocomplete="new-password" required>
-        <div class="usage-acts"><button type="submit" class="ghost-btn">修改密码</button></div>
+        <div class="usage-acts"><button type="submit" class="run-btn">修改密码</button></div>
         <p class="form-ok" role="status" hidden></p><p class="form-error" role="alert" hidden></p>
       </form></section>`;
 

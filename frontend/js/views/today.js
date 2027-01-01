@@ -4,18 +4,24 @@
 // Everything on this page comes from GET /api/today, which Python assembles from the
 // lasting items and the latest 现金位置 run: which items appear, in what order, and every
 // number. This view only lays it out and sends the seller's clicks back:
-//   - 先处理这几件: up to five ranked items, each with its source's actions;
+//   - one item at a time with its amount very large, and up to five ranked ones to choose from; the
+//     line touches the country whose currency it is in;
 //   - 自上次查看以来: new / worse / reopened / resolved since this browser's last visit;
 //   - 需要你看一眼: closures held for the seller (confirm / reject) and items older
 //     than the latest files reach;
-//   - 其他事项: the rest, collapsed, grouped by source.
+//   - 其他事项: the rest, folded, grouped by source.
 // An action calls the same classify the old worklist pages use, so the two views stay in
 // step. Nothing here sends a reminder or moves money: 催收 is only a link to its page.
-// No amount is ever added across sources.
+// No amount is ever added across sources. Files chosen or dropped here are read by the chat,
+// which knows every kind of them.
 // ===========================================================================
 import * as api from "../api.js";
 import { state } from "../state.js";
-import { esc, cny, skeleton } from "../components.js";
+import { act, cny, esc, factsHTML, phrases, rowHTML, skeleton } from "../components.js";
+import { renderErrorState } from "../errors.js";
+import { cityOf } from "../market.js";
+import { flare } from "../planet.js";
+import { handOver } from "./chat.js";
 
 // "自上次查看以来" starts at this browser's previous visit. Opens within VISIT_GAP_MS of
 // each other count as one visit, so a refresh keeps the same list.
@@ -95,178 +101,149 @@ function noteText(note) {
   return note;
 }
 
-// ---- item rows ----------------------------------------------------------------
-function badgesHTML(it) {
-  const out = [];
-  if (it.tier === 1) {
-    const due = it.past_deadline ? (it.source_kind === "ar" ? "已逾期" : "已过截止日") : "即将到期";
-    out.push(`<span class="td-badge td-badge-due">${due}</span>`);
-  }
-  else if (it.tier === 2) out.push(`<span class="td-badge td-badge-big">金额较大</span>`);
-  if (it.state && it.state !== "open") {
-    out.push(`<span class="td-badge">${esc(STATE_LABELS[it.state] || it.state)}</span>`);
-  }
-  if (it.stale) out.push(`<span class="td-badge td-badge-stale">数据较旧</span>`);
-  return out.join("");
+// ---- one item ------------------------------------------------------------------
+// Why it stands here, in a word: [word, look of its dot].
+function urgency(it) {
+  if (it.state && it.state !== "open") return [STATE_LABELS[it.state] || it.state, "off"];
+  if (it.tier === 1) return [it.past_deadline ? (it.source_kind === "ar" ? "已逾期" : "已过截止日") : "即将到期", "bad"];
+  if (it.tier === 2) return ["金额较大", ""];
+  return [it.source_label, "off"];
 }
 
-function factsHTML(it) {
-  const facts = [];
-  if (it.key_strength === "weak") facts.push("无参考号的同类汇总");
-  else if (it.ref) facts.push(`参考号 ${esc(it.ref)}`);
-  if (it.deadline) facts.push(`${esc(it.deadline_label)} ${esc(day(it.deadline))}`);
-  if (it.event_date && it.event_date !== it.deadline) facts.push(`日期 ${esc(day(it.event_date))}`);
-  if (it.first_seen_at) facts.push(`首次发现 ${esc(localDay(it.first_seen_at))}`);
+const nameOf = (it) => [it.cause || it.source_label, it.ref].filter(Boolean).join(" · ");
+
+function factsOf(it) {
+  const facts = [["来源", esc(it.source_label)]];
+  if (it.key_strength === "weak") facts.push(["参考号", "没有，是同类汇总"]);
+  else if (it.ref) facts.push(["参考号", esc(it.ref)]);
+  if (it.deadline) facts.push([it.deadline_label, esc(day(it.deadline))]);
+  if (it.event_date && it.event_date !== it.deadline) facts.push(["日期", esc(day(it.event_date))]);
+  if (it.first_seen_at) facts.push(["首次发现", esc(localDay(it.first_seen_at))]);
   if (it.amount_first != null && it.amount_now != null && it.amount_first !== it.amount_now) {
-    facts.push(`金额 ${esc(money(it.amount_first, it.currency))} → ${esc(money(it.amount_now, it.currency))}`);
+    facts.push(["金额变化", `${esc(money(it.amount_first, it.currency))} → ${esc(money(it.amount_now, it.currency))}`]);
   }
-  if (it.decision) facts.push(`你的处理：${esc(it.decision)}`);
-  if (it.state === "snoozed" && it.snooze_until) facts.push(`暂缓至 ${esc(day(it.snooze_until))}`);
-  return facts.join(" · ");
+  if (it.decision) facts.push(["你的处理", esc(it.decision)]);
+  if (it.state === "snoozed" && it.snooze_until) facts.push(["暂缓至", esc(day(it.snooze_until))]);
+  if (it.stale) facts.push(["数据", "较旧，请上传最新文件"]);
+  return facts;
 }
 
-function itemHTML(it, snoozeDays) {
+// What the seller can say about it, and what happened to it so far. `main` gives its page the main button.
+function actionsHTML(it, snoozeDays, main) {
   const canDecide = ["open", "snoozed", "out_of_window"].includes(it.state);
   const canSnooze = ["open", "out_of_window"].includes(it.state);
-  const actions = canDecide ? (it.actions || []).map((a) =>
-    `<button type="button" class="ghost-btn td-decide" data-action="${esc(a.key)}">${esc(a.label)}</button>`).join("") : "";
+  const link = it.link ? `<a class="${main ? "go" : "quiet s"}" href="${esc(it.link.href)}" data-nav>${esc(it.link.label)}</a>` : "";
+  const decide = canDecide ? (it.actions || []).map((a) =>
+    `<button type="button" class="quiet s td-decide" data-action="${esc(a.key)}">${esc(a.label)}</button>`).join("") : "";
   const snooze = canSnooze ? (snoozeDays || []).map((d) =>
-    `<button type="button" class="ghost-btn td-snooze" data-days="${esc(d)}">暂缓 ${esc(d)} 天</button>`).join("") : "";
-  const link = it.link ? `<a class="td-link" href="${esc(it.link.href)}" data-nav>${esc(it.link.label)}</a>` : "";
-  return `<div class="td-item" data-id="${esc(it.id)}">
-      <div class="td-item-main">
-        <span class="td-src">${esc(it.source_label)}</span>
-        <span class="td-amt">${esc(money(it.amount_now, it.currency))}</span>
-        <span class="td-cause">${esc(it.cause || "")}</span>
-        <span class="td-badges">${badgesHTML(it)}</span>
-      </div>
-      <div class="td-facts muted">${factsHTML(it)}</div>
-      <div class="td-actions">
-        ${actions}${snooze}${link}
-        <button type="button" class="link-btn td-hist">历史</button>
-      </div>
-      <div class="td-history" hidden></div>
-      <p class="td-msg form-error" hidden></p>
-    </div>`;
+    `<button type="button" class="link-btn td-snooze" data-days="${esc(d)}">暂缓 ${esc(d)} 天</button>`).join("") : "";
+  return `${main && link ? `<div class="acts">${link}</div>` : ""}
+    <div class="acts td-say">${main ? "" : link}${decide}${snooze}<button type="button" class="link-btn td-hist" aria-expanded="false">历史</button></div>
+    <div class="td-history" hidden></div>
+    <p class="td-msg form-error" role="alert" hidden></p>`;
 }
 
-// ---- sections -------------------------------------------------------------------
-function cashHTML(cash) {
-  if (!cash) {
-    return `<section class="card td-cash">
-        <div class="td-sec-title">现金</div>
-        <p class="muted">还没有现金位置数据。<a href="/cross-border/cash" data-nav>去生成现金计划</a></p>
-      </section>`;
-  }
-  const crunch = cash.crunch_date
-    ? `<span class="td-crunch">最早现金紧张：${esc(day(cash.crunch_date))}，缺口 ${esc(cny(cash.shortfall))}</span>`
-    : `<span class="td-ok">按目前的计划，未来几周不会跌破现金缓冲</span>`;
-  return `<section class="card td-cash">
-      <div class="td-sec-title">现金 ${cash.stale ? '<span class="td-badge td-badge-stale">数据较旧</span>' : ""}</div>
-      <div class="td-cash-main"><span class="muted">可动用现金</span><b>${esc(cny(cash.available_now))}</b></div>
-      <div class="td-cash-crunch">${crunch}</div>
-      <div class="muted">数据截至 ${esc(day(cash.as_of) || localDay(cash.created_at))} ·
-        <a href="${esc(cash.link)}" data-nav>打开现金计划</a></div>
-    </section>`;
-}
+const itemRow = (it, snoozeDays) => rowHTML({ act: act(...urgency(it)), name: nameOf(it), why: it.source_label,
+  value: money(it.amount_now, it.currency), attrs: ` data-id="${esc(it.id)}"`, more: `${factsHTML(factsOf(it))}${actionsHTML(it, snoozeDays, false)}` });
 
 // What a 退税 deadline means, once per section however many items share it.
 function dueNotesHTML(items) {
   return [...new Set(items.map((it) => it.deadline_note).filter(Boolean))].map((note) =>
-    `<p class="td-due-note">退税收汇：${esc(note)}</p>`).join("");
+    `<p class="sample">退税收汇：${esc(note)}</p>`).join("");
 }
 
-function actOnHTML(items, snoozeDays) {
-  const body = items.length ? items.map((it) => itemHTML(it, snoozeDays)).join("")
-    : `<p class="muted">目前没有待处理的事项 ✓</p>`;
-  return `<section class="card td-act">
-      <div class="td-sec-title">先处理这几件</div>
-      <p class="muted">按紧急程度、涉及金额、发生时间排序。</p>
-      ${dueNotesHTML(items)}
-      ${body}
-    </section>`;
+// ---- the page: one item large ----------------------------------------------------
+const PICK = (words) => `<button type="button" class="${words === "上传文件" ? "go" : "quiet s"}" data-pick>${words}</button>`;
+
+function headHTML(data, at) {
+  const items = data.act_on || [];
+  // One that is put off is not for today.
+  const all = items.length + (data.everything_else || []).reduce((n, g) => n + g.items.filter((x) => x.state !== "snoozed").length, 0);
+  const it = items[at];
+  if (!it) {
+    const waits = (data.needs_look.held || []).length || (data.needs_look.out_of_window || []).length;
+    return `<h1>${phrases(waits ? "没有紧急的事，下面有几项等你确认。" : "今天没有要处理的事。")}</h1>
+      <p class="say">金额都来自你的文件，由程序计算，不经过模型。</p><div class="stage" data-stage></div>
+      <div class="acts">${PICK("上传新的文件")}</div>`;
+  }
+  const [word, look] = urgency(it);
+  const facts = factsOf(it).filter(([label]) => label !== "首次发现");
+  return `<h1>${phrases(all === 1 ? "今天有 1 件事。" : `今天有 ${all} 件事，${at ? "这是其中一件" : "先看这一笔"}。`)}</h1>
+    <p class="big" id="tdSum">${esc(money(it.amount_now, it.currency))}</p>
+    <div class="stage" data-stage></div>
+    <div class="cover td-one" data-id="${esc(it.id)}"><p class="lead">${esc(nameOf(it))}</p>
+      <div class="td-why">${act(word, look)}<span>${facts.map(([label, value]) => (label === "来源" ? value : `${esc(label)} ${value}`)).join(" · ")}</span></div>
+      ${it.deadline_note ? `<p class="sample">退税收汇：${esc(it.deadline_note)}</p>` : ""}
+      ${actionsHTML(it, data.snooze_days, true)}</div>
+    ${items.length > 1 ? `<div class="choices" id="tdTodo" role="group" aria-label="先处理这几件">${items.map((x, i) =>
+    `<button type="button" data-at="${i}" aria-pressed="${i === at}"><b>${esc(money(x.amount_now, x.currency))}</b><span>${esc(x.cause || x.source_label)}</span></button>`).join("")}</div>
+      <p class="sample">按紧急程度、涉及金额、发生时间排序。</p>` : ""}`;
+}
+
+// ---- below: cash, what changed, what waits for a word, the rest ----------------------
+function cashHTML(cash) {
+  if (!cash) {
+    return `<section class="sec"><h2>还没有现金计划。</h2>
+      <div class="acts"><a class="quiet s" href="/cross-border/cash" data-nav>去生成现金计划</a></div></section>`;
+  }
+  return `<section class="sec"><h2>${phrases(cash.crunch_date ? `现金最早在 ${day(cash.crunch_date)} 紧张，缺口 ${cny(cash.shortfall)}。`
+    : "按目前的计划，未来几周不会跌破现金缓冲。")}</h2>
+    <p class="big m">${esc(cny(cash.available_now))}</p>
+    <p class="sample">可动用现金 · 数据截至 ${esc(day(cash.as_of) || localDay(cash.created_at))}${cash.stale ? "，较旧" : ""}</p>
+    <div class="acts"><a class="quiet s" href="${esc(cash.link)}" data-nav>打开现金计划</a></div></section>`;
 }
 
 function sinceHTML(changes, since) {
-  const body = changes.length ? changes.map((c) => {
+  const rows = changes.map((c) => {
     const it = c.item;
     const detail = c.change === "worse" && c.amount_before != null
       ? `${money(c.amount_before, it.currency)} → ${money(it.amount_now, it.currency)}`
       : money(it.amount_now, it.currency);
     const undo = c.change === "resolved" && it.state === "closed_by_data"
       ? `<button type="button" class="link-btn td-undo">撤销</button>` : "";
-    return `<div class="td-change td-change-${esc(c.change)}" data-id="${esc(it.id)}">
-        <span class="td-change-kind">${esc(CHANGE_LABELS[c.change] || c.change)}</span>
-        <span class="td-src">${esc(it.source_label)}</span>
-        <span class="td-change-text">${esc(it.cause || "")}${it.ref ? " · " + esc(it.ref) : ""} · ${esc(detail)}</span>
-        ${c.change === "resolved" && c.note ? `<span class="muted td-change-note">${esc(noteText(c.note))}</span>` : ""}
-        ${undo}
-        <p class="td-msg form-error" hidden></p>
-      </div>`;
-  }).join("") : `<p class="muted">没有新的变化。</p>`;
-  return `<section class="card td-since">
-      <div class="td-sec-title">自上次查看以来</div>
-      <p class="muted">从 ${esc(when(since))} 起，数据带来的变化。</p>
-      ${body}
-    </section>`;
+    return `<div data-id="${esc(it.id)}">${act(CHANGE_LABELS[c.change] || c.change, c.change === "resolved" ? "" : c.change === "worse" ? "bad" : "off")}
+        <span><b>${esc(nameOf(it))}</b><small>${esc(it.source_label)}${c.change === "resolved" && c.note ? ` · ${esc(noteText(c.note))}` : ""}</small>
+          ${undo}<span class="td-msg form-error" role="alert" hidden></span></span>
+        <span class="v">${esc(detail)}</span></div>`;
+  }).join("");
+  return `<section class="sec"><h2>自上次查看以来</h2>
+    <p>${changes.length ? `从 ${esc(when(since))} 起，数据带来的变化。` : `从 ${esc(when(since))} 起，没有新的变化。`}</p>
+    ${rows ? `<div class="rows">${rows}</div>` : ""}</section>`;
 }
 
 function needsLookHTML(needs, snoozeDays) {
   const held = needs.held || [];
   const oow = needs.out_of_window || [];
-  if (!held.length && !oow.length) return "";
-  const batches = held.map((b) => `<div class="td-held" data-run="${esc(b.run_id)}">
-      <div class="td-held-head">
-        <b>${esc(b.source_label)}</b>：第 ${esc(b.run_id)} 次上传想关闭 ${esc(b.items.length)} 项，已暂缓
-      </div>
-      <p class="muted">${esc(b.reason || "")}。确认前这些事项保持原状。</p>
-      <ul class="td-held-list">${b.items.map((it) =>
-        `<li>${esc(it.cause || "")}${it.ref ? " · " + esc(it.ref) : ""} · ${esc(money(it.amount_now, it.currency))}</li>`).join("")}</ul>
-      <div class="td-actions">
-        <button type="button" class="ghost-btn td-held-confirm">确认关闭</button>
-        <button type="button" class="ghost-btn td-held-reject">不采纳，继续跟踪</button>
-      </div>
-      <p class="td-msg form-error" hidden></p>
-    </div>`).join("");
-  const old = oow.length ? `<div class="td-sub-title">早于最近文件覆盖范围的事项</div>
-      <p class="muted">最新文件已不再覆盖这些日期，无法由数据确认是否已解决，请自行判断。</p>
-      ${oow.map((it) => itemHTML(it, snoozeDays)).join("")}` : "";
-  return `<section class="card td-needs">
-      <div class="td-sec-title">需要你看一眼</div>
-      ${batches}${old}
-    </section>`;
+  const batches = held.map((b) => `<section class="sec td-held" data-run="${esc(b.run_id)}">
+      <h2>${phrases(`${b.source_label}：第 ${b.run_id} 次上传想关闭 ${b.items.length} 项，等你确认。`)}</h2>
+      <p>${b.reason ? `${esc(b.reason)}。` : ""}确认前这些事项保持原状。</p>
+      <div class="rows two">${b.items.map((it) =>
+    `<div><span><b>${esc(nameOf(it))}</b></span><span class="v">${esc(money(it.amount_now, it.currency))}</span></div>`).join("")}</div>
+      <div class="acts td-say"><button type="button" class="quiet s td-held-confirm">确认关闭</button>
+        <button type="button" class="quiet s td-held-reject">不采纳，继续跟踪</button></div>
+      <p class="td-msg form-error" role="alert" hidden></p></section>`).join("");
+  const old = oow.length ? `<section class="sec"><h2>早于最近文件覆盖范围的事项</h2>
+      <p>最新文件已不再覆盖这些日期，无法由数据确认是否已解决，请自行判断。</p>
+      <div class="rows">${oow.map((it) => itemRow(it, snoozeDays)).join("")}</div></section>` : "";
+  return batches + old;
 }
 
 function restHTML(groups, snoozeDays) {
   if (!groups.length) return "";
-  return `<section class="card td-rest">
-      <div class="td-sec-title">其他事项</div>
-      ${groups.map((g) => `<details class="td-group">
-          <summary>${esc(g.source_label)} · ${esc(g.items.length)} 项</summary>
-          ${dueNotesHTML(g.items)}
-          ${g.items.map((it) => itemHTML(it, snoozeDays)).join("")}
-        </details>`).join("")}
+  return `<section class="sec"><h2>其他事项</h2>
+      ${groups.map((g) => `<details class="td-group"><summary>${esc(g.source_label)} · ${esc(g.items.length)} 项</summary>
+          ${dueNotesHTML(g.items)}<div class="rows">${g.items.map((it) => itemRow(it, snoozeDays)).join("")}</div></details>`).join("")}
     </section>`;
 }
 
-function sourcesHTML(sources) {
-  if (!sources.length) return "";
-  return `<section class="td-sources muted">
-      ${sources.map((s) => `<span class="td-source ${s.stale ? "stale" : ""}">
-          ${esc(s.source_label)}：${s.latest_upload ? "最近上传 " + esc(s.latest_upload) : "暂无上传"} ·
-          ${esc(s.open_count)} 项未关闭${s.stale ? " · 数据较旧，请上传最新文件" : ""}
-        </span>`).join("")}
-    </section>`;
-}
+const sourcesHTML = (sources) => (sources.length ? `<section class="sec"><h2>最近上传的文件</h2>
+    <div class="rows two">${sources.map((s) => `<div><span><b>${esc(s.source_label)}</b><small>${esc(s.open_count)} 项未关闭${s.stale ? "。数据较旧，请上传最新文件" : ""}</small></span>
+      <span class="v">${s.latest_upload ? esc(s.latest_upload) : "暂无上传"}</span></div>`).join("")}</div></section>` : "");
 
-function emptyHTML() {
-  return `<div class="empty">
-      <div class="empty-icon" aria-hidden="true"></div>
-      <div class="empty-title">还没有可跟踪的事项</div>
-      <p class="empty-lead">在跨境财务上传对账、应收、三流合一等文件后，这里会列出今天最该处理的事项，并在之后每次上传时自动更新。</p>
-      <a class="run-btn" href="/cross-border" data-nav>去跨境财务上传文件</a>
-    </div>`;
-}
+const emptyHTML = () => `<h1>今天还没有事项。</h1>
+  <p class="say"><span>放一份对账、应收或三流合一的文件进来，</span><span>这里会按轻重排好今天该处理的事。</span></p>
+  <div class="acts">${PICK("上传文件")}</div>
+  <p class="foot">金额都来自你的文件，由程序计算，不经过模型。</p><div class="stage" data-stage></div>`;
 
 // ---- history ----------------------------------------------------------------------
 function historyHTML(events, currency) {
@@ -288,44 +265,53 @@ function historyHTML(events, currency) {
 }
 
 // ---------------------------------------------------------------------------
-export async function mount(el) {
+export async function mount(el, ctx) {
   const since = takeVisitSince();
-  el.innerHTML = `<div class="page page-narrow today">
-      <header class="page-head">
-        <h1>今日</h1>
-        <p class="muted">今天最该处理的几件事。所有事项和金额都来自你上传的文件，排序由程序计算，不经过模型。</p>
-      </header>
-      <div id="tdBody"><div class="card">${skeleton({ title: true, lines: 5 })}</div></div>
-      <p class="muted">让文件自动进来，或者每天早上收到这一页的要点：<a href="/settings" data-nav>到「设置」里开启</a>。</p>
-    </div>`;
-  const body = el.querySelector("#tdBody");
+  el.innerHTML = `<div class="page today" data-camera="today"><div data-part="head"><h1>今日</h1>${skeleton()}</div>
+      <div class="cover" data-part="body"></div>
+      <p class="foot sample cover">让文件自动进来，或者每天早上收到这一页的要点：<a href="/settings" data-nav>到「设置」里开启</a>。</p>
+      <input class="td-file" type="file" accept=".xlsx,.csv,.xls" aria-label="上传文件" multiple hidden></div>`;
+  const page = el.firstElementChild;
+  const part = (name) => page.querySelector(`:scope > [data-part="${name}"]`);
   let alive = true;
   let data = null;
+  let shown = null;                   // the item on top, by its ID: it stays there when the list is read again
+
+  function draw() {
+    if (!data.has_data) {
+      page.dataset.city = "";
+      part("head").innerHTML = emptyHTML();
+      part("body").innerHTML = "";
+      return;
+    }
+    const items = data.act_on || [];
+    const at = Math.max(0, items.findIndex((it) => it.id === shown));
+    page.dataset.city = items[at] ? cityOf(items[at].currency || "CNY") : "";
+    part("head").innerHTML = headHTML(data, at);
+  }
 
   async function load() {
     try {
       data = await api.getToday(since);
     } catch (e) {
-      if (alive) body.innerHTML = `<div class="card"><p class="form-error">${esc(e.message)}</p></div>`;
+      if (!alive) return;
+      part("head").innerHTML = "<h1>今日</h1>";
+      renderErrorState(part("body"), e, load);
       return;
     }
     if (!alive) return;
-    if (!data.has_data) { body.innerHTML = emptyHTML(); return; }
+    draw();
+    if (!data.has_data) return;
     const sd = data.snooze_days || [];
-    body.innerHTML = cashHTML(data.cash)
-      + actOnHTML(data.act_on || [], sd)
-      + sinceHTML(data.since_last || [], data.since)
-      + needsLookHTML(data.needs_look || {}, sd)
+    part("body").innerHTML = needsLookHTML(data.needs_look || {}, sd)
       + restHTML(data.everything_else || [], sd)
-      + sourcesHTML(data.sources || []);
+      + sinceHTML(data.since_last || [], data.since)
+      + cashHTML(data.cash)
+      + sourcesHTML(data.sources || [])
+      + ((data.act_on || []).length ? `<div class="acts td-more">${PICK("上传新的文件")}</div>` : "");
   }
 
-  function showError(row, err) {
-    const msg = row && row.querySelector(".td-msg");
-    if (msg) { msg.hidden = false; msg.textContent = err.message; }
-  }
-
-  async function run(btn, row, fn) {
+  async function run(row, fn) {
     const buttons = row.querySelectorAll("button");
     buttons.forEach((b) => { b.disabled = true; });
     try {
@@ -333,40 +319,64 @@ export async function mount(el) {
       await load();
     } catch (err) {
       buttons.forEach((b) => { b.disabled = false; });
-      showError(row, err);
+      const msg = row.querySelector(".td-msg");
+      if (msg) { msg.hidden = false; msg.textContent = err.message; }
     }
   }
 
-  el.firstElementChild.addEventListener("click", async (e) => {
+  // The chat reads every kind of file and asks when one leaves something out.
+  function take(files) {
+    if (!files.length) return;
+    flare(1);
+    handOver(files);
+    ctx.navigate("/chat");
+  }
+
+  async function history(button, row) {
+    const box = row.querySelector(".td-history");
+    box.hidden = !box.hidden;
+    button.setAttribute("aria-expanded", String(!box.hidden));
+    if (box.hidden) return;
+    box.innerHTML = skeleton({ lines: 2 });
+    try {
+      const h = await api.todayHistory(row.dataset.id);
+      box.innerHTML = historyHTML(h.events || [], (h.item || {}).currency);
+    } catch (err) {
+      box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`;
+    }
+  }
+
+  page.addEventListener("click", async (e) => {
     const btn = e.target.closest("button");
     if (!btn) return;
-    const item = btn.closest("[data-id]");
+    const row = btn.closest("[data-id]");
     const held = btn.closest(".td-held");
-    const id = item && item.dataset.id;
-    if (btn.classList.contains("td-decide") && id) {
-      await run(btn, item, () => api.todayDecide(id, btn.dataset.action));
-    } else if (btn.classList.contains("td-snooze") && id) {
-      await run(btn, item, () => api.todaySnooze(id, Number(btn.dataset.days)));
-    } else if (btn.classList.contains("td-undo") && id) {
-      await run(btn, item, () => api.todayUndo(id));
-    } else if (btn.classList.contains("td-held-confirm") && held) {
-      await run(btn, held, () => api.todayConfirmHeld(held.dataset.run));
-    } else if (btn.classList.contains("td-held-reject") && held) {
-      await run(btn, held, () => api.todayRejectHeld(held.dataset.run));
-    } else if (btn.classList.contains("td-hist") && id) {
-      const box = item.querySelector(".td-history");
-      if (!box.hidden) { box.hidden = true; return; }
-      box.hidden = false;
-      box.innerHTML = skeleton({ lines: 2 });
-      try {
-        const h = await api.todayHistory(id);
-        box.innerHTML = historyHTML(h.events || [], (h.item || {}).currency);
-      } catch (err) {
-        box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`;
-      }
-    }
+    const is = (name) => btn.classList.contains(name);
+    if ("pick" in btn.dataset) page.querySelector(".td-file").click();
+    else if (btn.dataset.at) {
+      shown = data.act_on[Number(btn.dataset.at)].id;
+      draw();
+      page.querySelector(`[data-at="${btn.dataset.at}"]`).focus({ preventScroll: true });
+    } else if (held && is("td-held-confirm")) await run(held, () => api.todayConfirmHeld(held.dataset.run));
+    else if (held && is("td-held-reject")) await run(held, () => api.todayRejectHeld(held.dataset.run));
+    else if (!row) return;
+    else if (is("td-decide")) await run(row, () => api.todayDecide(row.dataset.id, btn.dataset.action));
+    else if (is("td-snooze")) await run(row, () => api.todaySnooze(row.dataset.id, Number(btn.dataset.days)));
+    else if (is("td-undo")) await run(row, () => api.todayUndo(row.dataset.id));
+    else if (is("td-hist")) await history(btn, row);
   });
+  page.addEventListener("change", (e) => { if (e.target.type === "file") take([...e.target.files]); });
 
-  await load();
-  return () => { alive = false; };
+  const holds = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  const over = (e) => { if (holds(e)) { e.preventDefault(); flare(0.7); } };
+  const drop = (e) => { if (holds(e)) { e.preventDefault(); take([...e.dataTransfer.files]); } };
+  document.addEventListener("dragover", over);
+  document.addEventListener("drop", drop);
+
+  load();
+  return () => {
+    alive = false;
+    document.removeEventListener("dragover", over);
+    document.removeEventListener("drop", drop);
+  };
 }

@@ -71,7 +71,7 @@ function formHTML(w) {
       ${area("reviews", `买家评论${optional}`, "", 5, v.reviews ? "新粘贴的会加到已保存的评论里，重复的不会再加"
     : "从商品页复制评论，直接粘贴进来，买家名字会自动去掉。自己整理的评论，每行一条。")}
       <div class="acq-tools">
-        <label class="acq-inline">或上传评论文件 <input type="file" name="file" accept=".xlsx,.csv" class="field-input"></label>
+        <label class="acq-inline">或上传评论文件 <input type="file" name="file" accept=".xlsx,.csv"></label>
         ${v.reviews ? `<span class="muted">已保存 ${esc(v.reviews)} 条评论${v.left_out ? `（最多 ${esc(w.max_reviews)} 条，有 ${esc(v.left_out)} 条没有用上）` : ""}</span>
           <label class="acq-inline"><input type="checkbox" name="clear_reviews" value="1"> 清空已保存的评论</label>` : ""}</div>
       <div class="acq-tools">

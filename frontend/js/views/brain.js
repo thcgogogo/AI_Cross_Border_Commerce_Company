@@ -1,21 +1,20 @@
 // ===========================================================================
-// brain.js — 企业大脑 (plan §3.7, B6): the page that makes Moat 1 visible.
+// brain.js — 企业大脑: what the company's own memory holds.
 //
-// ① Hero stats strip from /api/company-brain/summary — 已记录指标 N 项 ·
-//    覆盖 M 个周期 · 术语 K 条 · 长期偏好 P 条 (statTile atoms), or the
-//    大脑正在等待第一份报告 empty state when the brain is empty.
-// ② KPI 趋势 tiles — latest value, 环比 arrow, streak note, inline SVG
-//    sparkline (components.sparklineSVG) per tracked KPI.
-// ③ The editors as pill tabs (components.tabsHTML): 公司档案 / 指标定义 /
-//    术语表 / 报告偏好 / 品牌 / 历史数据导入. Webhook editing stays in
+// ① Above the line, from /api/company-brain/summary: how many 指标 over how many 周期, or that the
+//    brain waits for its first report.
+// ② KPI 趋势: latest value, 环比, streak note and an inline SVG
+//    sparkline (components.sparklineSVG) per tracked KPI, one row each.
+// ③ The editors, one at a time (components.tabsHTML): 公司档案 / 指标定义 /
+//    术语表 / 报告偏好 / 经验学习 / 品牌 / 历史数据导入. Webhook editing stays in
 //    /schedule (品牌 links there). The import tab is the shared
-//    import_flow.js (Phase 8 — the onboarding wizard's step ④ reuses it):
+//    import_flow.js (the onboarding wizard's step ④ reuses it):
 //    文件数 + 预计时间 + the estimated model cost.
 // mount() returns a cleanup that stops the import progress poll.
 // ===========================================================================
 import * as api from "../api.js";
 import { state, loadIndustries } from "../state.js";
-import { esc, fmtNum, pageHead, skeleton, skeletonCard, statTile, sparklineSVG, tabsHTML } from "../components.js";
+import { esc, fmtNum, skeleton, sparklineSVG, tabsHTML } from "../components.js";
 import { mountImportFlow } from "../import_flow.js";
 
 import { renderExperienceTab } from "./experience.js";
@@ -40,14 +39,11 @@ function stopImportPoll() {
 // mount
 // ---------------------------------------------------------------------------
 export function mount(el, ctx) {
-  el.innerHTML = `<div class="page page-narrow">
-    ${pageHead("企业大脑", "这是只属于你公司的经营记忆，每份报告都会让它更聪明。")}
-    <div id="brainHero">${skeletonCard({ lines: 3, title: true })}</div>
-    <div class="card" style="margin-top:14px;">
+  el.innerHTML = `<div id="brainHero">${skeleton({ lines: 3 })}</div>
+    <section class="sec">
       <div id="brainTabs">${tabsHTML(TABS, "profile")}</div>
-      <div id="brainPanel" class="brain-panel">${skeleton({ lines: 3 })}</div>
-    </div>
-  </div>`;
+      <div id="brainPanel" class="fin-form brain-panel">${skeleton({ lines: 3 })}</div>
+    </section>`;
 
   const hero = el.querySelector("#brainHero");
   const tabsBox = el.querySelector("#brainTabs");
@@ -99,15 +95,11 @@ async function refreshHero(hero, ctx) {
   // A fetch/503 failure is NOT an empty brain — a company with months of data
   // must see a retry state, never the 等待第一份报告 CTA (Phase 7 A3).
   if (loadFailed) {
-    hero.innerHTML = `<div class="card"><div class="empty" style="border:none;padding:26px 10px;">
-        <div class="empty-icon" aria-hidden="true"></div>
-        <div class="empty-title">暂时无法加载</div>
-        <p class="empty-lead">企业大脑数据暂时取不回来，可能是网络波动。稍等片刻再试一次。</p>
-        <button type="button" class="run-btn" id="brainRetry">重试</button>
-      </div></div>`;
+    ctx.head({ title: "企业大脑暂时打不开。", say: "数据暂时取不回来，可能是网络波动。稍等片刻再试一次。" });
+    hero.innerHTML = `<div class="acts"><button type="button" class="go" id="brainRetry">重试</button></div>`;
     const retry = hero.querySelector("#brainRetry");
     if (retry) retry.addEventListener("click", () => {
-      hero.innerHTML = skeletonCard({ lines: 3, title: true });
+      hero.innerHTML = skeleton({ lines: 3 });
       refreshHero(hero, ctx);
     });
     return;
@@ -116,52 +108,26 @@ async function refreshHero(hero, ctx) {
   const s = summary || {};
   const isEmpty = !(s.metrics_count || s.kpi_count || s.glossary_count || s.preferences_count);
   if (isEmpty) {
-    hero.innerHTML = `<div class="card"><div class="empty" style="border:none;padding:26px 10px;">
-        <div class="empty-icon" aria-hidden="true"></div>
-        <div class="empty-title">大脑正在等待第一份报告</div>
-        <p class="empty-lead">生成第一份报告后，这里会出现你公司的指标全景与趋势小图 —
-          也可以先在下方「历史数据导入」里导入过去 6–12 个月的表格，第一份报告就带趋势对比。</p>
-        <button type="button" class="run-btn" id="brainGoNew">去生成第一份报告</button>
-      </div></div>`;
+    ctx.head({ title: "大脑正在等待第一份报告。", say: "也可以先在下方「历史数据导入」里导入过去 6–12 个月的表格，第一份报告就带趋势对比。" });
+    hero.innerHTML = `<div class="acts"><button type="button" class="go" id="brainGoNew">去生成第一份报告</button></div>`;
     const btn = hero.querySelector("#brainGoNew");
     if (btn) btn.addEventListener("click", () => ctx.navigate("/new"));
     return;
   }
 
   const kpis = s.kpis || [];
-  hero.innerHTML = `<div class="card">
-      <div class="brain-stats">
-        ${statTile({ value: fmtNum(s.kpi_count), label: "已记录指标（项）" })}
-        ${statTile({ value: fmtNum(s.weeks_covered), label: "覆盖周期（个）" })}
-        ${statTile({ value: fmtNum(s.glossary_count), label: "术语（条）" })}
-        ${statTile({ value: fmtNum(s.preferences_count), label: "长期偏好（条）" })}
-      </div>
-    </div>
-    ${kpis.length ? `<div class="card" style="margin-top:14px;">
-      <h3 class="card-title">KPI 趋势</h3>
-      <div class="kpi-grid">${kpis.map(kpiTileHTML).join("")}</div>
-    </div>` : ""}`;
+  ctx.head({ title: s.kpi_count ? `已经记住 ${fmtNum(s.kpi_count)} 个指标，覆盖 ${fmtNum(s.weeks_covered)} 个周期。` : "还没有记住任何指标。",
+    say: `术语 ${esc(fmtNum(s.glossary_count))} 条，长期偏好 ${esc(fmtNum(s.preferences_count))} 条。每份报告都让它更聪明。` });
+  hero.innerHTML = kpis.length ? `<section class="sec"><h2>KPI 趋势</h2><div class="rows kpis">${kpis.map(kpiRowHTML).join("")}</div></section>` : "";
 }
 
-function kpiTileHTML(k) {
-  let delta;
-  if (k.delta_pct == null || isNaN(k.delta_pct)) {
-    delta = `<span class="kpi-delta flat">环比 —</span>`;
-  } else {
-    const up = Number(k.delta_pct) >= 0;
-    delta = `<span class="kpi-delta ${up ? "up" : "down"}">环比 ${up ? "↑" : "↓"} ${esc(Math.abs(Number(k.delta_pct)))}%</span>`;
-  }
-  const streak = k.streak
-    ? `<div class="kpi-streak ${k.streak.direction === "down" ? "down" : "up"}">已连续 ${esc(k.streak.length)} 周${k.streak.direction === "down" ? "下滑" : "上升"}</div>`
-    : "";
-  const latest = (k.latest == null) ? "—" : fmtNum(k.latest);
-  return `<div class="kpi-tile">
-      <div class="kpi-name" title="${esc(k.name)}">${esc(k.name)}</div>
-      <div class="kpi-val">${esc(latest)}${k.unit ? `<span class="kpi-unit">${esc(k.unit)}</span>` : ""}</div>
-      <div class="kpi-meta">${delta}</div>
-      ${streak}
-      ${sparklineSVG((k.series || []).map((p) => p.value))}
-    </div>`;
+function kpiRowHTML(k) {
+  const delta = k.delta_pct == null || isNaN(k.delta_pct) ? "环比 —"
+    : `环比 ${Number(k.delta_pct) >= 0 ? "↑" : "↓"} ${Math.abs(Number(k.delta_pct))}%`;
+  const streak = k.streak ? `已连续 ${k.streak.length} 周${k.streak.direction === "down" ? "下滑" : "上升"}` : "";
+  return `<div><span><b>${esc(k.name)}</b><small>${esc([delta, streak].filter(Boolean).join(" · "))}</small></span>
+      <span>${sparklineSVG((k.series || []).map((p) => p.value))}</span>
+      <span class="v">${esc(k.latest == null ? "—" : fmtNum(k.latest))}${k.unit ? `<small>${esc(k.unit)}</small>` : ""}</span></div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,7 +160,7 @@ async function renderProfileTab(panel) {
     </select>
     <p class="form-error" id="bpErr" hidden></p>
     <p class="sch-ok" id="bpOk" hidden></p>
-    <button type="button" class="run-btn" id="bpSave" style="max-width:220px;">保存公司档案</button>`;
+    <button type="button" class="go" id="bpSave">保存公司档案</button>`;
   panel.querySelector("#bpSave").addEventListener("click", async () => {
     const ok = panel.querySelector("#bpOk");
     const err = panel.querySelector("#bpErr");
@@ -223,28 +189,28 @@ async function renderKpiTab(panel) {
 
   function rowsHTML() {
     if (!rows.length) {
-      return `<p class="muted" style="margin:8px 0;">还没有指标映射 — 添加后，AI 团队每次分析都会先按这份映射对齐你表格里的列名。</p>`;
+      return `<p class="muted">还没有指标映射 — 添加后，AI 团队每次分析都会先按这份映射对齐你表格里的列名。</p>`;
     }
-    return `<table class="ob-table"><thead><tr><th>指标</th><th>对应的列名（别名，逗号分隔）</th><th style="width:84px;">单位</th><th style="width:40px;"></th></tr></thead>
+    return `<table class="ob-table"><thead><tr><th>指标</th><th>对应的列名（别名，逗号分隔）</th><th>单位</th><th></th></tr></thead>
       <tbody>${rows.map((r, i) => `
         <tr>
           <td><input data-kpi="name" data-i="${i}" value="${esc(r.kpi_name_cn || "")}" placeholder="销售额"></td>
           <td><input data-kpi="aliases" data-i="${i}" value="${esc(r.aliases || "")}" placeholder="销售金额, 营收, revenue"></td>
           <td><input data-kpi="unit" data-i="${i}" value="${esc(r.unit || "")}" placeholder="元"></td>
-          <td><button type="button" class="brain-del" data-rm="${i}" title="删除">✕</button></td>
+          <td><button type="button" class="link-btn brain-del" data-rm="${i}" aria-label="删除这一行">删除</button></td>
         </tr>`).join("")}</tbody></table>`;
   }
 
   function paint() {
     panel.innerHTML = `
-      <p class="muted" style="margin:4px 0 0;">告诉大脑你表格里的列名各对应哪个指标（口径只问一次，永久记住）。</p>
+      <p class="muted">告诉大脑你表格里的列名各对应哪个指标（口径只问一次，永久记住）。</p>
       <div id="kpiRows">${rowsHTML()}</div>
       <div class="brain-add-row">
-        <button type="button" class="ghost-btn" id="kpiAdd">＋ 添加一行</button>
+        <button type="button" class="ghost-btn" id="kpiAdd">添加一行</button>
       </div>
       <p class="form-error" id="kpiErr" hidden></p>
       <p class="sch-ok" id="kpiOk" hidden></p>
-      <button type="button" class="run-btn" id="kpiSave" style="max-width:220px;">保存指标定义</button>`;
+      <button type="button" class="go" id="kpiSave">保存指标定义</button>`;
     panel.querySelector("#kpiAdd").addEventListener("click", () => {
       collect();
       rows.push({ kpi_name_cn: "", aliases: "", unit: "" });
@@ -303,20 +269,17 @@ async function renderGlossaryTab(panel, { onBrainChanged }) {
 
   function paint() {
     panel.innerHTML = `
-      <p class="muted" style="margin:4px 0 0;">公司内部叫法（问一次，永久记住）— 报告里出现这些词时会按你的解释理解。</p>
-      <div id="glRows">${terms.length ? terms.map((t) => `
-        <div class="brain-row" data-id="${esc(t.id)}">
-          <div class="brain-row-main">
-            <div class="brain-row-term">${esc(t.term)}</div>
-            <div class="brain-row-def">${esc(t.definition || "（未填写解释）")}</div>
-          </div>
+      <p class="muted">公司内部叫法（问一次，永久记住）— 报告里出现这些词时会按你的解释理解。</p>
+      <div id="glRows" class="rows two">${terms.length ? terms.map((t) => `
+        <div data-id="${esc(t.id)}">
+          <span><b>${esc(t.term)}</b><small>${esc(t.definition || "（未填写解释）")}</small></span>
           <div class="brain-row-acts">
-            <button type="button" class="brain-del" data-del="${esc(t.id)}">删除</button>
+            <button type="button" class="link-btn brain-del" data-del="${esc(t.id)}">删除</button>
           </div>
-        </div>`).join("") : `<p class="muted" style="margin:10px 0;">还没有术语。</p>`}</div>
+        </div>`).join("") : `<p class="muted">还没有术语。</p>`}</div>
       <div class="brain-add-row">
         <input id="glTerm" class="field-input" type="text" placeholder="术语，例如：大货">
-        <input id="glDef" class="field-input" type="text" placeholder="它的含义，例如：批量采购订单" style="flex:2 1 220px;">
+        <input id="glDef" class="field-input" type="text" placeholder="它的含义，例如：批量采购订单">
         <button type="button" class="ghost-btn" id="glAdd">添加</button>
       </div>
       <p class="form-error" id="glErr" hidden></p>`;
@@ -356,21 +319,19 @@ async function renderPrefsTab(panel, { onBrainChanged }) {
 
   function paint() {
     panel.innerHTML = `
-      <p class="muted" style="margin:4px 0 0;">长期偏好会作用于之后的每一份报告（在报告里点「存为长期偏好」也会出现在这里）。</p>
-      <div id="pfRows">${prefs.length ? prefs.map((p) => `
-        <div class="brain-row" data-id="${esc(p.id)}">
-          <div class="brain-row-main">
-            <div class="brain-row-text ${p.active ? "" : "off"}">${esc(p.instruction)}</div>
-          </div>
+      <p class="muted">长期偏好会作用于之后的每一份报告（在报告里点「存为长期偏好」也会出现在这里）。</p>
+      <div id="pfRows" class="rows two">${prefs.length ? prefs.map((p) => `
+        <div data-id="${esc(p.id)}">
+          <span class="${p.active ? "" : "muted"}">${esc(p.instruction)}</span>
           <div class="brain-row-acts">
             <label class="toggle" title="${p.active ? "生效中" : "已停用"}">
               <input type="checkbox" class="pf-toggle" data-id="${esc(p.id)}" ${p.active ? "checked" : ""}><span class="tknob"></span>
             </label>
-            <button type="button" class="brain-del" data-del="${esc(p.id)}">删除</button>
+            <button type="button" class="link-btn brain-del" data-del="${esc(p.id)}">删除</button>
           </div>
-        </div>`).join("") : `<p class="muted" style="margin:10px 0;">还没有长期偏好。例如：「结论先行，正文不超过一页」。</p>`}</div>
+        </div>`).join("") : `<p class="muted">还没有长期偏好。例如：「结论先行，正文不超过一页」。</p>`}</div>
       <div class="brain-add-row">
-        <input id="pfText" class="field-input" type="text" placeholder="例如：每次报告先给三条核心结论" style="flex:3 1 260px;">
+        <input id="pfText" class="field-input" type="text" placeholder="例如：每次报告先给三条核心结论">
         <button type="button" class="ghost-btn" id="pfAdd">添加</button>
       </div>
       <p class="form-error" id="pfErr" hidden></p>`;
@@ -415,7 +376,7 @@ async function renderBrandTab(panel) {
   if (!panel.isConnected) return;
   const color = /^#[0-9A-Fa-f]{6}$/.test(branding.brand_color || "") ? branding.brand_color : "#1D9E75";
   panel.innerHTML = `
-    <p class="muted" style="margin:4px 0 0;">Logo 和品牌色会出现在每份报告和 PDF 上 — 转发出去的就是你公司的报告。</p>
+    <p class="muted">Logo 和品牌色会出现在每份报告和 PDF 上 — 转发出去的就是你公司的报告。</p>
     <label class="field-label">公司 Logo（PNG/JPG，≤ 1MB）</label>
     ${branding.logo_path ? `<img class="brand-logo-preview" id="brandLogoImg" src="/api/company-brain/logo?t=${Date.now()}" alt="公司 Logo">` : `<p class="muted" id="brandLogoNone" style="margin:4px 0;">还没有上传 Logo。</p>`}
     <input id="brandLogo" type="file" accept=".png,.jpg,.jpeg" class="ob-input">
@@ -424,11 +385,11 @@ async function renderBrandTab(panel) {
       <input id="brandColor" type="color" value="${esc(color)}">
       <code id="brandColorHex">${esc(color)}</code>
     </div>
-    <p class="muted" style="margin:14px 0 0;">送达渠道（企业微信群机器人 Webhook）在
+    <p class="muted">送达渠道（企业微信群机器人 Webhook）在
       <a href="/schedule" data-nav>「定时与送达」</a> 设置。</p>
     <p class="form-error" id="brandErr" hidden></p>
     <p class="sch-ok" id="brandOk" hidden></p>
-    <button type="button" class="run-btn" id="brandSave" style="max-width:220px;">保存品牌设置</button>`;
+    <button type="button" class="go" id="brandSave">保存品牌设置</button>`;
   panel.querySelector("#brandColor").addEventListener("input", (e) => {
     panel.querySelector("#brandColorHex").textContent = e.target.value;
   });

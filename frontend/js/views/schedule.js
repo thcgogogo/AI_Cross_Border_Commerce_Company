@@ -9,8 +9,9 @@
 // ===========================================================================
 import * as api from "../api.js";
 import { runsSite } from "../errors.js";
+import { cityOf } from "../market.js";
 import { loadUsage, state } from "../state.js";
-import { esc, fmtBytes, pageHead, skeleton, skeletonCard } from "../components.js";
+import { esc, fmtBytes, skeleton } from "../components.js";
 
 // Weekdays are composed as NAMES (mon…sun), never numbers: APScheduler's
 // from_crontab numbers day_of_week 0=Monday (not the crontab-standard
@@ -62,12 +63,9 @@ const channelLabel = (c) => ({ email: "邮箱", wechat: "企业微信", service_
 
 // ---------------------------------------------------------------------------
 export async function mount(el, ctx) {
-  el.innerHTML = `<div class="page page-narrow">
-    ${pageHead("定时与送达", "设定「每周一 08:00」，报告自动生成并送到企业微信和邮箱 — 你什么都不用做。")}
-    <div id="schBody">${skeletonCard({ lines: 4, title: true })}</div>
-  </div>`;
+  el.innerHTML = skeleton({ lines: 4, title: true });
   await loadUsage();                    // only the owner knows where files lie on the server
-  return renderEditors(el.querySelector("#schBody"), ctx);
+  return renderEditors(el, ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -78,102 +76,91 @@ async function renderEditors(body, ctx) {
   const account = state.account || {};
 
   body.innerHTML = `
-    <div class="card" id="schJobsCard">
-      <h3 class="card-title">定时任务</h3>
+    <section class="sec">
+      <h2>定时任务</h2>
       <div id="schJobs">${skeleton({ lines: 2 })}</div>
-      <h3 class="card-title" style="margin-top:20px;">新建定时任务</h3>
-      <label class="field-label" for="schName">任务名称</label>
-      <input id="schName" class="field-input" type="text" value="每周经营周报">
-      <label class="field-label" for="schType">报告类型</label>
-      <select id="schType" class="ob-select">
-        ${templates.map((t, i) => `<option value="${esc(t.code)}" ${i === 0 ? "selected" : ""}>${esc(t.label)}</option>`).join("")}
-      </select>
-      <label class="field-label">生成频率</label>
-      <div class="freq-tabs" id="schFreqTabs">
-        <button type="button" class="freq-tab on" data-freq="weekly">每周</button>
-        <button type="button" class="freq-tab" data-freq="monthly">每月</button>
-        <button type="button" class="freq-tab" data-freq="cron">高级</button>
-      </div>
-      <div class="sch-grid" id="schFreqWeekly">
-        <select id="schWeekday" class="ob-select">
-          ${WEEKDAYS.map(([v, l]) => `<option value="${v}" ${v === "mon" ? "selected" : ""}>${l}</option>`).join("")}
-        </select>
-        <input id="schTimeW" aria-label="时间" class="field-input" type="time" value="08:00">
-      </div>
-      <div class="sch-grid" id="schFreqMonthly" hidden>
-        <span class="sch-inline-label">每月</span>
-        <select id="schMonthDay" class="ob-select">
-          ${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">${i + 1} 日</option>`).join("")}
-        </select>
-        <input id="schTimeM" aria-label="时间" class="field-input" type="time" value="08:00">
-      </div>
-      <div class="sch-grid" id="schFreqCron" hidden>
-        <input id="schCron" class="field-input" type="text" placeholder="cron 表达式，例如 0 8 * * mon" style="min-width:240px;">
-      </div>
-      <label class="field-label" for="schSource">数据来源</label>
-      <select id="schSource" class="ob-select">
-        <option value="latest_upload" selected>最新上传（数据收件箱里的文件）</option>
-        ${runsSite() ? `<option value="fixed_files">固定文件（指定路径）</option>` : ""}
-      </select>
-      <div id="schFixedWrap" hidden>
-        <label class="field-label" for="schFixed">固定文件路径（每行一个，相对项目目录）</label>
-        <textarea id="schFixed" class="field-input" rows="2" placeholder="assets/示例销售数据.csv"></textarea>
-      </div>
-      <label class="field-label">送达渠道</label>
-      <div class="sch-check-row">
-        <label class="ob-check"><input type="checkbox" id="schChEmail" checked> 邮箱</label>
-        <label class="ob-check"><input type="checkbox" id="schChWechat"> 企业微信群机器人</label>
-      </div>
-      <div class="sch-check-row" style="align-items:center;margin-top:14px;">
-        <label class="toggle"><input type="checkbox" id="schActive" checked><span class="tknob"></span></label>
-        <span class="sch-inline-label">立即启用</span>
-      </div>
-      <p class="form-error" id="schErr" hidden></p>
-      <p class="sch-ok" id="schOk" hidden></p>
-      <button type="button" class="run-btn" id="schSave">保存定时任务</button>
-    </div>
+      <p class="sch-ok" id="schOk" role="status" hidden></p>
+      <details class="fin-more" id="schNew"><summary>新建定时任务</summary>
+        <div class="fin-form">
+          <div class="fin-two">
+            <label class="field"><span class="field-label">任务名称</span>
+              <input id="schName" class="field-input" type="text" value="每周经营周报"></label>
+            <label class="field"><span class="field-label">报告类型</span>
+              <select id="schType" class="ob-select">
+                ${templates.map((t, i) => `<option value="${esc(t.code)}" ${i === 0 ? "selected" : ""}>${esc(t.label)}</option>`).join("")}
+              </select></label>
+          </div>
+          <div class="tabs fin-one" id="schFreqTabs" role="group" aria-label="生成频率">
+            <button type="button" class="tab freq-tab on" data-freq="weekly">每周</button>
+            <button type="button" class="tab freq-tab" data-freq="monthly">每月</button>
+            <button type="button" class="tab freq-tab" data-freq="cron">高级</button>
+          </div>
+          <div class="fin-two" id="schFreqWeekly">
+            <label class="field"><span class="field-label">哪一天</span><select id="schWeekday" class="ob-select">
+              ${WEEKDAYS.map(([v, l]) => `<option value="${v}" ${v === "mon" ? "selected" : ""}>${l}</option>`).join("")}
+            </select></label>
+            <label class="field"><span class="field-label">时间</span><input id="schTimeW" class="field-input" type="time" value="08:00"></label>
+          </div>
+          <div class="fin-two" id="schFreqMonthly" hidden>
+            <label class="field"><span class="field-label">每月</span><select id="schMonthDay" class="ob-select">
+              ${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">${i + 1} 日</option>`).join("")}
+            </select></label>
+            <label class="field"><span class="field-label">时间</span><input id="schTimeM" class="field-input" type="time" value="08:00"></label>
+          </div>
+          <div class="fin-one" id="schFreqCron" hidden>
+            <label class="field"><span class="field-label">cron 表达式</span>
+              <input id="schCron" class="field-input" type="text" placeholder="例如 0 8 * * mon"></label>
+          </div>
+          <label class="field fin-one"><span class="field-label">数据来源</span>
+            <select id="schSource" class="ob-select">
+              <option value="latest_upload" selected>最新上传（数据收件箱里的文件）</option>
+              ${runsSite() ? `<option value="fixed_files">固定文件（指定路径）</option>` : ""}
+            </select></label>
+          <label class="field fin-one" id="schFixedWrap" hidden><span class="field-label">固定文件路径（每行一个，相对项目目录）</span>
+            <textarea id="schFixed" class="field-input" rows="2" placeholder="assets/示例销售数据.csv"></textarea></label>
+          <div class="acts fin-chans">
+            <label><input type="checkbox" id="schChEmail" checked>送到邮箱</label>
+            <label><input type="checkbox" id="schChWechat">送到企业微信群机器人</label>
+            <label><input type="checkbox" id="schActive" checked>立即启用</label>
+          </div>
+          <div class="acts"><button type="button" class="go" id="schSave">保存定时任务</button></div>
+        </div>
+      </details>
+      <p class="form-error" id="schErr" role="alert" hidden></p>
+    </section>
 
-    <div class="card">
-      <h3 class="card-title">送达渠道</h3>
-      <div class="chan-row">
-        <div class="chan-head">
-          <span class="chan-name">邮箱</span>
-          <span class="chan-value">${esc(account.email || "")}（账号邮箱）</span>
-          <button type="button" class="chan-test" data-channel="email">发送测试消息</button>
-        </div>
-        <div class="chan-result" id="chanResEmail" hidden></div>
+    <section class="sec">
+      <h2>送达渠道</h2>
+      <div class="rows two">
+        <div><span><b>邮箱</b><small>${esc(account.email || "")}（账号邮箱）</small>
+          <small class="chan-result" id="chanResEmail" role="status" hidden></small></span>
+          <button type="button" class="quiet s chan-test" data-channel="email">发送测试消息</button></div>
+        <div><span><b>企业微信群机器人</b>
+          <input id="schWebhook" class="field-input" type="text" aria-label="Webhook 地址" placeholder="粘贴群机器人的 Webhook 地址">
+          <small class="chan-result" id="chanResWechat" role="status" hidden></small></span>
+          <span class="acts"><button type="button" class="quiet s" id="schWebhookSave">保存</button>
+          <button type="button" class="quiet s chan-test" data-channel="wechat">发送测试消息</button></span></div>
       </div>
-      <div class="chan-row">
-        <div class="chan-head">
-          <span class="chan-name">企业微信群机器人</span>
-          <button type="button" class="chan-test" data-channel="wechat">发送测试消息</button>
-        </div>
-        <div class="chan-save-row">
-          <input id="schWebhook" class="field-input" type="text" placeholder="粘贴群机器人的 Webhook 地址">
-          <button type="button" class="ghost-btn" id="schWebhookSave">保存</button>
-        </div>
-        <div class="chan-result" id="chanResWechat" hidden></div>
-        <ol class="chan-howto">
+      <details class="fin-more"><summary>怎么添加群机器人</summary>
+        <ol class="acq-notes">
           <li>在企业微信里打开要接收报告的群，点右上角「···」→「添加群机器人」</li>
           <li>新建机器人（名字随意，例如「经营周报」），创建后复制它的 Webhook 地址</li>
           <li>粘贴到上面并保存，点「发送测试消息」确认群里能收到</li>
-        </ol>
-      </div>
-    </div>
+        </ol></details>
+    </section>
 
-    <div class="card">
-      <h3 class="card-title">数据收件箱</h3>
-      <p class="muted" style="margin:4px 0 0;">下次报告将使用这些文件。</p>
+    <section class="sec">
+      <h2>数据收件箱</h2>
+      <p>下次报告将使用这些文件。</p>
       <ul class="file-list" id="inboxFiles"></ul>
-      <div class="drop-zone" id="inboxDrop" tabindex="0" style="margin-top:12px;">
-        <div class="dz-icon" aria-hidden="true"></div>
+      <div class="drop-zone" id="inboxDrop" tabindex="0" role="button">
         <div class="dz-title">拖拽文件到这里，或点击添加</div>
         <div class="dz-sub">Excel（.xlsx）或 CSV，单文件 ≤ 25MB</div>
         <input id="inboxFile" type="file" multiple accept=".csv,.xlsx,.xls" hidden>
       </div>
-      <p class="form-error" id="inboxErr" hidden></p>
-      <p class="inbox-note">提示：在「生成报告」页上传文件会<strong>替换</strong>这里的全部文件；定时任务触发时若收件箱为空，会在没有数据文件的情况下生成报告。</p>
-    </div>`;
+      <p class="form-error" id="inboxErr" role="alert" hidden></p>
+      <p class="sample">提示：在「生成报告」页上传文件会<b>替换</b>这里的全部文件；定时任务触发时若收件箱为空，会在没有数据文件的情况下生成报告。</p>
+    </section>`;
 
   const $ = (id) => body.querySelector("#" + id);
 
@@ -206,28 +193,31 @@ async function renderEditors(body, ctx) {
 
   function jobRowHTML(j) {
     const chans = (j.delivery_channels || []).map(channelLabel).join(" + ") || "未设置渠道";
-    const next = j.next_run_at ? `<span class="sch-job-next">下次：${esc(fmtNextRun(j.next_run_at))}</span>` : `<span class="muted">已暂停</span>`;
+    const next = j.next_run_at ? `下次：${esc(fmtNextRun(j.next_run_at))}` : "已暂停";
     const sub = isPickup(j)
       ? `每 5 分钟看一次文件夹 · 只算数字，不发送 · ${j.active ? `<a href="/settings" data-nav>在「设置」里查看</a>` : next}`
       : `${esc(cronLabel(j.cron_expr))} · ${esc(jobTypeLabel(j))} · ${esc(chans)} · ${next}`;
     return `<div class="sch-job" data-id="${esc(j.id)}">
-        <div class="sch-job-main">
-          <div class="sch-job-name">${esc(j.name_cn)}</div>
-          <div class="sch-job-sub">${sub}</div>
-        </div>
-        <div class="sch-job-acts">
+        <span><b>${esc(j.name_cn)}</b><small>${sub}</small></span>
+        <span class="acts">
           <label class="toggle" title="${j.active ? "已启用" : "已暂停"}">
-            <input type="checkbox" class="sch-toggle" ${j.active ? "checked" : ""}><span class="tknob"></span>
+            <input type="checkbox" class="sch-toggle" aria-label="启用「${esc(j.name_cn)}」" ${j.active ? "checked" : ""}><span class="tknob"></span>
           </label>
-          <button type="button" class="sch-del">删除</button>
-        </div>
+          <button type="button" class="link-btn sch-del">删除</button>
+        </span>
       </div>`;
   }
 
   function renderJobs(jobs) {
+    // The next REPORT decides what stands above the line.
+    const next = jobs.filter((j) => !isDigest(j) && !isPickup(j) && j.active && j.next_run_at)
+      .sort((a, b) => new Date(a.next_run_at) - new Date(b.next_run_at))[0];
+    ctx.head(next ? { title: `下一份报告，${fmtNextRun(next.next_run_at)} 自动送到。`, city: cityOf("CN") }
+      : { title: "还没有会自己送到的报告。", say: "设定「每周一 08:00」，报告自动生成并送到企业微信和邮箱。" });
     $("schJobs").innerHTML = jobs.length
-      ? jobs.map(jobRowHTML).join("")
-      : `<p class="muted" style="margin:6px 0 0;">还没有定时任务 — 用下面的表单创建一个，默认就是「每周一 08:00」。</p>`;
+      ? `<div class="rows two">${jobs.map(jobRowHTML).join("")}</div>`
+      : `<p class="muted">还没有定时任务。用下面的表单创建一个，默认就是「每周一 08:00」。</p>`;
+    if (!jobs.length) $("schNew").open = true;
   }
 
   // A failed list fetch is NOT "no jobs yet" (B1) — offer a retry instead of
@@ -239,7 +229,7 @@ async function renderEditors(body, ctx) {
     } catch (e) {
       const box = $("schJobs");
       if (!box || !body.isConnected) return;
-      box.innerHTML = `<p class="muted" style="margin:6px 0 0;">列表暂时加载不出来，可能是网络波动。
+      box.innerHTML = `<p class="muted">列表暂时加载不出来，可能是网络波动。
         <button type="button" class="link-btn" id="schJobsRetry">重试</button></p>`;
       box.querySelector("#schJobsRetry").addEventListener("click", () => {
         box.innerHTML = skeleton({ lines: 2 });
@@ -309,7 +299,7 @@ async function renderEditors(body, ctx) {
       renderJobs(jobs);
       const created = jobs.find((j) => j.id === data.job_id);
       $("schOk").hidden = false;
-      $("schOk").textContent = `已创建「${payload.name_cn}」${created && created.next_run_at ? ` — 下次运行：${fmtNextRun(created.next_run_at)}` : ""}`;
+      $("schOk").textContent = `已创建「${payload.name_cn}」${created && created.next_run_at ? `，下次运行：${fmtNextRun(created.next_run_at)}` : ""}`;
     } catch (err) {
       showErr(err.message);
     }
@@ -375,7 +365,7 @@ async function renderEditors(body, ctx) {
           <span class="file-size">${esc(fmtBytes(f.size || 0))}</span>
           <button type="button" class="file-rm" data-name="${esc(f.name)}" title="移除" aria-label="移除 ${esc(f.name)}">&times;</button>
         </li>`).join("")
-      : `<li class="muted" style="list-style:none;margin-top:8px;">收件箱是空的 — 拖入最近的经营数据，下次定时报告就会用上。</li>`;
+      : `<li class="muted">收件箱是空的。拖入最近的经营数据，下次定时报告就会用上。</li>`;
   }
 
   function showInboxErr(msg) {

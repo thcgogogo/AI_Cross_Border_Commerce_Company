@@ -8,7 +8,7 @@
        never run JS, so the brand must already be in the HTML (Phase 10 B5). -->
   <title>__PRODUCT_NAME__ · __PRODUCT_TAGLINE__</title>
   <meta name="description" content="给 Amazon 和 TikTok Shop 卖家：把报表拖进来，问一句话，就知道哪条广告该停、哪个货先补、哪笔钱还没到。开源免费，装在你自己的电脑上。" />
-  <meta name="theme-color" content="#05070d" />
+  <meta name="theme-color" content="#04060d" />
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
   <meta property="og:type" content="website" />
@@ -20,43 +20,49 @@
   <meta name="twitter:title" content="__PRODUCT_NAME__ · __PRODUCT_TAGLINE__" />
   <meta name="twitter:description" content="把报表拖进来，问一句话，就知道哪条广告该停、哪个货先补、哪笔钱还没到。开源免费，装在你自己的电脑上。" />
   <meta name="twitter:image" content="__BASE_URL__assets/og-card.png" />
+  <link rel="preload" href="/assets/fonts/sora.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/fonts.css" />
+  <link rel="stylesheet" href="/ui.css" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <!-- =====================================================================
-       SHELL (UI redesign Phase 2) — a minimal frame: top bar, <main id="view">,
-       and modals. Everything inside is rendered by the ES
-       modules under /js (main.js boots the router; views fill #view).
+       THE FRAME. One planet behind every page (js/planet.js; it is never loaded again, only its camera
+       moves), the name and the account on top, a menu that is pulled down from the top edge
+       (js/shell.js), and <main id="view">, which the router in js/main.js fills.
        ===================================================================== -->
-  <header class="topbar">
-    <div class="topbar-inner">
-      <button class="nav-toggle" id="navToggle" type="button" aria-label="打开菜单" aria-expanded="false" hidden>
-        <span class="nav-toggle-icon" aria-hidden="true"></span>
-      </button>
-      <button class="topbar-back" id="backBtn" type="button" aria-label="返回上一页" hidden>
-        <span aria-hidden="true">←</span>
-      </button>
-      <a class="brand" href="/" data-nav>
-        <span class="brand-mark" id="brandMark" aria-hidden="true"><svg viewBox="0 0 26 26" fill="none" stroke-width="2.2" stroke-linecap="round"><path d="M3 24A15 15 0 0 1 25 12.5" stroke="#edf3ff"/><path d="M1 13.4 24 3" stroke="#a9caff"/></svg></span>
-        <span class="brand-name" id="brandName">…</span>
-      </a>
-      <div class="account" id="account"></div>
-    </div>
+  <canvas id="globe" aria-hidden="true"></canvas>
+  <div id="labels" aria-label="可选城市"></div>
+
+  <header class="bar">
+    <a class="brand" href="/" data-nav>
+      <span class="brand-mark" id="brandMark" aria-hidden="true"><svg class="mark" viewBox="0 0 40 40"><path d="M5.6 39A29 29 0 0 1 38 9.3"/><line x1="2.6" y1="19" x2="35.5" y2="3.7"/></svg></span>
+      <b class="brand-name" id="brandName">…</b>
+    </a>
+    <div class="account" id="account"></div>
   </header>
 
-  <!-- The account area on phones (rendered by main.js). -->
-  <div class="sheet-backdrop" id="navSheetBackdrop" hidden></div>
-  <aside class="nav-sheet" id="navSheet" aria-hidden="true"></aside>
+  <div id="strip"></div><div id="veil"></div>
+  <div id="menu" hidden><div class="disc"></div>
+    <button id="pull" type="button" aria-expanded="false" aria-controls="pages"><span></span><svg viewBox="0 0 44 10" aria-hidden="true"><path d="M4 2Q22 13 40 2"/></svg></button>
+    <nav id="pages" aria-label="全部页面" inert></nav>
+  </div>
 
   <!-- The routed page. -->
-  <main id="view" class="view"></main>
+  <main id="view"></main>
 
-  <footer class="footer" id="footer"></footer>
+  <!-- 账户: 设置, help and 退出登录 (js/views/auth.js), and the earlier chats (js/shell.js). -->
+  <dialog class="sheet" id="mine" aria-label="账户和设置">
+    <button class="round" type="button" data-shut aria-label="关闭"><svg viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+    <div class="sheet-in"><section id="past" aria-label="以前的对话"></section><ul id="mineLinks"></ul></div>
+    <footer id="footer"></footer>
+  </dialog>
+  <p id="note" role="status"></p>
 
   <!-- 新手引导 overlay (rendered by js/views/onboarding.js). -->
   <div id="onboardRoot"></div>
 
-  <!-- Auth modals — 登录 / 注册 / 重置密码 (rendered by js/views/auth.js). -->
+  <!-- 登录 / 注册 / 重置密码 (rendered by js/views/auth.js). -->
   <div id="modalRoot"></div>
 
   <script type="module" src="/js/main.js"></script>

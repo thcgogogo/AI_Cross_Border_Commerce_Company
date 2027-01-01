@@ -1,5 +1,6 @@
 // ===========================================================================
-// settings.js — 设置 (/settings, and /model-keys from before): what the app needs to know once.
+// settings.js — 设置 (/settings, and /model-keys from before): what the app needs to know once, in four
+// parts with one shown at a time (/settings?part=data opens the last one):
 //
 //   模型密钥       the seller's own API keys (model_keys.js)
 //   产品成本表     where it is, and what is still missing in it
@@ -14,8 +15,9 @@
 // the seller's choice back. Neither calls a model.
 // ===========================================================================
 import * as api from "../api.js";
-import { esc, pageHead, skeletonCard } from "../components.js";
+import { esc, groupsHTML, showGroup, skeletonCard } from "../components.js";
 import { isAuthError, ownerOr, renderErrorState, requestLogin } from "../errors.js";
+import { headHTML } from "../finance.js";
 import { loadUsage } from "../state.js";
 import { mountStorage } from "../storage.js";
 import { mountTerms } from "../terms.js";
@@ -31,7 +33,8 @@ function costsHTML({ products }) {
     : `已有 ${products.length} 个商品${missing ? `，其中 ${missing} 个还缺成本` : ""}。`;
   return `<section class="card"><h2 class="acq-h">产品成本表</h2>
       <p class="muted">每个商品的售价和各项成本。每单最多能花多少广告费、哪些广告在亏钱，都从这里算出来。</p>
-      <p>${esc(have)} <a class="acq-link" href="/acquisition" data-nav>打开「产品成本表」</a></p></section>`;
+      <p>${esc(have)}</p>
+      <div class="usage-acts"><a class="ghost-btn" href="/acquisition" data-nav>打开「产品成本表」</a></div></section>`;
 }
 
 // ---- 自动收取文件 ------------------------------------------------------------------
@@ -40,7 +43,7 @@ const PICKUP_POLL_MS = 2000;
 function pickupStatusHTML(d) {
   const out = [];
   const list = (title, rows) => {
-    if (rows.length) out.push(`<div class="td-sub-title">${title}</div><ul class="td-pick-list">${rows.map((r) => `<li>${r}</li>`).join("")}</ul>`);
+    if (rows.length) out.push(`<h3>${title}</h3><ul class="td-pick-list">${rows.map((r) => `<li>${r}</li>`).join("")}</ul>`);
   };
   if (d.folder_error) out.push(`<p class="form-error">${esc(d.folder_error)}</p>`);
   if (d.settling.length) list("刚放入，稍后读取", d.settling.map(esc));
@@ -56,7 +59,7 @@ function pickupHTML(d) {
   const needs = d.workflows.map((w) => `<li><b>${esc(w.label)}</b>：${w.needs.map(esc).join(" + ")}${
     w.extra.length ? `（可加 ${w.extra.map(esc).join("、")}）` : ""}</li>`).join("");
   return `<section class="card td-digest">
-      <div class="td-sec-title">自动收取文件</div>
+      <h2 class="acq-h">自动收取文件</h2>
       <p class="muted">把平台、银行、报关等导出文件放进一个文件夹，系统每 ${esc(d.every_minutes)} 分钟看一次，认出后自动核算，结果会出现在聊天和「今日」里。只读取这一个文件夹，不会改动、移动或删除你的文件；不调用模型，没有模型费用。</p>
       <div class="td-digest-row">
         <label class="toggle" title="开启或关闭自动收取"><input type="checkbox" id="tdPickupOn" aria-label="开启自动收取文件" ${d.enabled ? "checked" : ""}><span class="tknob"></span></label>
@@ -94,7 +97,7 @@ function digestStatusHTML(d) {
 function digestHTML(d) {
   const on = (c) => ((d.channels || []).includes(c) ? "checked" : "");
   return `<section class="card td-digest">
-      <div class="td-sec-title">今日晨报</div>
+      <h2 class="acq-h">今日晨报</h2>
       <p class="muted">每天早上把「今日」的要点发给你：现金、最该处理的几件事、数据带来的变化。没有需要处理的事项或变化时不发送。</p>
       <div class="td-digest-row">
         <label class="toggle" title="开启或关闭晨报"><input type="checkbox" id="tdDigestOn" aria-label="开启今日晨报" ${d.enabled ? "checked" : ""}><span class="tknob"></span></label>
@@ -103,13 +106,13 @@ function digestHTML(d) {
         <span class="muted">北京时间</span>
       </div>
       <div class="td-digest-row">
-        <label class="ob-check"><input type="checkbox" id="tdDigestEmail" ${on("email")}> 邮箱 ${esc(d.email)}</label>
-        <label class="ob-check"><input type="checkbox" id="tdDigestWechat" ${on("wechat")} ${d.wechat_ready || on("wechat") ? "" : "disabled"}> 企业微信群机器人</label>
+        <label><input type="checkbox" id="tdDigestEmail" ${on("email")}>邮箱 ${esc(d.email)}</label>
+        <label><input type="checkbox" id="tdDigestWechat" ${on("wechat")} ${d.wechat_ready || on("wechat") ? "" : "disabled"}>企业微信群机器人</label>
       </div>
       ${d.email_ready ? "" : `<p class="muted">${ownerOr("这个站点还没有配置发信服务（.env 里的 SMTP_*），邮件暂时发不出去。",
     "这个站点还没有设置发邮件，邮件暂时发不出去。", "no_mail")}</p>`}
       ${d.wechat_ready ? "" : `<p class="muted">要发到企业微信，请先在<a href="/schedule" data-nav>定时与送达</a>保存群机器人地址。</p>`}
-      <div class="td-actions"><button type="button" class="ghost-btn td-digest-save">保存</button></div>
+      <div class="usage-acts"><button type="button" class="ghost-btn td-digest-save">保存</button></div>
       <p class="td-msg form-error" hidden></p>
       <p class="sch-ok" hidden></p>
       <div class="muted td-digest-status">${digestStatusHTML(d)}</div>
@@ -117,16 +120,23 @@ function digestHTML(d) {
 }
 
 // ---------------------------------------------------------------------------
+const PARTS = [["keys", "模型密钥"], ["shop", "店铺和文件"], ["account", "账户"], ["data", "我的数据"]];
+
 export async function mount(el) {
-  el.innerHTML = `<div class="page page-narrow acq settings">${pageHead("设置",
-    "填好一次就不用再管。密钥的费用由服务商直接向你收取，这里不收钱，也不加价。")}
-    <h2 class="set-h">模型密钥</h2><div data-part="keys">${skeletonCard()}</div>
-    <h2 class="set-h">店铺和文件</h2>
-    <div data-part="costs"></div><div data-part="pickup"></div><div data-part="digest"></div>
-    <h2 class="set-h">账户</h2><div data-part="password"></div>
-    <h2 class="set-h">我的数据</h2><div data-part="storage"></div><div data-part="mine">${skeletonCard()}</div>
-    <div data-part="terms"></div></div>`;
+  const asked = new URLSearchParams(location.search).get("part");
+  const first = PARTS.some(([key]) => key === asked) ? asked : "keys";
+  el.innerHTML = `<div class="page settings" data-camera="soon">
+    <header>${headHTML({ title: "填好一次，就不用再管。", say: "密钥的费用由服务商直接向你收取，这里不收钱，也不加价。" })}</header>
+    <div class="stage flat" data-stage></div>
+    ${groupsHTML(PARTS, first, "设置")}
+    <div class="cover">
+      <div data-in="keys" data-part="keys">${skeletonCard()}</div>
+      <div data-in="shop"><div data-part="costs"></div><div data-part="pickup"></div><div data-part="digest"></div></div>
+      <div data-in="account" data-part="password"></div>
+      <div data-in="data"><div data-part="storage"></div><div data-part="mine">${skeletonCard()}</div><div data-part="terms"></div></div>
+    </div></div>`;
   const page = el.firstElementChild;
+  showGroup(page, first);
   const part = (name) => page.querySelector(`[data-part="${name}"]`);
   let timer = 0;
 
@@ -190,7 +200,8 @@ export async function mount(el) {
   page.addEventListener("click", (e) => {
     const button = e.target.closest("button");
     if (!button) return;
-    if (button.classList.contains("td-digest-save")) saveDigest(button);
+    if (button.dataset.group) showGroup(page, button.dataset.group);
+    else if (button.classList.contains("td-digest-save")) saveDigest(button);
     else if (button.classList.contains("td-pickup-check")) changePickup(button, api.checkTodayPickup);
   });
 

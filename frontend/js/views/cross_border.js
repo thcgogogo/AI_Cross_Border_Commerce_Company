@@ -1,19 +1,18 @@
 // ===========================================================================
 // cross_border.js — 跨境财务 (cross-border finance hub).
 //
-// ONE section that consolidates the formerly-separate 对账 (回款核对+收汇结汇) and
-// 应收账款+催收 surfaces behind a 贸易方式 (trade-mode) selector and mode-gated
-// sub-tabs. The seller picks their 贸易方式 once (persisted to the company brain);
-// that gates which sub-tabs render. The 回款核对 and 账龄+催收 sub-tabs REUSE the
-// existing recon.js / ar.js views verbatim (re-homed via their `base` path) — the
-// engines and their endpoints are untouched. The remaining facets (三流合一, 发票
-// 审核, 退税, 无票免税) land in later phases and show a phase-gated preview for now.
+// ONE section for every check of the money, the invoices and the taxes. The seller picks their 贸易方式
+// (trade mode) once, stored in the company brain; it decides which checks stand under the line. This file
+// draws what they share: the head with the one large amount, the line, the choice of a check and the mode.
+// Each check is a view of its own (cash_position.js, recon.js, ar.js, and cb_engine.js for the four
+// evidence engines). It is mounted into the body and says through `ctx.head(…)` what stands on top.
 //
 // Customer-safe throughout: this view only calls /api/cross-border/settings plus
-// the customer-safe /api/recon|ar/* endpoints — no models, tokens, or ¥ COGS.
+// the customer-safe /api/recon|ar|cash|crossborder/* endpoints — no models, tokens, or ¥ COGS.
 // ===========================================================================
 import * as api from "../api.js";
-import { esc, tabsHTML } from "../components.js";
+import { esc } from "../components.js";
+import { headHTML } from "../finance.js";
 import * as recon from "./recon.js";
 import * as ar from "./ar.js";
 import * as cbEngine from "./cb_engine.js";
@@ -28,22 +27,13 @@ const MODES = [
   { key: "1210", label: "1210 保税" },
 ];
 
-// Every facet of the hub. `cash` (the forward capstone), `recon` and `ar` are live (reuse the
-// existing views); the rest are phase-gated previews until their engines ship.
 const SUBTABS = {
-  cash:      { label: "现金位置 / 资金跑道", live: true },
-  recon:     { label: "回款核对 + 收汇结汇", live: true },
-  threeflow: { label: "三流合一核验", live: false },
-  rebate:    { label: "退税核算", live: false },
-  vatexempt: { label: "无票免税 + 核定征收", live: false },
-  invoice:   { label: "发票审核", live: false },
-  ar:        { label: "账龄 + 催收", live: true },
+  cash: "现金位置 / 资金跑道", recon: "回款核对 + 收汇结汇", threeflow: "三流合一核验", rebate: "退税核算",
+  vatexempt: "无票免税 + 核定征收", invoice: "发票审核", ar: "账龄 + 催收",
 };
 
-// 贸易方式 → the ordered sub-tabs that render for that mode (plan §3 gating).
-// 现金位置 (the forward capstone) is the universal LEAD tab — it CONSUMES the other tabs'
-// reconciled output, so it sits first in every mode. 回款核对 + 三流合一 are universal too;
-// the tax/AR facet is mode-specific.
+// 贸易方式 → the checks that belong to it, in order. 现金位置 leads in every mode: it uses what the others
+// have reconciled. 回款核对 + 三流合一 are universal too; the tax/AR facet is mode-specific.
 const GATING = {
   "9810":    ["cash", "recon", "threeflow", "rebate", "invoice"],
   "general": ["cash", "recon", "threeflow", "rebate", "invoice"],
@@ -67,57 +57,45 @@ export async function mount(el, ctx) {
     if (s.mode) mode = s.mode;
   } catch (e) { /* unavailable — fall back to the default mode */ }
 
-  el.innerHTML = `<div class="cbf-topbar page-narrow">
-    <div class="cbf-head">
-      <div class="cbf-head-text">
-        <h1 class="cbf-title">跨境财务</h1>
-        <p class="cbf-lead">出口跨境电商的钱、票、税一站核对：回款是否到账结汇、单证是否合规、税务怎么处理 — 每个数字可溯源。</p>
-      </div>
-      <label class="cbf-mode">
-        <span class="cbf-mode-label">贸易方式</span>
-        <select id="cbfMode" class="field-input">
-          ${MODES.map((m) =>
-            `<option value="${esc(m.key)}" ${m.key === mode ? "selected" : ""}>${esc(m.label)}</option>`).join("")}
-        </select>
-      </label>
-    </div>
-    <div id="cbfTabs" class="cbf-tabs"></div>
-  </div>
-  <div id="cbfBody"></div>`;
-
-  const tabsHost = el.querySelector("#cbfTabs");
+  // A result has a way back in its head instead of the choices.
+  el.innerHTML = `<div class="page fin" data-camera="today">
+    <header id="cbfHead"></header>
+    <div class="stage" data-stage></div>
+    ${runId ? "" : `<nav id="cbfTabs" class="choices" aria-label="跨境财务"></nav>
+    <label class="cbf-mode"><span>贸易方式</span><span class="pick"><select id="cbfMode" class="field-input">
+      ${MODES.map((m) => `<option value="${esc(m.key)}" ${m.key === mode ? "selected" : ""}>${esc(m.label)}</option>`).join("")}
+    </select></span></label>`}
+    <div id="cbfBody" class="cover"></div>
+  </div>`;
+  const page = el.firstElementChild;
   const bodyHost = el.querySelector("#cbfBody");
 
-  const renderTabs = (m) => {
-    const keys = tabKeysFor(m, activeTab);
-    tabsHost.innerHTML = tabsHTML(keys.map((k) => ({ key: k, label: SUBTABS[k].label })), activeTab);
+  if (!runId) {
+    const tabsHost = el.querySelector("#cbfTabs");
+    const renderTabs = (m) => {
+      tabsHost.innerHTML = tabKeysFor(m, activeTab).map((k) =>
+        `<a href="/cross-border/${k}" data-nav${k === activeTab ? ' aria-current="page"' : ""}>${esc(SUBTABS[k])}</a>`).join("");
+    };
+    renderTabs(mode);
+
+    // 贸易方式 change → persist to the brain, draw the choices again; if the open one
+    // does not belong to the new mode, go to the first.
+    el.querySelector("#cbfMode").addEventListener("change", async (e) => {
+      const newMode = e.target.value;
+      try { await api.saveCrossBorderSettings({ mode: newMode }); } catch (ex) { /* best-effort */ }
+      renderTabs(newMode);
+      const allowed = GATING[newMode] || GATING[DEFAULT_MODE];
+      if (!allowed.includes(activeTab) && activeTab !== DEFAULT_TAB) {
+        ctx.navigate(`/cross-border/${DEFAULT_TAB}`);
+      }
+    });
+  }
+
+  const subCtx = {
+    params: { runId }, navigate: ctx.navigate, base: `/cross-border/${activeTab}`,
+    // What stands above the line, and the city it touches (js/market.js) once there is a figure.
+    head(h) { page.dataset.city = h.city || ""; el.querySelector("#cbfHead").innerHTML = headHTML(h); },
   };
-  renderTabs(mode);
-
-  // Tab click → navigate to that sub-tab (the router re-mounts this view).
-  tabsHost.addEventListener("click", (e) => {
-    const btn = e.target.closest(".tab");
-    if (!btn) return;
-    const key = btn.dataset.tab;
-    if (key && key !== activeTab) ctx.navigate(`/cross-border/${key}`);
-  });
-
-  // 贸易方式 change → persist to the brain, re-gate the tab bar; if the active tab
-  // is no longer in the new mode's set, fall back to 回款核对.
-  el.querySelector("#cbfMode").addEventListener("change", async (e) => {
-    const newMode = e.target.value;
-    try { await api.saveCrossBorderSettings({ mode: newMode }); } catch (ex) { /* best-effort */ }
-    renderTabs(newMode);
-    const allowed = GATING[newMode] || GATING[DEFAULT_MODE];
-    if (!allowed.includes(activeTab) && activeTab !== DEFAULT_TAB) {
-      ctx.navigate(`/cross-border/${DEFAULT_TAB}`);
-    }
-  });
-
-  // Mount the active sub-tab's body. recon/ar reuse their existing views verbatim,
-  // re-homed via `base`; the new evidence engines (threeflow/rebate/invoice/vatexempt)
-  // all go through the one config-driven cb_engine view.
-  const subCtx = { params: { runId }, navigate: ctx.navigate, base: `/cross-border/${activeTab}` };
   let subCleanup = null;
   if (activeTab === "cash") subCleanup = await cashPosition.mount(bodyHost, subCtx);
   else if (activeTab === "recon") subCleanup = await recon.mount(bodyHost, subCtx);
@@ -127,11 +105,9 @@ export async function mount(el, ctx) {
   return () => { if (typeof subCleanup === "function") subCleanup(); };
 }
 
-// The mode's gated tab set, with the currently-active tab force-included (so a deep
-// link to a tab the mode wouldn't otherwise show — e.g. /cross-border/ar while in
-// 9810 — still renders and is selectable), de-duplicated, order preserved.
+// The mode's checks, with the open one always among them (so a deep link to one that
+// the mode wouldn't otherwise show, e.g. /cross-border/ar while in 9810, still has its place).
 function tabKeysFor(mode, activeTab) {
   const base = GATING[mode] || GATING[DEFAULT_MODE];
-  const keys = base.includes(activeTab) ? base.slice() : [...base, activeTab];
-  return keys.filter((k, i) => SUBTABS[k] && keys.indexOf(k) === i);
+  return base.includes(activeTab) ? base : [...base, activeTab];
 }

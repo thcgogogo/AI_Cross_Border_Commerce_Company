@@ -11,10 +11,10 @@ import { NOTICE, NOTICE_MORE } from "../usage.js";
 
 function recordsHTML(u) {
   if (!u.available) {
-    return `<section class="card" data-part="records"><h3 class="acq-h">使用记录</h3>
+    return `<section class="card" data-part="records"><h2 class="acq-h">使用记录</h2>
       <p class="muted">这个站点没有开启使用记录，不会记录你怎样使用它。</p></section>`;
   }
-  return `<section class="card" data-part="records"><h3 class="acq-h">使用记录</h3>
+  return `<section class="card" data-part="records"><h2 class="acq-h">使用记录</h2>
       <p class="muted">${NOTICE} 最多保留 ${esc(u.keep_days)} 天。${NOTICE_MORE}</p>
       <div class="td-digest-row">
         <label class="toggle" title="开启或关闭使用记录"><input type="checkbox" id="usageOn" aria-label="记录我的使用情况" ${u.recording ? "checked" : ""}><span class="tknob"></span></label>
@@ -26,12 +26,12 @@ function recordsHTML(u) {
       <p class="form-ok" role="status" hidden></p><p class="form-error" role="alert" hidden></p></section>`;
 }
 
-const copyHTML = () => `<section class="card"><h3 class="acq-h">下载我的数据</h3>
+const copyHTML = () => `<section class="card"><h2 class="acq-h">下载我的数据</h2>
       <p class="muted">一个 ZIP 文件，里面是本站保存的关于你的全部内容：账户资料、填写的成本和答案、上传的文件、报告、聊天和使用记录。不含密码和模型密钥。文件里有你的经营数据，请放在安全的地方。</p>
       <div class="usage-acts"><a class="ghost-btn" href="${api.exportURL}" download>下载</a></div></section>`;
 
 function endHTML(u) {
-  return `<section class="card"><h3 class="acq-h">删除账户</h3>${u.is_owner
+  return `<section class="card"><h2 class="acq-h">删除账户</h2>${u.is_owner
     ? `<p class="muted">你是站点所有者，这个账户不能在这里删除，否则另一个账户会变成所有者。</p>`
     : `<p class="muted">删除你的账户和本站保存的全部内容，包括上传的文件、报告、聊天、成本表、模型密钥和使用记录。<b>不能恢复。</b>想留一份的话，请先下载。你电脑里的原文件不会改动。备份里的副本由站点所有者按期清除。</p>
       <details class="td-group"><summary>我要删除账户</summary>
@@ -42,11 +42,11 @@ function endHTML(u) {
 }
 
 function gone(left) {
-  return `<div class="page page-narrow"><section class="card" style="margin-top:40px">
-      <h1 class="acq-h">账户已经删除</h1>
-      <p>你的账户和本站保存的内容都已删除。</p>
+  return `<div class="page" data-camera="soon"><h1>账户已经删除。</h1>
+      <p class="say">你的账户和本站保存的内容都已删除。</p>
       ${left ? `<p class="form-error">有 ${esc(left)} 个文件或文件夹没有删掉。请告诉站点所有者，程序的记录里写着是哪些。</p>` : ""}
-      <p><a class="acq-link" href="/" data-nav>回到首页</a></p></section></div>`;
+      <div class="stage" data-stage></div>
+      <div class="cover"><p class="acts"><a class="quiet" href="/" data-nav>回到首页</a></p></div></div>`;
 }
 
 export async function mountMyData(el) {
@@ -102,8 +102,6 @@ export async function mountMyData(el) {
       const { left } = await api.deleteAccount(form.querySelector("input").value);
       const view = document.getElementById("view");
       setAccount(null);
-      const back = document.getElementById("backToChat");
-      if (back) back.remove();
       view.innerHTML = gone(left);
       window.scrollTo(0, 0);
     } catch (err) {

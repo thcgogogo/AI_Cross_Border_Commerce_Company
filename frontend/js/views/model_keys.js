@@ -29,8 +29,8 @@ export async function askForKey(box) {
   let why = "";
   try { why = (await api.getModelKeys()).missing; } catch (e) { /* the server says it when asked */ }
   if (why && box) {
-    box.innerHTML = `<div class="card"><p class="acq-why">${esc(why)}</p>
-      <p><a class="run-btn" href="/settings" data-nav>去「设置」填写密钥</a></p></div>`;
+    box.innerHTML = `<div class="ask-key"><p>${esc(why)}</p>
+      <p><a class="ghost-btn" href="/settings" data-nav>去「设置」填写密钥</a></p></div>`;
   }
   return !!why;
 }
@@ -53,13 +53,13 @@ function savedHTML(p, data) {
       <div class="acq-tools"><button type="button" class="link-btn acq-del" data-do="delete">删除</button></div>`;
   }
   return `<p class="mk-saved"><span class="pill ${s.ok ? "pill-done" : "pill-error"}">${s.ok ? "可以用" : "不能用"}</span>
-      <b>•••• ${esc(s.last4)}</b> <span class="muted">${esc(s.region_label)}，${esc(s.checked_on)} 测试</span></p>
+      <b class="num">•••• ${esc(s.last4)}</b> <span class="muted">${esc(s.region_label)}，${esc(s.checked_on)} 测试</span></p>
     ${s.ok ? "" : `<p class="acq-why">服务商现在不接受这个密钥。可能是你在服务商那里删除或限制了它，请换一个。</p>`}
     <div class="acq-tools"><button type="button" class="ghost-btn" data-do="check">再测一次</button>
       <button type="button" class="link-btn acq-del" data-do="delete">删除</button></div>`;
 }
 
-function formHTML(p) {
+function formHTML(p, main) {
   const at = (p.saved && p.saved.region) || p.regions[0].key;
   const form = `<form class="mk-form" novalidate>
       <div class="acq-grid">
@@ -69,7 +69,7 @@ function formHTML(p) {
         <div class="field"><label class="field-label" for="mkK_${esc(p.key)}">API 密钥</label>
           <input class="field-input" id="mkK_${esc(p.key)}" name="api_key" type="password" autocomplete="off"
             autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true"></div></div>
-      <div class="acq-tools"><button type="submit" class="run-btn">测试并保存</button>
+      <div class="acq-tools"><button type="submit" class="${main && !(p.saved && p.saved.ok) ? "run-btn" : "ghost-btn"}">测试并保存</button>
         <span data-get></span></div></form>`;
   return p.saved && !p.saved.unreadable
     ? `<details class="acq-more"><summary>换一个密钥</summary>${form}</details>` : form;
@@ -79,10 +79,10 @@ const guideHTML = (p) => (p.guide ? `<details class="acq-more" ${p.saved ? "" : 
       <ol class="acq-notes">${p.guide.steps.map((s) => `<li>${linked(s, p.guide.pages)}</li>`).join("")}</ol>
       <p class="muted">${linked(p.guide.free, p.guide.pages)}</p></details>` : "");
 
-const cardHTML = (p, data) => `<section class="card" data-provider="${esc(p.key)}">
+const cardHTML = (p, data, main) => `<section class="card" data-provider="${esc(p.key)}">
     <h2 class="acq-h">${esc(p.label)}</h2>
     <p class="muted">${esc(p.uses)}</p>
-    ${savedHTML(p, data)}${formHTML(p)}
+    ${savedHTML(p, data)}${formHTML(p, main)}
     <div class="acq-msg" role="status"></div>
     ${guideHTML(p)}
     <p class="muted acq-id">怕花太多：${link(p.limit[0], p.limit[1])}。这要在服务商的后台设，这里管不住它的账单。</p>
@@ -104,7 +104,8 @@ function writerHTML(data) {
 }
 
 const costHTML = ({ all, cost: { month, yuan } }) => `<section class="card"><h2 class="acq-h">这个月的 AI 费用</h2>
-    <p>${esc(month)}大约 <b>${yuan > 0 && yuan < 0.01 ? "不到 ¥0.01" : esc(cny(yuan))}</b>。</p>
+    <p class="big m">${yuan > 0 && yuan < 0.01 ? "不到 ¥0.01" : esc(cny(yuan))}</p>
+    <p>${esc(month)}，大约。</p>
     <p class="muted">按模型的公开标价估算。实际费用以服务商的账单为准，阿里云的密钥就看阿里云的账单：免费额度、折扣和中途断掉的调用，这里都算不准。${
   all ? "" : "Fusion 的对话没有算在内。"}</p></section>`;
 
@@ -112,7 +113,7 @@ const keysHTML = (data) => `
     ${noticeHTML(data.notice, true)}
     ${exposed() ? `<div class="card"><p class="acq-why">这个网址以 http 开头，没有加密，别人可能在网络上看到你输入的密钥。请先给网站开启 https，再来填写。</p></div>` : ""}
     <p class="mk-writer">${writerHTML(data)}</p>
-    ${data.providers.map((p, i) => cardHTML(p, data) + (i ? "" : costHTML(data))).join("")}
+    ${data.providers.map((p, i) => cardHTML(p, data, !i) + (i ? "" : costHTML(data))).join("")}
     <details class="acq-more"><summary>密钥放在哪里，会怎么用</summary>
       <ul class="acq-notes">
         <li>密钥加密后存在这个站点的服务器上，不进数据库，也不在数据库的备份里。</li>

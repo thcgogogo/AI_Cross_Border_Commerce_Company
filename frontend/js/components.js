@@ -175,6 +175,44 @@ export function feedRowHTML(a) {
     </li>`;
 }
 
+// ---- the pieces of the design --------------------------------------------------
+// A title that breaks after its commas, so that no line is left with one word.
+export const phrases = (text) => (String(text == null ? "" : text).match(/[^，]+，?/g) || [])
+  .map((part) => `<span>${esc(part)}</span>`).join("");
+
+// A verdict in one word with its dot. Gold: something to do, or earning. A coral ring: losing money. A dim
+// ring: nothing to do, or not known yet. The word is always there, so nobody needs the colour.
+const LOSING = new Set(["停投", "降价", "查退款", "暂停", "降佣金", "访客减少", "转化下降", "没曝光", "没点击", "没购买", "丢了购买按钮", "缺货", "亏钱",
+  "利润不够", "赚不到", "先别卖", "太挤", "需求在降", "突然爆发", "到货时已过季", "停", "有问题", "未到账", "逾期"]);
+const RESTING = new Set(["观察", "数据不足", "没有下降", "没有明显变化", "还不知道", "看不出来", "没有要处理的", "没有记录", "已上线", "已做", "不做", "稍后",
+  "等待中", "先不看", "没有数据"]);
+export function act(word, look) {
+  const how = look || (LOSING.has(word) ? "bad" : RESTING.has(word) ? "off" : "");
+  return `<span class="act${how ? ` ${how}` : ""}${String(word).length > 4 ? " long" : ""}">${esc(word)}</span>`;
+}
+
+// One row: what to do | what and why | the figure. With `more` (HTML) it opens; `open` shows it opened.
+// `name` and `why` are text, `act` is HTML (act(…)) and may be left out in a list of `.rows.two`. `unit` is
+// a word under the figure that says what it is; `mark` is HTML behind the name.
+export function rowHTML({ act: verdict = "", name, mark = "", why = "", value = "", unit = "", more = "", open = false, attrs = "" }) {
+  const head = `${verdict}<span><b>${esc(name)}</b>${mark ? ` ${mark}` : ""}${why ? `<small>${esc(why)}</small>` : ""}</span><span class="v">${
+    esc(value)}${unit ? `<small>${esc(unit)}</small>` : ""}</span>`;
+  return more ? `<details${open ? " open" : ""}${attrs}><summary>${head}</summary><div class="more">${more}</div></details>` : `<div${attrs}>${head}</div>`;
+}
+
+// Figures side by side, each under its name. `pairs`: [[label, text or HTML of the figure], …]
+export const factsHTML = (pairs) => (pairs.length
+  ? `<dl class="facts">${pairs.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>` : "");
+
+// ---- a long page in parts, one shown at a time ------------------------------------
+// The choice stands under the line; what belongs to a part carries its key in data-in.
+export const groupsHTML = (groups, at, label) => `<div class="choices" role="group" aria-label="${esc(label)}">${groups.map(([key, name]) =>
+  `<button type="button" data-group="${key}" aria-pressed="${key === at}">${esc(name)}</button>`).join("")}</div>`;
+export function showGroup(page, key) {
+  page.querySelectorAll("[data-group]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.group === key)));
+  page.querySelectorAll("[data-in]").forEach((el) => { el.hidden = el.dataset.in !== key; });
+}
+
 // ---- page scaffolding ------------------------------------------------------------
 export function pageHead(title, lead, badge) {
   return `<h1 class="page-h">${esc(title)}${badge ? `<span class="soon-badge">${esc(badge)}</span>` : ""}</h1>

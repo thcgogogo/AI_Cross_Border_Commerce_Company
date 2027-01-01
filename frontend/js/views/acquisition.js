@@ -1,28 +1,29 @@
 // ===========================================================================
 // acquisition.js — 获客: winning more customers for products the seller already sells.
 //
-// 总览 holds the 产品成本表 and each product's 获客上限, the most it can spend to win one
-// order and still keep the profit the seller chose. Each platform the seller has a product
-// on gets its own tab: Amazon finds out why a product sells less (acquisition_traffic.js),
+// /acquisition (获客) holds the 产品成本表 and each product's 获客上限, the most it can spend to win one
+// order and still keep the profit the seller chose: a name typed on the line starts a product, each
+// product is a row with that one figure. Every platform has a page of its own whose title says what
+// waits there: Amazon finds out why a product sells less (acquisition_traffic.js),
 // judges search terms by the limit (acquisition_ads.js) and turns it into ACOS targets;
 // TikTok Shop ranks creators by profit (acquisition_creators.js), says who to write to today
 // (acquisition_outreach.js, a card with its own listeners) and splits the limit between creator
 // commission and ads. 发现新品 (acquisition_ideas.js and acquisition_discover.js, cards of
-// their own) is about products the seller does not sell yet, so its tab is always there. Python computes every number
+// their own) is about products the seller does not sell yet. Python computes every number
 // (GET /api/acquisition, …/ads, …/traffic, …/creators, …/discover); this view lays them out
 // and sends the seller's inputs back.
 // ===========================================================================
 import * as api from "../api.js";
-import { esc, pageHead, tabsHTML, skeletonCard } from "../components.js";
+import { act, esc, factsHTML, phrases, rowHTML, skeleton } from "../components.js";
 import { renderErrorState, isAuthError, requestLogin } from "../errors.js";
-import { adsHTML, day, errorHTML, money, resultsHTML, weeklyHTML } from "./acquisition_ads.js";
+import { cityOf } from "../market.js";
+import { adsHTML, costBadge, day, errorHTML, money, resultsHTML, weeklyHTML } from "./acquisition_ads.js";
 import { creatorsHTML } from "./acquisition_creators.js";
 import { discoverCard } from "./acquisition_discover.js";
 import { ideasCard } from "./acquisition_ideas.js";
 import { outreachCard } from "./acquisition_outreach.js";
 import { trafficHTML } from "./acquisition_traffic.js";
 
-const DISCOVER = { key: "discover", label: "发现新品" };
 const NUMBER_FIELDS = [
   // [field, label, unit ("" = the currency), hint, optional]
   ["price", "售价", "", "买家实际付的价格，扣除折扣后"],
@@ -40,13 +41,7 @@ const times = (n) => Number(n).toFixed(2);
 
 const productTitle = (p) => p.name || p.product_id;
 
-// `why` is the reason the row has no answer, "" when it has one.
-function productCell(p, idLabel, why, platform = "") {
-  const meta = [platform, `${idLabel} ${p.product_id}`, p.sku && `SKU ${p.sku}`].filter(Boolean).join(" · ");
-  return `<b>${esc(productTitle(p))}</b><div class="muted acq-id">${esc(meta)}</div>
-    ${why ? `<div class="acq-why">${esc(why)}</div>` : ""}
-    ${p.costs_stale ? `<span class="td-badge td-badge-stale">成本 ${esc(p.costs_age_days)} 天没更新</span>` : ""}`;
-}
+const metaText = (p, idLabel, platform = "") => [platform, `${idLabel} ${p.product_id}`, p.sku && `SKU ${p.sku}`].filter(Boolean).join(" · ");
 
 // Why a product has no limit, in words. Empty when it has one.
 function problem(p) {
@@ -59,53 +54,49 @@ function problem(p) {
   return "";
 }
 
-// ---- 总览: the cost sheet ------------------------------------------------------
+// ---- 获客: the cost sheet ------------------------------------------------------
+const FEW = 8;                        // more products than this fold away
+
+function productRow(p, platform) {
+  const why = problem(p);
+  return rowHTML({ act: act(why ? (p.limit.state === "missing" ? "没填完" : p.limit.state === "loss" ? "亏钱" : "利润不够") : "算好了", why ? (p.limit.state === "missing" ? "off" : "bad") : ""),
+    name: productTitle(p), mark: costBadge(p), why: why || metaText(p, platform.id_label, platform.label), value: money(p.limit.spend, p.currency), unit: "每单最多花",
+    attrs: ` data-row="${esc(p.id)}"`, more: `${factsHTML([["售价", esc(money(p.price, p.currency))], ["成本合计", esc(money(p.limit.other_costs, p.currency))],
+      ["想留利润", esc(money(p.keep_profit, p.currency))], ["占售价", esc(pct(p.limit.limit_pct))]])}
+      ${why ? `<p class="muted">${esc(metaText(p, platform.id_label, platform.label))}</p>` : ""}
+      <div class="acq-answers"><button type="button" class="link-btn" data-act="edit">编辑</button>
+        <button type="button" class="link-btn" data-act="delete">删除</button></div>` });
+}
+
 function sheetHTML(data) {
-  const label = Object.fromEntries(data.platforms.map((p) => [p.key, p]));
-  const rows = data.products.map((p) => {
-    return `<tr data-id="${esc(p.id)}">
-      <td>${productCell(p, label[p.platform].id_label, problem(p), label[p.platform].label)}</td>
-      <td class="num acq-wide">${esc(money(p.price, p.currency))}</td>
-      <td class="num acq-wide">${esc(money(p.limit.other_costs, p.currency))}</td>
-      <td class="num acq-wide">${esc(money(p.keep_profit, p.currency))}</td>
-      <td class="num acq-key">${esc(money(p.limit.spend, p.currency))}</td>
-      <td class="num acq-wide">${esc(pct(p.limit.limit_pct))}</td>
-      <td class="acq-row-acts">
-        <button type="button" class="link-btn" data-act="edit">编辑</button>
-        <button type="button" class="link-btn acq-del" data-act="delete">删除</button></td>
-    </tr>`;
-  }).join("");
+  const platform = Object.fromEntries(data.platforms.map((p) => [p.key, p]));
+  const rows = data.products.map((p) => productRow(p, platform[p.platform]));
+  const rest = rows.slice(FEW);
   return `<section class="card">
-      <h2 class="acq-h">产品成本表</h2>
-      <p class="muted">「每单最多花」= 售价 − 所有成本 − 你想留的利润，广告费和达人佣金都从这里出。有退款时，退掉的订单按成本全部损失计算。</p>
-      ${toolsHTML()}
-      <div class="acq-scroll"><table class="acq-table">
-        <thead><tr><th>商品</th><th class="num acq-wide">售价</th><th class="num acq-wide">成本合计</th>
-          <th class="num acq-wide">想留利润</th><th class="num">每单最多花</th><th class="num acq-wide">占售价</th><th></th></tr></thead>
-        <tbody>${rows}</tbody></table></div>
+      <h2 class="sr">产品成本表</h2>
+      <div class="rows">${rows.slice(0, FEW).join("")}</div>
+      ${rest.length ? `<details class="acq-more" data-keep="products"><summary>还有 ${rest.length} 个商品</summary><div class="rows">${rest.join("")}</div></details>` : ""}
+      <p class="sample">「每单最多花」= 售价 − 所有成本 − 你想留的利润，广告费和达人佣金都从这里出。有退款时，退掉的订单按成本全部损失计算。</p>
     </section>`;
 }
 
-function toolsHTML() {
-  return `<div class="acq-tools">
-      <button type="button" class="ghost-btn" data-act="add">添加商品</button>
-      <button type="button" class="ghost-btn" data-act="import">从文件导入</button>
-      <a class="acq-link" href="/api/acquisition/template" download>下载 Excel 模板</a>
-      <input type="file" accept=".xlsx,.csv" class="acq-file" hidden>
-    </div>
-    <div class="acq-msg" role="status"></div>`;
+// The title and the line a new product is typed on. The rest of its costs is asked for in the form.
+function sheetHeadHTML(data) {
+  const bad = data.products.filter(problem).length, n = data.products.length;
+  const title = !n ? "先填商品成本。" : bad ? `${n} 个商品里，${bad} 个还不能花钱拿单。` : `${n} 个商品，每单最多花多少都算好了。`;
+  return `<h1>${phrases(title)}</h1>
+    <p class="say">${n ? "想推广新的商品，先在这里写名称。" : "填好售价、成本和你想留的利润，就能看到每个商品最多能花多少钱拿一单。"}</p>
+    <form id="make" autocomplete="off" novalidate><div class="stage" data-stage></div>
+      <label class="sr" for="acqNew">商品名称</label>
+      <input id="acqNew" name="name" data-touch maxlength="255" placeholder="500 毫升不锈钢保温杯" enterkeyhint="next">
+      <div class="acts"><button type="submit" class="go">填成本</button>
+        <button type="button" class="quiet" data-act="import">从文件导入</button></div></form>
+    <p class="sample"><a href="/api/acquisition/template" download>下载 Excel 模板</a></p>
+    <input type="file" accept=".xlsx,.csv" class="acq-file" hidden>`;
 }
 
-function emptyHTML() {
-  return `<section class="card">
-      <h2 class="acq-h">先填商品成本</h2>
-      <p class="muted">填好售价、成本和你想留的利润，就能看到每个商品最多能花多少钱拿一单，以及 Amazon 和 TikTok Shop 的广告目标该设多少。</p>
-      ${toolsHTML()}
-    </section>`;
-}
-
-function formHTML(data, p) {
-  const v = (f) => esc(p && p[f] != null ? p[f] : "");
+function formHTML(data, p, name) {
+  const v = (f) => esc(p && p[f] != null ? p[f] : f === "name" && name ? name : "");
   const platform = p ? p.platform : data.platforms[0].key;
   const currency = p ? p.currency : (data.products[0] || {}).currency || data.currencies[0];
   const option = (value, text, on) => `<option value="${esc(value)}"${on ? " selected" : ""}>${esc(text)}</option>`;
@@ -115,13 +106,12 @@ function formHTML(data, p) {
   const input = (name, attrs = "") =>
     `<input class="field-input" id="acq_${name}" name="${name}" value="${v(name)}" autocomplete="off" ${attrs}>`;
   return `<form class="card acq-form" novalidate>
-      <h2 class="acq-h">${p ? "编辑商品" : "添加商品"}</h2>
       <div class="acq-grid">
+        ${field("name", `商品名称 <span class="field-optional">选填</span>`, input("name"))}
         ${field("platform", "平台", `<select class="field-input" id="acq_platform" name="platform">
           ${data.platforms.map((x) => option(x.key, x.label, x.key === platform)).join("")}</select>`)}
         ${field("product_id", `<span data-id-label></span>`, input("product_id"), " ")}
         ${field("sku", `SKU <span class="field-optional">选填</span>`, input("sku"), "同一商品有多个规格、成本不同时填")}
-        ${field("name", `商品名称 <span class="field-optional">选填</span>`, input("name"))}
         ${field("currency", "币种", `<select class="field-input" id="acq_currency" name="currency">
           ${data.currencies.map((c) => option(c, c, c === currency)).join("")}</select>`, "下面的金额都用这个币种")}
         ${NUMBER_FIELDS.map(([f, label, unit, hint, optional]) => field(f,
@@ -129,7 +119,7 @@ function formHTML(data, p) {
           input(f, 'inputmode="decimal"'), hint)).join("")}
       </div>
       <div class="acq-msg form-error" role="alert"></div>
-      <div class="acq-tools">
+      <div class="acts">
         <button type="submit" class="run-btn">保存</button>
         <button type="button" class="ghost-btn" data-act="cancel">取消</button>
       </div>
@@ -139,23 +129,15 @@ function formHTML(data, p) {
 // ---- Amazon: ACOS targets --------------------------------------------------------
 function amazonHTML(products, idLabel) {
   const rows = products.map((p) => {
-    const l = p.limit;
-    return `<tr><td>${productCell(p, idLabel, problem(p))}</td>
-      <td class="num acq-wide">${esc(money(l.spend, p.currency))}</td>
-      <td class="num acq-key">${esc(pct(l.limit_pct))}</td>
-      <td class="num">${esc(pct(l.break_even_pct))}</td></tr>`;
+    const l = p.limit, why = problem(p);
+    return rowHTML({ act: act(why ? "先别投" : "可以投", why ? "bad" : ""), name: productTitle(p), mark: costBadge(p), why: why || metaText(p, idLabel),
+      value: pct(l.limit_pct), unit: "目标 ACOS", more: `${factsHTML([["保本 ACOS", esc(pct(l.break_even_pct))], ["每单最多花", esc(money(l.spend, p.currency))]])}
+        ${why ? `<p class="muted">${esc(metaText(p, idLabel))}</p>` : ""}` });
   }).join("");
   return `<section class="card">
-      <h2 class="acq-h">广告 ACOS 上限</h2>
-      <p class="muted">ACOS 是广告花费占广告销售额的比例。在广告后台按下面的数字设目标：</p>
-      <ul class="acq-notes">
-        <li><b>目标 ACOS</b>：不超过它，每单能留下你想要的利润。</li>
-        <li><b>保本 ACOS</b>：超过它，广告带来的订单就在亏钱。</li>
-      </ul>
-      <div class="acq-scroll"><table class="acq-table">
-        <thead><tr><th>商品</th><th class="num acq-wide">每单最多花</th><th class="num">目标 ACOS</th>
-          <th class="num">保本 ACOS</th></tr></thead>
-        <tbody>${rows}</tbody></table></div>
+      <h2>广告 ACOS 上限</h2>
+      <p class="muted">ACOS 是广告花费占广告销售额的比例。在广告后台按下面的数字设目标：不超过「目标 ACOS」，每单能留下你想要的利润；超过「保本 ACOS」，广告带来的订单就在亏钱。</p>
+      <div class="rows">${rows}</div>
     </section>`;
 }
 
@@ -166,7 +148,7 @@ function tiktokHTML(products, idLabel, p, fact) {
   const v = (f) => esc(p[f] != null ? p[f] : fact && fact[f] != null ? fact[f] : "");
   const period = fact && `${day(fact.from)} 到 ${day(fact.to)}`;
   return `<section class="card">
-      <h2 class="acq-h">佣金 + 广告上限</h2>
+      <h2>佣金 + 广告上限</h2>
       <p class="muted">GMV Max 会把达人带来的订单和自然订单也算进广告回报（ROI），但不会扣掉你付给达人的佣金。填好佣金，就能算出 ROI 目标该设多少才不会花掉利润。</p>
       <div class="field"><label class="field-label" for="acqPick">商品</label>
         <select class="field-input" id="acqPick">${products.map((x) =>
@@ -191,7 +173,7 @@ function tiktokHTML(products, idLabel, p, fact) {
             <span class="muted acq-hint">${esc(period)}，达人带来了 ${esc(money(fact.sales, p.currency))}。请在卖家中心查这个商品同一段时间的总销售额</span></div>` : ""}
         </div>
         <div class="acq-msg form-error" role="alert"></div>
-        <button type="submit" class="run-btn acq-go">计算</button>
+        <div class="acts"><button type="submit" class="ghost-btn">计算</button></div>
       </form>
       ${resultHTML(p)}`}
     </section>
@@ -202,9 +184,9 @@ function resultHTML(p) {
   const t = p.tiktok;
   if (p.commission_pct == null || p.creator_share_pct == null) return "";
   const lead = t.state === "no_ads"
-    ? `<div class="acq-result warn"><span>GMV Max 目标 ROI</span><b>先别投广告</b>
+    ? `<div class="acq-result"><p class="sample">GMV Max 目标 ROI</p><p class="big m">先别投广告</p>
         <p>达人佣金已经用完了获客预算。先降低佣金，或提高售价、降低成本。</p></div>`
-    : `<div class="acq-result"><span>GMV Max 目标 ROI，不低于</span><b>${esc(times(t.target))}</b>
+    : `<div class="acq-result"><p class="sample">GMV Max 目标 ROI，不低于</p><p class="big m">${esc(times(t.target))}</p>
         <p>付完佣金后，广告费最多占这个商品全部销售额的 ${esc(pct(t.ad_pct))}。</p></div>`;
   const notes = [
     t.commission_over && `<li class="acq-why">佣金 ${esc(pct(p.commission_pct))} 超过了上限 ${esc(pct(t.max_commission_pct))}，达人带来的每一单都留不下你想要的利润。</li>`,
@@ -220,20 +202,31 @@ function tiktokListHTML(products, idLabel) {
   const rows = products.map((p) => {
     const t = p.tiktok;
     const why = problem(p) || (t.state === "no_ads" ? "先别投广告" : t.target == null ? "还没填佣金" : "");
-    return `<tr><td>${productCell(p, idLabel, why)}</td>
-      <td class="num acq-wide">${esc(money(p.limit.spend, p.currency))}</td>
-      <td class="num acq-wide">${esc(pct(p.commission_pct))}</td><td class="num acq-wide">${esc(pct(p.creator_share_pct))}</td>
-      <td class="num acq-key">${t.target == null ? "—" : esc(times(t.target))}</td></tr>`;
+    return rowHTML({ act: act(why ? "还不能设" : "可以设", why ? "off" : ""), name: productTitle(p), mark: costBadge(p), why: why || metaText(p, idLabel),
+      value: t.target == null ? "—" : times(t.target), unit: "目标 ROI", more: factsHTML([["每单最多花", esc(money(p.limit.spend, p.currency))],
+        ["达人佣金", esc(pct(p.commission_pct))], ["达人订单占比", esc(pct(p.creator_share_pct))]]) });
   }).join("");
-  return `<section class="card"><h2 class="acq-h">全部 TikTok Shop 商品</h2>
-      <div class="acq-scroll"><table class="acq-table">
-        <thead><tr><th>商品</th><th class="num acq-wide">每单最多花</th><th class="num acq-wide">达人佣金</th>
-          <th class="num acq-wide">达人订单占比</th><th class="num">目标 ROI</th></tr></thead>
-        <tbody>${rows}</tbody></table></div></section>`;
+  return `<section class="card"><h2>全部 TikTok Shop 商品</h2><div class="rows">${rows}</div></section>`;
 }
 
-const dueHTML = (n) => (n ? `<section class="card"><p>今天有 <b>${esc(n)}</b> 位 TikTok 达人要联系。
-    <a href="/acquisition/tiktok" data-nav>去看名单</a></p></section>` : "");
+const dueHTML = (n) => (n ? `<section class="card"><h2>${phrases(`今天有 ${n} 位 TikTok 达人要联系。`)}</h2>
+    <div class="acts"><a class="quiet s" href="/acquisition/tiktok" data-nav>去看名单</a></div></section>` : "");
+
+// ---- the title of a platform's page: what waits there ----------------------------------
+function amazonTitle(ads, traffic) {
+  const terms = ads.terms.filter((t) => t.verdict !== "watch" && !t.answer).length;
+  const losing = traffic.products.filter((p) => p.fix && !p.answer).length;
+  if (!ads.markets.length && !traffic.now) return ["上传报告，看清楚广告费花在哪。", false];
+  const say = [terms && `${terms} 个搜索词要处理`, losing && `${losing} 个商品在流失买家`].filter(Boolean);
+  return say.length ? [`${say.join("，")}。`, true] : ["按现有的报告，没有要处理的事。", false];
+}
+
+function tiktokTitle(creators, due) {
+  if (!creators.creators.length && !creators.few_count && !creators.to && !due) return ["上传联盟订单，看清楚谁在帮你赚钱。", false];
+  const n = creators.creators.filter((c) => c.fix && !c.answer).length;
+  const say = [n && `${n} 个达人要处理`, due && `今天要联系 ${due} 位`].filter(Boolean);
+  return say.length ? [`${say.join("，")}。`, true] : ["今天没有要处理的达人。", false];
+}
 
 // ---------------------------------------------------------------------------
 export async function mount(el, ctx) {
@@ -246,15 +239,23 @@ export async function mount(el, ctx) {
   let picked = null;      // the TikTok product in the calculator
   // These keep their own element, so redrawing the tab never loses typed text.
   const outreach = tab === "tiktok" ? outreachCard({ onSamples: () => load() }) : null;
-  const discover = tab === DISCOVER.key ? discoverCard({ onChange: () => ideas.refresh() }) : null;
-  const ideas = discover && ideasCard({ onAdded: () => discover.refresh() });
+  const discover = tab === "discover" ? discoverCard({ onChange: () => { ideas.refresh(); headDiscover(); } }) : null;
+  const ideas = discover && ideasCard({ onAdded: async () => { await discover.refresh(); headDiscover(); } });
 
-  el.innerHTML = `<div class="page acq">
-    ${pageHead("获客", discover ? "找新的商品来卖。先花时间查清楚，再决定要不要花钱进货。"
-      : "推广你已经在卖的商品。先看清每个商品最多能花多少钱拿一单，再去设广告和佣金。")}
-    <div id="acqTabs"></div><div id="acqBody">${skeletonCard()}</div></div>`;
-  const tabsHost = el.querySelector("#acqTabs");
+  el.innerHTML = `<div class="page acq" data-camera="${tab ? "answer" : "assets"}"><div id="acqHead">${skeleton()}</div>
+    <div id="acqBody" class="cover"></div></div>`;
+  const page = el.firstElementChild;
+  const head = el.querySelector("#acqHead");
   const body = el.querySelector("#acqBody");
+
+  // A title that says what waits here, and the city whose money it is about.
+  function drawHead(title, sentence, city = "") {
+    page.dataset.city = city;
+    head.innerHTML = `<h1>${phrases(title)}</h1><p class="say">${esc(sentence)}</p><div class="stage" data-stage></div>`;
+  }
+  const headDiscover = () => {
+    drawHead(discover.headline() || "发现新品", "先花时间查清楚，再决定要不要花钱进货。", /可以|试卖/.test(discover.headline()) ? cityOf("US") : "");
+  };
 
   const load = async () => {
     try {
@@ -262,36 +263,50 @@ export async function mount(el, ctx) {
         tab === "amazon" ? api.getAcqAds() : null, tab === "amazon" ? api.getAcqTraffic() : null,
         tab === "tiktok" ? api.getAcqCreators() : null]);
     } catch (e) {
+      head.innerHTML = "<h1>获客</h1>";
       renderErrorState(body, e, load);
       return false;
     }
     if (!el.isConnected || !body.isConnected) return false;
     draw();
     if (outreach && outreach.el.isConnected) outreach.refresh(creators.creators);
-    if (discover) { ideas.refresh(); discover.refresh(); }
+    if (discover) {
+      ideas.refresh();
+      Promise.resolve(discover.refresh()).then(headDiscover);
+    }
     return true;
   };
 
   function draw() {
     const mine = data.platforms.filter((p) => data.products.some((x) => x.platform === p.key));
     const platform = data.platforms.find((p) => p.key === tab);
-    tabsHost.innerHTML = tabsHTML([{ key: "overview", label: "总览" }, ...mine, DISCOVER],
-      platform || discover ? tab : "overview");
     if (discover) {
-      if (!discover.el.isConnected) body.replaceChildren(ideas.el, discover.el);
+      if (!discover.el.isConnected) { headDiscover(); body.replaceChildren(discover.el, ideas.el); }
       return;
     }
     if (!platform) {
-      body.innerHTML = data.products.length
-        ? weeklyHTML(data.actions, mine) + dueHTML(data.creators_due) + resultsHTML(data.results)
-          + sheetHTML(data) : emptyHTML() + resultsHTML(data.results);
+      const typed = head.querySelector("#acqNew");
+      if (!typed) head.innerHTML = sheetHeadHTML(data);
+      else {                                                // what is being typed stays
+        const { value } = typed;
+        head.innerHTML = sheetHeadHTML(data);
+        head.querySelector("#acqNew").value = value;
+      }
+      page.dataset.camera = "assets";
+      body.innerHTML = `<div class="acq-msg" role="status"></div>${data.products.length
+        ? sheetHTML(data) + weeklyHTML(data.actions, mine) + dueHTML(data.creators_due) : ""}${resultsHTML(data.results)}`;
       return;
     }
     const products = data.products.filter((p) => p.platform === tab);
     if (!products.length) {
-      body.innerHTML = `<section class="card"><p class="muted">成本表里还没有 ${esc(platform.label)} 的商品。
-        <a href="/acquisition" data-nav>去添加</a></p></section>`;
-    } else if (tab === "tiktok") {
+      drawHead(`还没有 ${platform.label} 的商品。`, "先填商品成本，才知道每单最多能花多少。");
+      body.innerHTML = `<div class="acts"><a class="go" href="/acquisition" data-nav>去填商品成本</a></div>`;
+      return;
+    }
+    const [title, found] = tab === "tiktok" ? tiktokTitle(creators, data.creators_due) : amazonTitle(ads, traffic);
+    drawHead(title, tab === "tiktok" ? "按你真正赚到的钱看达人，再决定佣金和广告给多少。" : "先处理亏得多的，改好后回来点「已做」。",
+      found ? cityOf(products[0].currency) : "");
+    if (tab === "tiktok") {
       if (!products.some((p) => p.id === picked)) {
         picked = (products.find((p) => p.limit.state === "ok") || products[0]).id;
       }
@@ -300,7 +315,7 @@ export async function mount(el, ctx) {
       body.firstElementChild.after(outreach.el);
     } else {
       const first = ads.verdicts.find((v) => ads.counts[v.key]) || ads.verdicts[0];
-      body.innerHTML = trafficHTML(traffic, products) + adsHTML(ads, data.currencies, shown || first.key)
+      body.innerHTML = adsHTML(ads, data.currencies, shown || first.key) + trafficHTML(traffic, products)
         + amazonHTML(products, platform.id_label);
     }
   }
@@ -310,8 +325,13 @@ export async function mount(el, ctx) {
     if (box) { box.innerHTML = html; box.className = `acq-msg ${ok ? "form-ok" : "form-error"}`; }
   }
 
-  function openForm(p) {
-    body.innerHTML = formHTML(data, p);
+  function openForm(p, name = "") {
+    page.dataset.camera = "soon";
+    page.dataset.city = "";
+    head.innerHTML = `<h1>${esc(p ? productTitle(p) : name || "添加商品")}</h1>
+      <p class="say">不知道的可以先空着，页面会告诉你还差什么。</p><div class="stage flat" data-stage></div>`;
+    body.innerHTML = formHTML(data, p, name);
+    window.scrollTo(0, 0);
     const form = body.querySelector("form");
     form.dataset.id = p ? p.id : "";
     const describeId = () => {
@@ -321,7 +341,7 @@ export async function mount(el, ctx) {
     };
     describeId();
     form.elements.platform.addEventListener("change", describeId);
-    form.elements[p ? "price" : "product_id"].focus();
+    form.elements[p ? "price" : "product_id"].focus({ preventScroll: true });
   }
 
   // Runs one server call with its button disabled; shows the error where the seller is looking.
@@ -338,22 +358,15 @@ export async function mount(el, ctx) {
     }
   }
 
-  tabsHost.addEventListener("click", (e) => {
-    const btn = e.target.closest(".tab");
-    if (!btn) return;
-    ctx.navigate(btn.dataset.tab === "overview" ? "/acquisition" : `/acquisition/${btn.dataset.tab}`);
-  });
-
-  body.addEventListener("click", async (e) => {
+  page.addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-act]");
     if (!btn || !data) return;
-    const row = btn.closest("tr");
-    const p = row && data.products.find((x) => x.id === Number(row.dataset.id));
+    const row = btn.closest("[data-row]");
+    const p = row && data.products.find((x) => x.id === Number(row.dataset.row));
     const act = btn.dataset.act;
-    if (act === "add") openForm(null);
-    else if (act === "edit") openForm(p);
-    else if (act === "cancel") draw();
-    else if (act === "import") body.querySelector(".acq-file").click();
+    if (act === "edit") openForm(p);
+    else if (act === "cancel") { head.replaceChildren(); draw(); window.scrollTo(0, 0); }
+    else if (act === "import") head.querySelector(".acq-file").click();
     else if (act === "delete" && window.confirm(`从成本表删除「${productTitle(p)}」？`)) {
       if (await send(btn, () => api.deleteAcqProduct(p.id))) await load();
     } else if (act === "ads-pick") body.querySelector(".acq-ads-file").click();
@@ -387,9 +400,10 @@ export async function mount(el, ctx) {
     }
   });
 
-  body.addEventListener("submit", async (e) => {
+  page.addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.target;
+    if (form.id === "make") { openForm(null, form.elements.name.value.trim()); return; }
     const values = Object.fromEntries(new FormData(form));
     const button = form.querySelector("[type=submit]");
     if (form.classList.contains("acq-brand")) {
@@ -407,10 +421,12 @@ export async function mount(el, ctx) {
     }
     const out = await send(button, () => (form.classList.contains("acq-calc")
       ? api.saveAcqTiktok(picked, values) : api.saveAcqProduct(form.dataset.id, values)));
-    if (out) await load();
+    if (!out) return;
+    if (!form.classList.contains("acq-calc")) { head.replaceChildren(); window.scrollTo(0, 0); }
+    await load();
   });
 
-  body.addEventListener("change", async (e) => {
+  page.addEventListener("change", async (e) => {
     if (e.target.id === "acqPick") {
       picked = Number(e.target.value);
       draw();
@@ -418,11 +434,10 @@ export async function mount(el, ctx) {
       const form = new FormData();
       form.append("file", e.target.files[0]);
       e.target.value = "";          // the same file can be chosen again after a fix
-      const out = await send(body.querySelector('[data-act="import"]'), () => api.importAcqProducts(form));
+      const out = await send(head.querySelector('[data-act="import"]'), () => api.importAcqProducts(form));
       if (out && await load()) {
         const ignored = out.ignored_columns.length ? `没有用到的列：${out.ignored_columns.join("、")}。` : "";
-        say(esc(`已导入：新增 ${out.added} 个，更新 ${out.updated} 个。${ignored}`), true,
-          body.querySelector(".acq-file").closest(".card"));
+        say(esc(`已导入：新增 ${out.added} 个，更新 ${out.updated} 个。${ignored}`), true);
       }
     } else if (e.target.classList.contains("acq-traffic-file") && e.target.files.length) {
       const form = new FormData();

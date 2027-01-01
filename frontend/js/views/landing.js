@@ -1,63 +1,50 @@
 // ===========================================================================
-// views/landing.js — the front page for visitors ("/").
+// views/landing.js — the front page for visitors ("/"): the night-time earth to play with, four
+// questions a seller would ask, the arithmetic behind one answer, and how to get in.
 //
-// It shows the product by what it says: four questions a seller would ask and the answers of the
-// running app, for a made-up shop (the page says so). Nothing here may promise more than the app
-// does: no customers, reviews, numbers or features that do not exist.
+// The figures are of a made-up shop and the page says so (示例数据). Nothing here may promise more than
+// the app does: no customers, reviews, numbers or features that do not exist. The limit per order in
+// the example is what acq_costs.limit gives for EXAMPLE (tests/test_new_look.py checks it).
 //
 // The page draws its own top and bottom; main.js hides the frame of the app here
-// (body.landing-mode). Styles: .lp-* in style.css. The moving picture: sky.js.
+// (body.landing-mode). Styles: "the public page" in style.css. The earth: planet.js, mountSite.
 //
 // 开始使用 → /chat, which opens sign-up on a new install and sign-in on any other (auth.openEntryModal),
 // so it leads somewhere in every sign-up mode. 自己安装一份 → the README of the repository
 // (from META.issues_url), else the help page.
 // ===========================================================================
+import { esc, glide } from "../components.js";
+import { mountSite, ready } from "../planet.js";
 import { state } from "../state.js";
-import { esc } from "../components.js";
-import { paintSky } from "../sky.js";
 import { openLoginModal, signupMode } from "./auth.js";
 
-const MARK = `<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 26 26" fill="none" stroke-width="2.2" stroke-linecap="round"><path d="M3 24A15 15 0 0 1 25 12.5" stroke="#edf3ff"/><path d="M1 13.4 24 3" stroke="#a9caff"/></svg></span>`;
+const MARK = `<svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M5.6 39A29 29 0 0 1 38 9.3"/><line x1="2.6" y1="19" x2="35.5" y2="3.7"/></svg>`;
 
 // Who gets in here, said before the click.
 const WHO = {
   first_owner: "这台服务器还没有账户，第一个注册的人就是所有者。",
-  invite_only: "有账户或者收到了邀请，就能从这里进来。没有也没关系，可以自己装一份，免费。",
-  closed: "有账户的请登录。收到了邀请链接，直接打开链接就行。没有也没关系，可以自己装一份，免费。",
+  invite_only: "有账户或者收到了邀请，就能从这里进来。没有也没关系，自己装一份就能用。",
+  closed: "收到了邀请链接，直接打开链接就行。没有账户也没关系，自己装一份就能用。",
 };
 
-// Copied from the running app, for a made-up shop. tone: the colours of the verdicts in chat.js.
-const ANSWERS = [
-  { ask: "哪些广告在浪费钱？", head: "6 个搜索词需要处理：停投 1 个，降价 2 个，单独投放 3 个。", basis: "依据：Amazon 广告报告、成本表", items: [
-    { verdict: "停投", tone: "pill-error", name: "yoga mat", why: "40 次点击，没有订单。至少要 7.3% 的点击下单才不亏。", how: "在这个广告组添加「否定精准」关键词",
-      figures: [["花费", "US$32.00"], ["点击", "40 次"], ["订单", "0 单"], ["广告后利润", "-US$32.00"]] },
-    { verdict: "单独投放", tone: "pill-done", name: "yoga mat non slip", why: "70 次点击带来 19 单，转化率 27.1%，只需要 13.3% 就能留住你想要的利润。", how: "新建一个精准关键词，出价 US$1.00",
-      figures: [["花费", "US$56.00"], ["点击", "70 次"], ["订单", "19 单"], ["广告后利润", "US$153.00"]] }] },
-  { ask: "哪些商品在流失买家？", head: "2 个商品需要处理：没购买 1 个，缺货 1 个。", basis: "依据：Amazon 业务报告、搜索词报告、成本表", items: [
-    { verdict: "没购买", tone: "pill-error", name: "瑜伽垫", why: "少卖约 100 件：转化下降约占 94 件，访客减少约占 6 件。", how: "先改五点描述，处理差评里的问题，再试优惠券。",
-      figures: [["销量", "190 件"], ["之前的销量", "290 件"], ["转化率", "4.6%"], ["估计少赚", "US$1,100.00"]] },
-    { verdict: "缺货", tone: "pill-error", name: "折叠台灯", why: "成本表里的库存是 0。", how: "先补货，到货前暂停它的广告。",
-      figures: [["销量", "12 件"], ["之前的销量", "50 件"], ["转化率", "2.4%"], ["估计少赚", "US$527.50"]] }] },
-  { ask: "哪些达人值得合作？", head: "3 个达人需要处理：加大合作 1 个，查退款 1 个，降佣金 1 个。", basis: "依据：TikTok Shop 联盟订单、成本表", items: [
-    { verdict: "加大合作", tone: "pill-done", name: "@yogajane", why: "平均每件赚 US$6.21，达到了你想留的 US$5.00。", how: "优先给这个达人寄新品、发定向邀请。",
-      figures: [["利润（未含广告费）", "US$211.25"], ["已结算订单", "34 单"], ["佣金比例", "15.0%"], ["退款", "1 件"]] },
-    { verdict: "查退款", tone: "pill-error", name: "@mat_reviews", why: "20 件里退了 9 件（45.0%），就算佣金是 0，平均每件也只会亏 US$1.65。", how: "先看退款原因：视频里说的尺寸、材质和效果，和实物是不是一样。",
-      figures: [["利润（未含广告费）", "-US$74.25"], ["已结算订单", "20 单"], ["佣金比例", "15.0%"], ["退款", "9 件"]] }] },
-  { ask: "财务上有什么要核对？", head: "7 件事要处理：对账 1 件，应收 4 件，三流合一 2 件。", basis: "依据：平台结算单、银行流水、应收台账、报关单", items: [
-    { verdict: "对账", tone: "pill-queued", name: "平台和银行", why: "应收 ¥2,210.00，到账 ¥2,106.00。",
-      figures: [["要处理", "1 件"], ["未解释差异", "¥225.00"]] },
-    { verdict: "应收", tone: "pill-error", name: "逾期应收", why: "应收账款总额 ¥15,000.00，全部已经逾期。",
-      figures: [["要处理", "4 件"], ["逾期总额", "¥15,000.00"]] }] },
+const ASKS = [
+  { city: "纽约", shop: "美国站", ask: "哪些广告在浪费钱？", head: "6 个搜索词需要处理：停投 1 个，降价 2 个，单独投放 3 个。",
+    why: "先停 yoga mat：40 次点击，没有订单，花了 US$32.00。" },
+  { city: "伦敦", shop: "英国站", ask: "哪些商品在流失买家？", head: "1 个商品要改页面：240 人看过，只有 4 人下单。",
+    why: "同店其他商品每 100 人看过约有 5 单，这个不到 2 单。" },
+  { city: "雅加达", shop: "印尼 TikTok Shop", ask: "哪些达人值得合作？", head: "12 位达人里，3 位值得续约。",
+    why: "只有这 3 位带来的利润，超过了佣金加样品的成本。" },
+  { city: "东京", shop: "日本站", ask: "财务上有什么要核对？", head: "1 笔回款还没到：¥184,200。",
+    why: "结算报告写着 12 月 15 日已转出，银行流水里还没有这一笔。" },
 ];
 
-const DOES = [
-  ["问问你的店铺", "一个输入框。用一句话问，或者把报表拖进来。先给结论，再给原因和依据。"],
-  ["广告和买家", "每个 Amazon 搜索词按扣掉成本后的利润判断：停投、降价、加价。每个掉销量的商品，找出一个先改的地方。"],
-  ["达人", "TikTok Shop 达人按你真正留下的钱排名，不按销售额。谁该催、谁该问，每天列好。"],
-  ["标题、图片和视频", "标题里的每个数字都要能在商品资料里找到。图片只用你自己拍的照片，AI 不画商品。"],
-  ["跨境财务", "平台、银行和账本三边核对。应收、发票、退税和现金，对不上的一笔一笔列出来。"],
-  ["新品", "利润、需求、能不能卖、市场挤不挤、小批试卖。一步没过，就不用再花钱。"],
-];
+// One order: the price minus the goods, freight and delivery, and the fee of the platform is what may go
+// into ads. A click costs CPC, so CPC ÷ limit is the share of clicks that has to buy.
+const EXAMPLE = { price: 29.99, product: 7.20, freight: 7.33, fee: 0.15, limit: 10.96 };
+const CPC = 0.8;
+// search term, clicks, orders, and where its name stands beside the point
+const TERMS = [["yoga mat", 40, 0, 0, -16, "middle"], ["thick mat", 57, 3, 0, -16, "middle"], ["gym mat", 48, 3, 0, 28, "middle"],
+  ["6mm mat", 34, 5, 0, -16, "middle"], ["travel mat", 21, 3, -14, 5, "end"], ["pilates mat", 26, 4, -14, 5, "end"]];
 
 const issuesUrl = () => (state.meta && state.meta.issues_url) || "";
 // The repository is the address for issues minus "/issues".
@@ -73,92 +60,225 @@ const help = () => {
   return url ? outside(url, "问题反馈") : contact ? `<span>问题反馈：${esc(contact)}</span>` : "";
 };
 
-const itemHTML = (i) => `<li class="chat-item"><span class="pill ${i.tone}">${i.verdict}</span>
-    <div class="chat-item-text"><b>${i.name}</b><p>${i.why}</p>${i.how ? `<p class="how">${i.how}</p>` : ""}</div>
-    <ul class="chat-figures">${i.figures.map(([k, v]) => `<li><span>${k}</span><b>${v}</b></li>`).join("")}</ul></li>`;
-
-const answerHTML = (a) => `<h3>${a.head}</h3><ol>${a.items.map(itemHTML).join("")}</ol>
-    <p class="lp-base"><span>${a.basis}</span><span>示例店铺，数字是虚构的</span></p>`;
+const askHTML = (a, n) => `<li><button type="button" data-ask="${n}" aria-expanded="false">${a.ask}<small>${a.shop}</small></button>
+    <div class="a"><div><b>${a.head}</b><p>${a.why}</p></div></div></li>`;
 
 function html() {
   const mode = signupMode();
   // Where nobody can sign up, a copy of one's own is the way in for most visitors.
-  const [enter, own] = mode === "closed" ? ["ghost-btn", "run-btn"] : ["run-btn", "ghost-btn"];
+  const [enter, own] = mode === "closed" ? ["quiet", "go"] : ["go", "quiet"];
   return `<div class="lp">
-  <header class="lp-nav"><nav class="lp-wrap" aria-label="主导航">
-    <a class="brand" href="/" data-nav>${MARK}<span>Tangent AI</span></a>
-    <div class="lp-links"><a href="#does">能做什么</a><a href="#proof">数怎么算</a><a href="#own">装在自己电脑上</a></div>
-    <div class="lp-enter"><button type="button" class="lp-login">登录</button>
-      <a class="run-btn" href="/chat" data-nav>开始使用</a></div>
-  </nav></header>
+  <header class="lp-top">
+    <a class="brand" href="/" data-nav aria-label="Tangent AI 首页">${MARK}Tangent AI</a>
+    <nav aria-label="页面导航"><a href="#ask">能做什么</a><a href="#math">数怎么算</a><a href="#own">装在自己电脑上</a></nav>
+    <button type="button" class="in" data-login>登录</button>
+    <a class="go s" href="/chat" data-nav>开始使用</a>
+  </header>
 
-  <div class="lp-hero"><canvas class="lp-sky" aria-hidden="true"></canvas><div class="lp-wrap">
-    <h1><span>你睡着的时候，</span><span>店铺在对岸开着。</span></h1>
-    <p class="lp-sub">把 Amazon 和 TikTok Shop 的报表拖进来，问一句话。Tangent AI 告诉你哪条广告该停、哪个货先补、哪笔钱还没到，每个结论都写明依据。</p>
-    <div class="lp-cta"><a class="${enter}" href="/chat" data-nav>开始使用</a>${install(own)}</div>
-    <p class="lp-note">${WHO[mode]}</p>
-    <div class="lp-panel">
-      <div class="lp-asks" role="group" aria-label="示例问题">${ANSWERS.map((a, n) =>
-    `<button type="button" class="tab" data-ask="${n}">${a.ask}</button>`).join("")}</div>
-      <div class="lp-answer" aria-live="polite"></div>
+  <section id="top">
+    <div class="keep">
+      <h1>你睡着的时候，<br>店铺在对岸开着。</h1>
+      <p class="say">把 Amazon 和 TikTok Shop 的报表拖进来，问一句话，就知道下一步该做什么。</p>
+      <div class="acts"><a class="${enter}" href="/chat" data-nav>开始使用</a>${install(own)}</div>
     </div>
-  </div></div>
+    <p id="hint">拖动地球，点一座城市。</p>
+  </section>
+  <div id="here" aria-live="polite"><p class="n"></p><p class="t"></p><p class="d"></p>
+    <div class="b"><button class="round" type="button" data-step="-1" aria-label="往西下一座城市"><svg viewBox="0 0 20 20"><path d="M12 4 6 10l6 6"/></svg></button>
+      <button class="round" type="button" data-step="1" aria-label="往东下一座城市"><svg viewBox="0 0 20 20"><path d="m8 4 6 6-6 6"/></svg></button></div></div>
 
-  <section id="does"><div class="lp-wrap">
-    <h2>一个人要做的事，它一件一件帮你看。</h2>
-    <ul class="lp-does">${DOES.map(([title, what]) => `<li><h3>${title}</h3><p>${what}</p></li>`).join("")}</ul>
-  </div></section>
+  <section id="ask">
+    <h2><span>哪条广告该停，</span><span>哪个货先补，</span><span>哪笔钱还没到。</span></h2>
+    <ul id="qs">${ASKS.map(askHTML).join("")}</ul>
+    <p class="sample">以上为示例数据。</p>
+  </section>
 
-  <section class="lp-proof" id="proof"><div class="lp-wrap lp-split">
-    <div><h2>数由程序算。<br>AI 只负责说清楚。</h2>
-      <p>每单最多能花多少广告费，是用你填的成本一步一步算出来的，不是模型猜的。缺一项成本，它就说缺，不会编一个数给你。</p></div>
-    <dl class="lp-calc">${[["售价", "US$25.00"], ["商品成本", "− 6.00"], ["运费", "− 4.25"], ["平台费 15%", "− 3.75"], ["你想留的利润", "− 5.00"]].map(([k, v]) =>
-    `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}
-      <div class="sum"><dt>每单最多花</dt><dd>US$6.00</dd></div></dl>
-  </div></section>
+  <section id="math">
+    <div>
+      <h2>每个结论都写明依据。</h2>
+      <p>点一次广告花的钱，除以卖一单赚的钱，就是不亏的底线。</p>
+      <p class="eq">US$${CPC.toFixed(2)} <i>÷</i> <span data-limit></span></p>
+      <p class="eq most"><i>=</i> <span data-rate></span></p>
+      <p class="per">每 100 次点击，至少要有 <span data-each></span> 次下单。</p>
+      <label for="profit">拖动看看：一单赚多少</label>
+      <input type="range" id="profit" min="4" max="24" step="0.04" value="${EXAMPLE.limit}">
+    </div>
+    <div>
+      <svg id="plot" role="group" aria-label="六个搜索词的点击和订单，斜线是不亏线，线上方赚钱，线下方亏钱"></svg>
+      <p id="term" aria-live="polite"></p>
+      <p class="sample">示例数据。线上方赚钱，线下方亏钱。</p>
+      <div data-table></div>
+    </div>
+  </section>
 
-  <section class="lp-end" id="own"><div class="lp-wrap">
-    <h2>装在你自己的电脑上，<br>数据就在你手里。</h2>
-    <ul class="lp-own">
-      <li><b>免费，MIT 开源</b><span>没有套餐，也没有用量限制。源代码谁都能看、能改。</span></li>
-      <li><b>用你自己的模型密钥</b><span>模型费用由你直接付给服务商。现成的问题和读文件都不用密钥。</span></li>
-      <li><b>改动由你来做</b><span>它只给建议。广告、图片和给达人的消息，都由你自己改、自己发。</span></li>
-    </ul>
-    <div class="lp-cta"><a class="${enter}" href="/chat" data-nav>开始使用</a>${install(own)}</div>
-  </div></section>
-
-  <footer class="lp-foot"><div class="lp-wrap">
-    <a class="brand" href="/" data-nav>${MARK}<span>Tangent AI</span></a>
+  <section id="own">
+    <h2>装在自己电脑上，免费。</h2>
+    <p>${WHO[mode]}</p>
+    <div class="acts">${install(mode === "first_owner" ? "quiet" : "go")}${mode === "first_owner"
+    ? `<a class="go" href="/chat" data-nav>开始使用</a>` : `<button type="button" class="quiet" data-login>我有账户</button>`}</div>
+    <p class="word" aria-hidden="true">Tangent AI</p>
+  </section>
+  <footer class="lp-foot"><span>地图：NASA 夜光影像、Natural Earth 道路与城区、GeoNames 城市。</span>
     <a href="/help">帮助中心</a><a href="/changelog">更新日志</a>${help()}${
-  outside(repoUrl(), "源代码")}${repoUrl() ? outside(`${repoUrl()}/blob/main/LICENSE`, "MIT 许可证") : ""}
-  </div></footer>
+  outside(repoUrl(), "源代码")}${repoUrl() ? outside(`${repoUrl()}/blob/main/LICENSE`, "MIT 许可证") : ""}</footer>
 </div>`;
 }
 
+// ---------------------------------------------------------------------------
+// The time in the chosen city, from the time zones the browser knows
+// ---------------------------------------------------------------------------
+const PARTS = [[5, "凌晨"], [8, "清晨"], [12, "上午"], [13, "中午"], [18, "下午"], [24, "晚上"]];
+function offset(zone, now) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric",
+    day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(now).map((x) => [x.type, Number(x.value)]));
+  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - now) / 9e5) / 4;
+}
+function local(c) {
+  const now = new Date();
+  const time = new Intl.DateTimeFormat("zh-CN", { timeZone: c.tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  const day = new Intl.DateTimeFormat("zh-CN", { timeZone: c.tz, weekday: "short" }).format(now);
+  const hour = Number(time.slice(0, 2)), away = offset(c.tz, now) + now.getTimezoneOffset() / 60;
+  return { time, hour: hour + Number(time.slice(3)) / 60, line: `${day}${PARTS.find(([to]) => hour < to)[1]}，${
+    away === 0 ? "和你同一时间" : `比你${away < 0 ? "慢" : "快"} ${Math.abs(away)} 小时`}` };
+}
+
+// ---------------------------------------------------------------------------
+// The line below which a search term loses money: orders = clicks × cost of a click ÷ what an order earns
+// ---------------------------------------------------------------------------
+const usd = (v) => `${v < 0 ? "−" : ""}US$${Math.abs(v).toFixed(2)}`;
+const verdict = ([, clicks, orders], rate) => (orders === 0 ? "停投" : orders / clicks < rate ? "降价" : "单独投放");
+
+function plotter(el) {
+  const svg = el.querySelector("#plot"), slider = el.querySelector("#profit");
+  let chosen = 0;
+  const draw = () => {
+    const W = svg.clientWidth, H = svg.clientHeight, left = 26, low = 40, top = 16, right = 8;
+    const limit = Number(slider.value), rate = CPC / limit;
+    const x = (v) => left + (v / 64) * (W - left - right), y = (v) => H - low - (v / 6) * (H - low - top);
+    const percent = (rate * 100).toFixed(1);
+    el.querySelector("[data-limit]").textContent = usd(limit);
+    el.querySelector("[data-rate]").textContent = `${percent}%`;
+    el.querySelector("[data-each]").textContent = percent;
+    if (!W) return;
+    const ex = Math.min(64, 6.2 / rate), ey = ex * rate, early = ex < 50;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.innerHTML = `<defs><linearGradient id="beam" gradientUnits="userSpaceOnUse" x1="${x(0)}" y1="${y(0)}" x2="${x(ex)}" y2="${y(ey)}"><stop class="b1"/><stop class="b2" offset=".55"/><stop class="b3" offset="1"/></linearGradient></defs>
+      <path class="axes" d="M${left} ${top}V${H - low}H${W - right}"/>
+      ${[20, 40, 60].map((v) => `<text x="${x(v)}" y="${H - 10}" text-anchor="middle">${v}</text>`).join("")}<text x="${W - right}" y="${H - low - 9}" text-anchor="end">点击</text>
+      ${[2, 4, 6].map((v) => `<text x="${left - 10}" y="${y(v) + 5}" text-anchor="end">${v}</text>`).join("")}<text x="${left + 10}" y="${top + 6}">订单</text>
+      <line x1="${x(0)}" y1="${y(0)}" x2="${x(ex)}" y2="${y(ey)}" stroke="url(#beam)" stroke-width="2"/>
+      <text class="nm" x="${x(ex) + (early ? 12 : 0)}" y="${y(ey) + (early ? 14 : -14)}" text-anchor="${early ? "start" : "end"}">不亏线</text>
+      ${TERMS.map((t, i) => {
+    const what = verdict(t, rate), X = x(t[1]), Y = y(t[2]);
+    return `<g tabindex="0" role="button" data-i="${i}" aria-label="${t[0]}，${what}"><circle class="hit" cx="${X}" cy="${Y}" r="22"/>${
+      i === chosen ? `<circle class="ring" cx="${X}" cy="${Y}" r="12"/>` : ""}<circle class="${
+      what === "单独投放" ? "up" : what === "停投" ? "stop" : "down"}" cx="${X}" cy="${Y}" r="6"/><text class="nm" x="${X + t[3]}" y="${Y + t[4]}" text-anchor="${t[5]}">${t[0]}</text></g>`;
+  }).join("")}`;
+    const t = TERMS[chosen], net = t[2] * limit - t[1] * CPC;
+    el.querySelector("#term").textContent = `${t[0]}：${verdict(t, rate)}。${t[1]} 次点击，${t[2] ? `${t[2]} 单` : "没有订单"}，花了 ${usd(t[1] * CPC)}，${net < 0 ? "亏" : "赚"} ${usd(Math.abs(net))}。`;
+    el.querySelector("[data-table]").innerHTML = `<table class="sr"><caption>搜索词明细</caption><tr><th>搜索词</th><th>点击</th><th>订单</th><th>花费</th><th>处理</th></tr>${
+      TERMS.map((m) => `<tr><td>${m[0]}</td><td>${m[1]}</td><td>${m[2]}</td><td>${usd(m[1] * CPC)}</td><td>${verdict(m, rate)}</td></tr>`).join("")}</table>`;
+  };
+  const choose = (e, focus) => {
+    const g = e.target.closest && e.target.closest("g[data-i]");
+    if (!g || Number(g.dataset.i) === chosen) return;
+    chosen = Number(g.dataset.i);
+    draw();
+    if (focus) svg.querySelector(`g[data-i="${chosen}"]`).focus();
+  };
+  svg.addEventListener("pointerover", (e) => choose(e));
+  svg.addEventListener("click", (e) => choose(e));
+  svg.addEventListener("focusin", (e) => choose(e, true));
+  slider.addEventListener("input", draw);
+  const sizes = new ResizeObserver(draw);
+  sizes.observe(svg);
+  draw();
+  return () => sizes.disconnect();
+}
+
+// ---------------------------------------------------------------------------
 export async function mount(el) {
   el.innerHTML = html();
-  el.querySelector(".lp-login").addEventListener("click", () => openLoginModal());
+  const $ = (selector) => el.querySelector(selector);
+  el.querySelectorAll("[data-login]").forEach((b) => b.addEventListener("click", () => openLoginModal()));
   // Down the page without a new address: the router would draw the page again from the top.
-  el.querySelector(".lp-links").addEventListener("click", (e) => {
-    const to = e.target.closest("a") && el.querySelector(e.target.closest("a").getAttribute("href"));
-    if (!to) return;
+  $(".lp-top nav").addEventListener("click", (e) => {
+    const a = e.target.closest("a");
+    if (!a) return;
     e.preventDefault();
-    to.scrollIntoView();
+    $(a.getAttribute("href")).scrollIntoView({ behavior: glide() });
   });
+  const unplot = plotter(el);
 
-  const show = (n) => {
-    el.querySelectorAll("[data-ask]").forEach((b) => {
-      const on = Number(b.dataset.ask) === n;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", String(on));
-    });
-    el.querySelector(".lp-answer").innerHTML = answerHTML(ANSWERS[n]);
+  // what is said about the city the line touches
+  const here = $("#here"), head = $("#top .keep"), qs = $("#qs");
+  let city = null, box = { w: 270, h: 250 }, globe = null, gone = false;
+  const read = () => {
+    if (!city) return;
+    const now = local(city), shops = [city.a, city.t && "TikTok Shop"].filter(Boolean).join(" 和 ");
+    here.querySelector(".n").innerHTML = `${esc(city.n)}<span>${esc(city.c)}</span>`;
+    here.querySelector(".t").textContent = now.time;
+    here.querySelector(".d").innerHTML = `${esc(now.line)}<br>${shops ? `可以开 ${esc(shops)}` : "货从这里出发"}`;
+    box = { w: here.offsetWidth, h: here.offsetHeight };
   };
-  el.querySelector(".lp-asks").addEventListener("click", (e) => {
-    const ask = e.target.closest("[data-ask]");
-    if (ask) show(Number(ask.dataset.ask));
-  });
-  show(0);
+  const clock = setInterval(read, 5000);
 
-  return paintSky(el.querySelector(".lp-sky"));
+  const onFrame = (s) => {
+    const seen = s.city ? Math.max(0, s.amt) * Math.max(0, 1 - s.sect * 3.2) : 0;
+    here.style.opacity = seen.toFixed(3);
+    here.style.visibility = seen < 0.05 ? "hidden" : "visible";
+    if (s.at) {
+      const x = s.narrow ? Math.min(Math.max(s.at.x - 40, 24), s.w - box.w - 12) : Math.min(s.at.x + 66, s.w - box.w - 20);
+      const y = Math.min(s.at.y + 34, s.h - box.h - 18);
+      here.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+      s.quiet("uQB", seen > 0.05 ? { x: x + box.w * 0.46, y: y + box.h * 0.48, rx: box.w * 0.82, ry: box.h * 0.78 } : null);
+    } else s.quiet("uQB", null);
+    const r = head.getBoundingClientRect(), b = qs.getBoundingClientRect();
+    s.quiet("uQA", s.sect < 0.9 ? { x: r.left + r.width * 0.45, y: r.top + r.height * 0.5, rx: r.width * 0.72, ry: r.height * 0.72 }
+      : s.narrow && s.sect <= 2.3 ? { x: s.w * 0.5, y: b.top + b.height * 0.56, rx: s.w * 1.4, ry: b.height * 0.74 } : null);
+  };
+  const leave = mountSite({ sections: () => [...el.querySelectorAll("section")], dock: () => qs,
+    keep: () => [head, here, $(".lp-top")], onFrame, onSelect: (c) => { city = c; read(); } });
+
+  // the four questions: choosing one turns the earth to its market
+  const buttons = [...el.querySelectorAll("[data-ask]")];
+  const pick = (n) => {
+    buttons.forEach((b, i) => { b.setAttribute("aria-expanded", String(i === n)); b.closest("li").classList.toggle("open", i === n); });
+    if (globe) globe.select(globe.cities.find((c) => c.n === ASKS[n].city));
+  };
+  buttons.forEach((b, n) => b.addEventListener("click", () => pick(n)));
+  buttons[0].setAttribute("aria-expanded", "true");
+  buttons[0].closest("li").classList.add("open");
+  let seen = false;
+  const watch = new IntersectionObserver(([e]) => {
+    if (e.isIntersecting && !seen) pick(buttons.findIndex((b) => b.getAttribute("aria-expanded") === "true"));
+    seen = e.isIntersecting;
+  }, { threshold: 0.45 });
+  watch.observe($("#ask"));
+
+  ready.then((started) => {
+    if (gone) return;
+    globe = started;
+    if (!globe) {                       // no WebGL: the first city stands still beside the words
+      if (!window.TANGENT) { here.hidden = true; return; }
+      [city] = window.TANGENT.cities;
+      here.classList.add("still");
+      read();
+      return;
+    }
+    here.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => globe.step(Number(b.dataset.step))));
+    // First to the shore where it is afternoon at this moment.
+    const awake = ["纽约", "洛杉矶", "伦敦", "柏林", "东京"].map((n) => globe.cities.find((c) => c.n === n))
+      .sort((a, b) => Math.abs(local(a).hour - 15) - Math.abs(local(b).hour - 15))[0];
+    setTimeout(() => { if (!gone && !seen) globe.select(awake); }, glide() === "auto" ? 0 : 350);
+  });
+
+  return () => {
+    gone = true;
+    clearInterval(clock);
+    watch.disconnect();
+    unplot();
+    leave();
+    document.body.classList.remove("moved");
+  };
 }

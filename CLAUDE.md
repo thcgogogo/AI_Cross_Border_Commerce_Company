@@ -39,9 +39,9 @@ Five surfaces, all sign-in required. The first is the front page, the others are
   each: **Listing 改进** (Amazon), **商品图片** and **商品视频** (Amazon, TikTok Shop, Shopify). A section of
   its own, not a part of 获客, which only links to it (see "商品素材").
 
-`/` is the landing page for visitors; a signed-in seller always starts at 聊天. There is **no menu**: a new page
-goes into `pages` in `chat.yaml` (全部页面 beside the chat), or nobody finds it. **设置** (`/settings`) is in the
-account area. The owner of the install also has **Owner page** (`/owner`), the only screen in English: who can sign in
+`/` is the landing page for visitors; a signed-in seller always starts at 聊天. The menu is pulled down
+from the top edge of every page: a new page goes into `PAGES` in `js/shell.js` and into `pages` in `chat.yaml` (the links
+of the chat), or nobody finds it; a test compares the two. **设置** (`/settings`) is in the account sheet. The owner of the install also has **Owner page** (`/owner`), the only screen in English: who can sign in
 and what went wrong (see "Accounts") and how every account uses the app (see "Usage records"). The README's 8-stage loop (选品 → 上架定价 → 订单入账 →
 对账 → 开票 → 税务 → 回款与资金 → 经营报告) is only partly built — see "Shipped vs planned".
 
@@ -511,8 +511,7 @@ request from the stored answer, no copy kept.
 a first report, an own key. The list begins on the first visit of an account that has done none of them, each step ticks itself
 from what is stored (`model_keys.works`: a refused key is no tick), and `profile_json["first_steps"]` only keeps whether it is
 still there. `chat._first_steps` never fails the page; on an empty shop the list stands in the place of today's summary (`instead`).
-**The front page**: `main.js` sends a signed-in seller from `/` and `/login` to `/chat` and draws 「← 回到聊天」 on
-every other page. `chat.home` must never fail, because every page is reached from it: a summary that cannot be
+**The front page**: `main.js` sends a signed-in seller from `/` and `/login` to `/chat`. `chat.home` must never fail, because every page is reached from it: a summary that cannot be
 made (`chat._start`) or a chat that cannot be decrypted (`chat._facts`) leaves the rest standing. 今日 is no longer
 seen first, so `chat_facts._today` also says what waits for a word there (`_held`) and what 自动收取文件 cannot
 settle alone (`_folder`, counts only). A page the app names in 「」 becomes a link through `pages` and `names` in
@@ -633,26 +632,37 @@ of a deleted account stays without its data, so that its number is never given a
 `USAGE_KEEP_DAYS`. The wording of the notice has not been checked by a lawyer.
 
 ### Frontend
-`frontend/` is a vanilla-JS ES-module SPA with no build step: `index.html` + `style.css`
-+ `js/` (router and shell in `js/main.js`, every server call in `js/api.js`, shared state in
+`frontend/` is a vanilla-JS ES-module SPA with no build step: `index.html`, three style sheets
+and `js/` (router in `js/main.js`, the frame in `js/shell.js`, every server call in `js/api.js`, shared state in
 `js/state.js`, error catalogue in `js/errors.js`). `js/views/workflow.js` hosts the report
-product's sections as in-page tabs (workbench / report_new / reports / schedule / brain);
-the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-select a tab. That page, not
-signing in, opens the 新手引导 wizard the first time. `settings.js` is 设置: `model_keys.js`, a link to the
+product's sections in one page (workbench / report_new / reports / schedule / brain);
+the legacy paths `/agents` `/new` `/reports` `/schedule` `/brain` still pre-select one. That page, not
+signing in, opens the 新手引导 wizard the first time. `settings.js` is 设置, in four parts (`?part=data` opens one): `model_keys.js`, a link to the
 产品成本表, 自动收取文件, 今日晨报, 修改密码 (`password.js`) and 我的数据. `usage.js` runs beside every page; `main.js` may import new modules but not use a new
 name while it starts, because `tests/test_page_shell.py` runs it with a fixed set. Each page is mounted into an element of its own inside `#view`, thrown away
 when it is left; what a view adds to `document` or `window` it must remove itself.
-`landing.js` renders its own nav/footer (`body.landing-mode`).
+`landing.js` renders its own top and bottom (`body.landing-mode`).
 
-**The look** ("Horizon", 2026-12; dark only) is `style.css` for every page, also for the help pages, the changelog and
-the 404 that `app._public_page` draws (`body.doc`). Colours, type and shape are tokens in `:root`; a colour written out in a
-page's rules fails `tests/test_new_look.py`. Red, amber and green are kept for verdicts and figures; `--accent` marks what is
-chosen, the white button is the one main action of a page. The background colour sits on `<html>`, never on `body`, because
-`body::before` is the horizon behind every page. Geist is limited to Latin by `unicode-range`: its narrow glyphs for ，。「」 squeeze
-Chinese text. No coloured emoji in the pages: icons are drawn as lines (Fusion's own files still have some, they are baseline
-files). A script that scrolls asks `components.glide()`, so that "reduce motion" is kept. `sky.js` is the moving picture of the landing page: WebGL, nothing
-loaded, with a still picture in CSS under it; it stops when it is hidden, and for good on a computer that is too slow.
-What the landing page says must be true: only shipped features, the example answers are copied from the app for a made-up shop and
+**The look** (2026-12; dark only): one straight line touches one curve, the edge of the earth at night, at the one thing that matters on the
+page. The earth is one WebGL canvas behind every page (`planet/globe.js`, three.js r160, city lights of NASA) that is never loaded again; only
+its camera moves. `js/planet.js` is the only script that talks to it, and a page asks for things in its markup (listed on top of that file):
+`data-camera` (`chat`, `answer`, `today`, `assets`, `soon`), `data-city` (`market.js` knows which city stands for a country or currency; **without a figure
+to show there is no city, and the line touches nothing**), `data-stage` (the empty band whose lower edge is the line), `data-touch`, and class
+`cover` on words that stand over land, which dims the lights behind them. The rules for a page:
+- the title says what came out, not what the page is called, and at most one short sentence stands under it;
+- no cards, filled panels or boxed inputs: structure is space and lines one pixel wide;
+- one `.go` (the main button) on a screen, everything else is `.quiet`, `.round` or a plain row;
+- everything on the centre axis; only rows have text on the left and figures on the right, at most three columns, and the rest opens in the row;
+- `--lamp` (gold) is chosen, on or earning, `--loss` (coral) is losing money, `--air` (blue) is the line, and a word stands beside each colour.
+
+`ui.css` holds the tokens and the parts every page is made of, `style.css` the pages, `fonts.css` Noto Sans SC in slices (a page loads the slices of
+its characters). A colour written out in `style.css` fails `tests/test_new_look.py`. Sora is limited to Latin by `unicode-range`: its narrow glyphs for
+，。「」 squeeze Chinese text. `finance.js` holds what the finance pages share (title with a large figure, rows, history, progress), `groupsHTML` / `showGroup` in
+`components.js` cut a long page into parts. The help pages, the changelog and the 404 that `app._public_page` draws (`body.doc`) use the same sheets and planet.
+Without WebGL the body has the class `nogl` and the line is drawn by the style sheet; with "reduce motion" the earth stands still. No coloured emoji in the
+pages: icons are drawn as lines. Fusion's three scripts are baseline files: they are dressed by `style.css` and `planet.js` alone. A script that scrolls asks
+`components.glide()`. The credit for the map (`地图：NASA …`) must stay on the landing page and in the account sheet.
+What the landing page says must be true: only shipped features, the example answers are for a made-up shop and
 say so, the cost example is checked against `acq_costs.limit`, and `WHO` tells the visitor who may sign up here (`signup.mode`).
 `scripts/gen_brand_assets.py` draws the icon and the picture for shared links.
 

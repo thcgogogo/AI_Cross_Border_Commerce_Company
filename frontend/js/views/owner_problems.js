@@ -1,12 +1,12 @@
 // ===========================================================================
-// owner_problems.js — two cards of the owner page, in English:
+// owner_problems.js — two parts of the owner page, in English:
 //
 //   Problems   whether timed work, email, the disk and the backup are fine, and which work failed for whom
 //              (agent_team/owner_watch.py). What a seller can put right stands apart, folded.
 //   Messages   what sellers wrote (agent_team/support.py). A click has it translated. The answer is
 //              typed in English, and its Chinese is on the page before it goes out.
 //
-// Every change to the messages answers with all of them.
+// Every change to the messages answers with all of them. Both tell the page how much there is (`told`).
 // ===========================================================================
 import * as api from "../api.js";
 import { esc } from "../components.js";
@@ -39,10 +39,13 @@ function problemsHTML({ health, days, failed, more }) {
     ${more ? `<p class="muted">Only the newest ${failed.length} are shown.</p>` : ""}</section>`;
 }
 
-export async function mountProblems(el) {
+export async function mountProblems(el, told) {
   try {
     const found = await api.getOwnerProblems();
-    if (el.isConnected) el.innerHTML = problemsHTML(found);
+    if (!el.isConnected) return;
+    el.innerHTML = problemsHTML(found);
+    told(Object.keys(PARTS).filter((key) => found.health[key] && found.health[key].ok === false).length
+      + found.failed.filter((f) => !f.seller).length);
   } catch (e) {
     if (!el.isConnected || quiet(e)) return;
     el.innerHTML = `<section class="card"><p class="form-error">The problems could not be loaded. Please open this page again.</p></section>`;
@@ -74,7 +77,7 @@ function talkHTML(c, chars, mail, typed) {
       ${act("plain", c.account, "Send as written", "link-btn")}</div>`;
 }
 
-export async function mountMessages(el) {
+export async function mountMessages(el, told) {
   let list = null;
   let open = null;                      // the account whose messages are shown
   const typed = {};                     // answers that are being written, by account
@@ -83,6 +86,7 @@ export async function mountMessages(el) {
   function draw() {
     const rows = list.conversations;
     const waiting = rows.reduce((n, c) => n + c.unread, 0);
+    told(waiting);
     el.innerHTML = `<section class="card owner-who"><h2 class="acq-h">Messages${waiting ? ` <span class="pill pill-error">${waiting} new</span>` : ""}</h2>
       ${rows.length ? `<p class="muted">Translating sends the text to your AI provider and is paid with your key. The sellers know this.</p>
         ${said ? `<p class="${said.ok ? "form-ok" : "form-error"}" role="${said.ok ? "status" : "alert"}" tabindex="-1">${esc(said.text)}</p>` : ""}
@@ -90,7 +94,7 @@ export async function mountMessages(el) {
           <span><b>${esc(c.name || c.email)}</b> · ${esc(c.email)}${c.unread ? ` <span class="pill pill-error">${c.unread} new</span>` : ""}</span>
           <span class="muted">${esc(time(c.last))} ${act("open", c.account, c.account === open ? "Close" : "Open", "link-btn")}</span></div>
           ${c.account === open ? talkHTML(c, list.chars, list.mail, typed[c.account] || "") : ""}</li>`).join("")}</ul>`
-    : `<p class="muted">No messages. Sellers write to you with 问题反馈 at the bottom of every page.</p>`}</section>`;
+    : `<p class="muted">No messages. Sellers write to you with 问题反馈, behind the round button at the top right.</p>`}</section>`;
     const talk = el.querySelector(".talk");
     if (talk) talk.scrollTop = talk.scrollHeight;
   }

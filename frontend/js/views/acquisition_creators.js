@@ -4,8 +4,8 @@
 // Python works out each creator's profit and words the reason (GET /api/acquisition/creators);
 // this only lays it out. acquisition.js owns the listeners.
 // ===========================================================================
-import { esc } from "../components.js";
-import { answers, costBadge, CREATOR_PILL, day, money } from "./acquisition_ads.js";
+import { act, esc, factsHTML, rowHTML } from "../components.js";
+import { answered, costBadge, CREATOR_LOOK, day, money, said } from "./acquisition_ads.js";
 
 const num = (n) => Number(n).toLocaleString("zh-CN");
 const pct = (n) => (n == null ? "—" : `${n}%`);
@@ -46,60 +46,48 @@ function samplesHTML(data, products) {
 }
 
 // What the profit is made of, so the seller can check it.
-function factsText(c) {
-  const p = c.product;
-  return [
-    p.product_id && `${p.name || p.product_id}${p.count > 1 ? ` 等 ${p.count} 个商品` : ""}`,
-    `${num(c.orders)} 个已结算订单`,
-    c.refunded ? `退款 ${num(c.refunded)} 件` : "",
-    c.commission_pct == null ? "" : `佣金 ${pct(c.commission_pct)}`,
-    c.samples ? `样品 ${num(c.samples)} 个` : "",
-    c.cost == null ? "" : `每件成本 ${money(c.cost, c.currency)}${c.guessed ? "（几个规格里按利润最低的算）" : ""}`,
-    c.pending ? `待结算 ${num(c.pending)} 单` : "",
-  ].filter(Boolean).join(" · ");
+function factsOf(c) {
+  return [["销售额", esc(money(c.sales, c.currency))], ["已结算", `${esc(num(c.orders))} 单`],
+    c.refunded && ["退款", `${esc(num(c.refunded))} 件`],
+    c.commission_pct != null && ["佣金", esc(pct(c.commission_pct))],
+    c.samples && ["样品", `${esc(num(c.samples))} 个`],
+    c.cost != null && ["每件成本", `${esc(money(c.cost, c.currency))}${c.guessed ? "<small>几个规格里按利润最低的算</small>" : ""}`],
+    c.pending && ["待结算", `${esc(num(c.pending))} 单`]].filter(Boolean);
 }
 
-function reasonHTML(c) {
-  if (!c.reason) return `<div class="acq-reason">${esc(c.why)}</div>`;
+// Why there is no profit to show, for a product without costs or in another currency.
+function lackText(c) {
   const what = c.lacking.slice(0, 3).join("、") + (c.lacking.length > 3 ? ` 等 ${c.lacking.length} 个商品` : "");
-  const text = c.reason === "currency" ? `订单是 ${c.currency}，而成本表里 ${what} 用的是别的币种，算不出利润。`
+  return c.reason === "currency" ? `订单是 ${c.currency}，而成本表里 ${what} 用的是别的币种，算不出利润。`
     : `${what} 还没填好成本，算不出利润。`;
-  return `<div class="acq-reason acq-why">${esc(text)} <a href="/acquisition" data-nav>去成本表</a></div>`;
 }
 
 function creatorRow(c) {
-  const act = !c.fix ? "" : c.answer
-    ? `<span class="muted">${esc(c.answer.label)}</span>
-       <button type="button" class="link-btn" data-act="undo" data-id="${esc(c.answer.id)}">撤销</button>` : answers(c);
-  const badges = [c.hold && `<span class="td-badge td-badge-stale">${esc(c.hold)}</span>`, costBadge(c),
+  const p = c.product;
+  const marks = [c.hold && `<span class="td-badge td-badge-stale">${esc(c.hold)}</span>`, costBadge(c),
     c.samples && c.samples_stale && `<span class="td-badge td-badge-stale">样品数是 ${esc(c.samples_age_days)} 天前填的</span>`]
     .filter(Boolean).join(" ");
-  return `<tr><td><span class="pill ${CREATOR_PILL[c.verdict] || "pill-idle"}">${esc(c.label)}</span> <b>@${esc(c.creator)}</b> ${badges}
-        <div class="muted acq-id">${esc(factsText(c))}</div>
-        ${reasonHTML(c)}
-        ${c.how ? `<div class="acq-how">${esc(c.how)}</div>` : ""}</td>
-      <td class="num acq-wide">${esc(money(c.sales, c.currency))}</td>
-      <td class="num${c.profit == null ? "" : " acq-key"}">${esc(money(c.profit, c.currency))}</td>
-      <td class="acq-row-acts">${act}</td></tr>`;
+  return rowHTML({ act: act(c.label, c.answer || !(c.verdict in CREATOR_LOOK) ? "off" : CREATOR_LOOK[c.verdict]),
+    name: `@${c.creator}`, mark: marks + answered(c), why: c.reason ? lackText(c) : c.why, value: money(c.profit, c.currency), unit: "利润，未含广告费",
+    more: `${c.how ? `<p>${esc(c.how)}</p>` : ""}${c.reason ? `<p><a href="/acquisition" data-nav>去成本表</a></p>` : ""}${factsHTML(factsOf(c))}
+      ${p.product_id ? `<p class="muted">${esc(p.name || p.product_id)}${p.count > 1 ? ` 等 ${esc(p.count)} 个商品` : ""}</p>` : ""}${c.fix ? said(c) : ""}` });
 }
 
-const tableHTML = (rows) => `<div class="acq-scroll"><table class="acq-table">
-    <thead><tr><th>达人</th><th class="num acq-wide">销售额</th><th class="num">利润<br><span class="acq-free">未含广告费</span></th><th></th></tr></thead>
-    <tbody>${rows.map(creatorRow).join("")}</tbody></table></div>`;
+const tableHTML = (rows) => `<div class="rows">${rows.map(creatorRow).join("")}</div>`;
 
 function handledHTML(handled) {
   if (!handled.length) return "";
   return `<details class="acq-more"><summary>处理记录（${handled.length}）</summary>
-      <ul class="acq-handled">${handled.map((a) => `<li><span>${esc(day(a.decided_on))} ${esc(a.label)}</span>
-        <span><b>${esc(a.verdict)}${a.rate == null ? "" : ` 到 ${esc(a.rate)}%`}</b> @${esc(a.creator)}
-          ${a.snooze_until ? `<span class="muted">${esc(day(a.snooze_until))} 再提醒</span>` : ""}</span>
-        <button type="button" class="link-btn" data-act="undo" data-id="${esc(a.id)}">撤销</button></li>`).join("")}</ul>
+      <div class="rows">${handled.map((a) => `<div>${act(a.label, "off")}
+        <span><b>@${esc(a.creator)}</b><small>${esc(a.verdict)}${a.rate == null ? "" : ` 到 ${esc(a.rate)}%`}</small>
+          <small>${esc(day(a.decided_on))}${a.snooze_until ? `，${esc(day(a.snooze_until))} 再提醒` : ""}</small></span>
+        <button type="button" class="link-btn" data-act="undo" data-id="${esc(a.id)}">撤销</button></div>`).join("")}</div>
     </details>`;
 }
 
 export function creatorsHTML(data, products, currencies) {
   const some = data.creators.length || data.few_count;
-  const head = `<h2 class="acq-h">达人利润榜</h2>
+  const head = `<h2>达人利润榜</h2>
     <p class="muted">按你真正赚到的钱给达人排名：卖得最多的达人，不一定让你赚得最多。退款的货和样品按成本全部损失计算。</p>
     ${uploadHTML(currencies, Boolean(data.to))}${products.length ? samplesHTML(data, products) : ""}`;
   if (!some && !data.to) return `<section class="card">${head}</section>`;

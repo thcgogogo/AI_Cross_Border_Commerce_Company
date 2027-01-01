@@ -2,14 +2,15 @@
 // owner.js — the owner page (/owner): what went wrong and what sellers wrote (owner_problems.js), who
 // can sign in (owner_accounts.js) and how every account uses this install, in English, because only
 // the owner of the site reads it (docs/usage-records.md). It
-// is reached from 全部页面 beside the chat; anyone else gets a 403 from the server and a sentence here.
+// is reached from the account sheet; anyone else gets a 403 from the server and a sentence here.
 //
 // usage_report.py adds everything up; this page only draws it. An account that is not recorded is
 // named as such and never shown as zero, and a figure that is not known says "unknown".
 // ===========================================================================
 import * as api from "../api.js";
-import { esc, pageHead, skeletonCard } from "../components.js";
+import { esc, groupsHTML, showGroup, skeletonCard } from "../components.js";
 import { isAuthError, requestLogin } from "../errors.js";
+import { headHTML } from "../finance.js";
 import { mountAccounts } from "./owner_accounts.js";
 import { nowrap, table, time } from "./owner_parts.js";
 import { mountMessages, mountProblems } from "./owner_problems.js";
@@ -33,13 +34,12 @@ const amount = (text) => (text == null ? unknown : Number(text).toLocaleString("
 const unknown = `<span class="muted">unknown</span>`;
 
 function card(title, about, body, csv, d) {
-  return `<section class="card"><div class="owner-top"><h2 class="acq-h">${title}</h2>${csv
-    ? `<a class="acq-link" href="${api.ownerCsvURL(csv, d.days)}" download>Download CSV${d.account ? " (all accounts)" : ""}</a>` : ""}</div>
-    ${about ? `<p class="muted">${about}</p>` : ""}${body}</section>`;
+  return `<section class="card"><h2 class="acq-h">${title}</h2>
+    ${about ? `<p class="muted">${about}</p>` : ""}${body}${csv
+    ? `<div class="usage-acts"><a class="link-btn" href="${api.ownerCsvURL(csv, d.days)}" download>Download CSV${d.account ? " (all accounts)" : ""}</a></div>` : ""}</section>`;
 }
 
-const tile = (label, value, more = "") => `<div class="card stat"><span class="stat-label">${label}</span>
-    <span class="stat-val">${value}</span>${more ? `<span class="stat-label">${more}</span>` : ""}</div>`;
+const tile = (label, value, more = "") => `<div><dt>${label}</dt><dd>${value}${more ? `<small>${more}</small>` : ""}</dd></div>`;
 
 const unpriced = (n) => (n ? `<br><span class="muted acq-id">+ ${plural(n, "call")} without a known price</span>` : "");
 
@@ -48,14 +48,14 @@ function tilesHTML({ totals: t, accounts, account }) {
   const first = account
     ? tile("Active days", count(accounts[0].use ? accounts[0].use.active_days : 0))
     : tile("Active accounts", count(t.active), `of ${plural(t.accounts, "account")}, ${count(t.recorded)} recorded`);
-  return `<div class="owner-tiles">${first}
+  return `<div class="figs"><dl class="facts">${first}
     ${tile("Time in the app", spent(t.minutes), "an estimate")}
     ${tile("Actions", count(t.actions))}
     ${tile("Files uploaded", count(t.files))}
     ${tile("AI calls", count(t.calls), t.unpriced ? `${count(t.unpriced)} without a known price` : "")}
     ${tile("AI cost, sellers' keys", yuan(t.cost_own), "paid by the sellers")}
     ${tile("AI cost, your keys", yuan(t.cost_site), "paid by you")}
-    ${tile("Failures", count(t.failed), `and ${plural(t.refused, "refusal")}`)}</div>`;
+    ${tile("Failures", count(t.failed), `and ${plural(t.refused, "refusal")}`)}</dl></div>`;
 }
 
 const STATES = { recorded: ["pill-done", "Recorded"], off: ["pill-idle", "Switched off"],
@@ -70,7 +70,7 @@ function accountsHTML(d) {
         <div class="muted acq-id">${esc([a.name, a.company].filter(Boolean).join(" · "))}</div>`],
       ["Joined", (a) => nowrap(day(a.joined))],
       ["Recording", (a) => `<span class="pill ${STATES[a.state][0]}">${STATES[a.state][1]}</span>`],
-      ["Last seen", use((u) => seen(u.last_seen))],
+      ["Last seen", use((u) => seen(u.last_seen)), false, true],
       ["Active days", use((u) => count(u.active_days)), true],
       ["Visits", use((u) => `${count(u.visits)}<div class="muted acq-id">${plural(u.minutes, "minute")}</div>`), true],
       ["Actions", use((u) => `${count(u.actions)}<div class="muted acq-id">${plural(u.files, "file")}</div>`), true],
@@ -94,7 +94,7 @@ function chartsHTML(d) {
   ], [...d.spans].reverse())}</details></section>`;
 }
 
-const TIMES = [["Times", (r) => count(r.count), true], ["Accounts", (r) => count(r.accounts), true]];
+const TIMES = [["Times", (r) => count(r.count), true, true], ["Accounts", (r) => count(r.accounts), true]];
 
 function featuresHTML(d) {
   const used = d.features.filter((f) => f.count);
@@ -127,9 +127,9 @@ function modelsHTML(d) {
     ["Paid by", (m) => (m.own_key ? "the seller's key" : "your key")],
     ["Calls", (m) => count(m.calls), true], ["Accounts", (m) => count(m.accounts), true],
     ["Tokens in", (m) => count(m.input_tokens), true], ["Tokens out", (m) => count(m.output_tokens), true],
-    ["Cost", (m) => (m.unpriced === m.calls ? unknown : yuan(m.cost) + unpriced(m.unpriced)), true],
+    ["Cost", (m) => (m.unpriced === m.calls ? unknown : yuan(m.cost) + unpriced(m.unpriced)), true, true],
   ], d.models, "No AI calls in this period.")}
-    ${d.work.length ? `<h3 class="acq-h" style="margin-top:18px">What they were used for</h3>${table([
+    ${d.work.length ? `<h3 class="acq-h">What they were used for</h3>${table([
     ["Work", (w) => esc(w.name)], ["Calls", (w) => count(w.calls), true],
     ["Cost", (w) => (w.unpriced === w.calls ? unknown : yuan(w.cost) + unpriced(w.unpriced)), true]], d.work)}` : ""}`,
   "models", d);
@@ -154,7 +154,7 @@ function salesHTML(d) {
     ["Account", (s) => esc(s.email)], ["Source", (s) => esc(s.source)], ["Platform", (s) => esc(s.platform)],
     ["Month", (s) => (s.month ? `${MONTHS[s.month.slice(5) - 1]} ${esc(s.month.slice(0, 4))}` : `${esc(day(s.from))} – ${esc(day(s.to))}`)],
     ["Days covered", (s) => (s.month ? nowrap(`${shortDay(s.from)} – ${shortDay(s.to)}`) : "—")],
-    ["Sales", (s) => (s.sales == null ? unknown : `${amount(s.sales)} ${esc(s.currency)}`), true],
+    ["Sales", (s) => (s.sales == null ? unknown : `${amount(s.sales)} ${esc(s.currency)}`), true, true],
     ["Orders", (s) => figure(s.orders), true], ["Units", (s) => figure(s.units), true],
     ["Refunds", (s) => (s.refunds == null ? unknown : `${amount(s.refunds)} ${esc(s.currency)}`), true],
   ], d.sales, "No sales figures yet. They appear when a recorded seller uploads order, advertising, traffic or settlement files.")}
@@ -167,7 +167,7 @@ const KINDS = { page: "Opened", action: "Did", run: "Background work", error: "E
 function stepsHTML(d) {
   if (!d.account) return "";
   return card("Newest steps", "", table([
-    ["When", (s) => nowrap(time(s.at))], ["", (s) => esc(KINDS[s.kind] || s.kind)], ["What", (s) => esc(s.name)],
+    ["What", (s) => `<b>${esc(s.name)}</b><small>${esc(KINDS[s.kind] || s.kind)}</small>`], ["When", (s) => nowrap(time(s.at)), false, true],
     ["Files", (s) => (s.files ? esc([s.files, s.file_kinds.join(", ")].filter(Boolean).join(" · ")) : "")],
     ["Took", (s) => (s.took_ms == null ? "" : `${(s.took_ms / 1000).toFixed(1)} s`), true],
     ["Result", (s) => (s.ok ? "" : esc(s.reason || "not done"))]], d.steps));
@@ -252,6 +252,9 @@ function plot(box, rows, key, noun) {
   });
 }
 
+const ABOUT = "Only you can open this page.";
+const PARTS = [["problems", "Problems"], ["messages", "Messages"], ["who", "Who can sign in"], ["room", "Storage"], ["terms", "Terms of use"],
+  ["usage", "How it is used"]];
 const NOUNS = { active: ["active account", "active accounts"], actions: ["action", "actions"] };
 
 // -----------------------------------------------------------------------------------------------------
@@ -262,16 +265,28 @@ export async function mount(el) {
   let accounts = [];                    // of everybody, for the list to choose from
   let seq = 0;
 
-  el.innerHTML = `<div class="page owner" lang="en">${pageHead("Owner page",
-    "What went wrong, who can sign in, and how every account uses this site. Only you can open this page.")}
-    <div data-part="problems">${skeletonCard()}</div><div data-part="messages"></div>
-    <div data-part="who">${skeletonCard()}</div><div data-part="room"></div><div data-part="terms"></div>
-    <h2 class="set-h">How the site is used</h2>
-    <div class="owner-tools"><div class="owner-periods" role="group" aria-label="Period">${
-  Object.entries(PERIODS).map(([n, label]) => `<button type="button" class="ghost-btn" data-days="${n}" aria-pressed="${Number(n) === days}">${label}</button>`).join("")}</div>
-      <label>Account <select class="field-input" id="ownerAccount"><option value="">All accounts</option></select></label></div>
-    <div class="owner-body" aria-live="off">${skeletonCard()}</div></div>`;
+  el.innerHTML = `<div class="page owner" lang="en" data-camera="soon">
+    <header>${headHTML({ title: "Owner page", say: ABOUT })}</header>
+    <div class="stage flat" data-stage></div>
+    ${groupsHTML(PARTS, "problems", "Parts of the owner page")}
+    <div class="cover">
+      <div data-in="problems" data-part="problems">${skeletonCard()}</div>
+      <div data-in="messages" data-part="messages"></div>
+      <div data-in="who" data-part="who">${skeletonCard()}</div>
+      <div data-in="room" data-part="room"></div>
+      <div data-in="terms" data-part="terms"></div>
+      <div data-in="usage"><div class="owner-tools"><div class="choices owner-periods" role="group" aria-label="Period">${
+  Object.entries(PERIODS).map(([n, label]) => `<button type="button" data-days="${n}" aria-pressed="${Number(n) === days}">${label}</button>`).join("")}</div>
+        <label class="field"><span class="field-label">Account</span><span class="pick"><select class="field-input" id="ownerAccount"><option value="">All accounts</option></select></span></label></div>
+        <div class="owner-body" aria-live="off">${skeletonCard()}</div></div>
+    </div></div>`;
   const page = el.firstElementChild;
+  showGroup(page, "problems");
+  // The title says how the site is doing, once that is known.
+  const problems = (n) => {
+    page.querySelector("header").innerHTML = headHTML({ title: n ? `${plural(n, "thing needs", "things need")} a look.` : "No problems found.", say: ABOUT });
+  };
+  const messages = (n) => { page.querySelector('[data-group="messages"]').textContent = n ? `Messages (${count(n)} new)` : "Messages"; };
   const body = page.querySelector(".owner-body");
   const choice = page.querySelector("#ownerAccount");
 
@@ -306,12 +321,12 @@ export async function mount(el) {
       if (isAuthError(e)) { requestLogin(); return; }
       data = null;
       if (e.status === 403) {
-        page.innerHTML = `<section class="card" style="margin-top:40px"><p><b>Only the owner of this site can open this page.</b></p>
-          <p class="muted" lang="zh">${esc(e.message)}</p></section>`;
+        page.innerHTML = `${headHTML({ title: "Only the owner of this site can open this page.", say: `<span lang="zh">${esc(e.message)}</span>` })}
+          <div class="stage" data-stage></div>`;
         return;
       }
       body.innerHTML = `<section class="card"><p>The figures could not be loaded${e.status ? "" : ": the server cannot be reached"}.</p>
-        <button type="button" class="ghost-btn" data-again style="width:auto">Try again</button></section>`;
+        <button type="button" class="ghost-btn" data-again>Try again</button></section>`;
       return;
     }
     if (!page.isConnected || mine !== seq) return;
@@ -323,7 +338,8 @@ export async function mount(el) {
   page.addEventListener("click", (e) => {
     const button = e.target.closest("button");
     if (!button) return;
-    if (button.dataset.days) { days = Number(button.dataset.days); load(); }
+    if (button.dataset.group) showGroup(page, button.dataset.group);
+    else if (button.dataset.days) { days = Number(button.dataset.days); load(); }
     else if (button.dataset.account) { account = button.dataset.account; window.scrollTo(0, 0); load(); }
     else if ("again" in button.dataset) load();
   });
@@ -331,7 +347,7 @@ export async function mount(el) {
 
   watch.observe(body);
   const part = (name) => page.querySelector(`[data-part="${name}"]`);
-  await Promise.all([mountProblems(part("problems")), mountMessages(part("messages")),
+  await Promise.all([mountProblems(part("problems"), problems), mountMessages(part("messages"), messages),
     mountAccounts(part("who")), mountStorage(part("room")), mountTerms(part("terms")), load()]);
   return () => watch.disconnect();
 }

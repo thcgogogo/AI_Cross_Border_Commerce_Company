@@ -39,8 +39,8 @@ function clipsHTML(w) {
   return `<h3 class="acq-sub">1. 手机视频 <span class="field-optional">选填</span></h3>
     <details class="acq-more"><summary>拍什么</summary>
       <ul class="acq-notes">${TIPS.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>
-    ${left > 0 && w.tool ? `<div class="acq-tools"><label class="acq-inline">添加视频
-        <input type="file" class="field-input" data-files multiple accept="video/mp4,video/quicktime,.mp4,.mov"></label>
+    ${left > 0 && w.tool ? `<div class="acq-tools"><label class="quiet">添加视频
+        <input type="file" class="sr" data-files multiple accept="video/mp4,video/quicktime,.mp4,.mov"></label>
       <span class="muted acq-id">MP4 或 MOV，每段最多 ${esc(w.limits.max_clip_mb)} MB、${esc(w.limits.max_clip_seconds)} 秒，还能加 ${esc(left)} 段。HDR 视频不能用。</span></div>` : ""}
     <p class="muted acq-id" data-progress role="status"></p>
     ${w.clips.length ? `<form novalidate><ul class="acq-photos">${w.clips.map((c, i) => clipHTML(c, i, w)).join("")}</ul>

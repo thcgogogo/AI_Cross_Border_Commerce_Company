@@ -81,11 +81,11 @@ Open **http://localhost:8000**. Press **Control+C** in the Terminal to stop.
 
 **First use:** click **开始使用** on the front page. The first account on an install is the
 owner; after that sign-up is closed, and you let others in with a one-time link from the owner page
-(**全部页面 → Owner page**, in English), or by email once you set that up
+(the round button at the top right, then **Owner page**, in English), or by email once you set that up
 ([docs/ops.md](docs/ops.md), "Email"). Forgot your own password? Run
 `python scripts/reset_password.py you@example.com`. The
 app opens on **聊天**; drop in a report, or click a ready-made question. For the weekly report, open
-**全部页面 → 经营报告**: the **新手引导** wizard opens there the first time:
+**经营报告** from the menu at the top: the **新手引导** wizard opens there the first time:
 
 1. 公司与行业 — pick your industry (selects the report template pack)
 2. 上传数据 — or click **用示例数据体验** (a bundled 12-week dataset; no file needed)
@@ -96,15 +96,15 @@ app opens on **聊天**; drop in a report, or click a ready-made question. For t
 6. 开启每周自动送达 — one click schedules every Monday 08:00 email/企业微信 delivery
 
 **Finding your way:** signing in opens **聊天**: ask about your own shop, drop in a file, or work on a
-listing. There is no menu. **全部页面** beside the chat lists every page behind it (今日, 获客, 商品素材,
-跨境财务, 经营报告, 市场情报), **Fusion** (the multi-model chat) is linked under your past chats, and
-**设置** in the top bar holds your model keys, the watched folder and the morning email. 帮助中心 and
-更新日志 are in the footer · **问题反馈** is a private message to the owner of the site; for the owner it opens
+listing. The menu is at the top of every page: click the name of the page, or pull it down, to see all of them (今日, 获客, 商品素材,
+跨境财务, 经营报告, 市场情报). The round button at the top right opens your account: **设置** (model keys, the watched
+folder, the morning email), 帮助中心, 更新日志, your past chats and **Fusion** (the multi-model chat).
+**问题反馈** there is a private message to the owner of the site; for the owner it opens
 the GitHub Issues of this project.
 
 ### Several sellers on one server
 
-If you invite others, the **owner page** (`/owner`, in English, linked in 全部页面 beside the chat) shows how
+If you invite others, the **owner page** (`/owner`, in English, behind the round button at the top right) shows how
 each account uses the app: sign-ins, pages, features, uploads, AI calls and their cost, errors, and
 monthly sales totals from the files they upload. Sellers are told before anything is recorded and can
 switch it off, download their data or delete their account in 设置. Nothing leaves your server. See
@@ -297,7 +297,7 @@ Company_Agent_Demo/
 ├── scripts/                ← reset_password.py · backup.sh · restore.sh · load_test.py · entrypoint.sh
 ├── migrations/             ← Alembic 0001–0022 (`alembic upgrade head`)
 ├── templates_industry/ templates_ar/ templates_platforms/  ← editable YAML packs (platforms: amazon + generic)
-├── frontend/               ← vanilla-JS SPA: index.html + style.css + js/
+├── frontend/               ← vanilla-JS SPA: index.html + ui.css, style.css + js/ + planet/
 ├── docs/                   ← ops.md · product-brief.md · connector-architecture.md · help/
 ├── tests/                  ← hermetic pytest suites (465 passing)
 ├── LICENSE                 ← MIT

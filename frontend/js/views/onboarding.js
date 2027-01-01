@@ -94,7 +94,7 @@ export async function openOnboarding(opts) {
   if (!state.account) { openLoginModal(); return; }
   obError = ""; obBusy = false; obShowReport = false;
   // Industry packs feed step 1; agent names feed the live feed. Best-effort.
-  loadIndustries();
+  const packs = Promise.resolve(loadIndustries()).catch(() => {});
   loadAgents();
   try {
     // /start returns the state AND records the funnel's “wizard opened” event.
@@ -110,6 +110,10 @@ export async function openOnboarding(opts) {
   v.classList.add("open");
   v.setAttribute("aria-hidden", "false");
   renderOnboard();
+  packs.then(() => {                                    // the list may arrive after step 1 was drawn
+    const pick = $("obIndustry");
+    if (pick && !pick.options.length) pick.innerHTML = industryOptions();
+  });
   if (opts && opts.demo) obDemoData(); // the nudge-email deep link: load the demo now
 }
 
@@ -137,7 +141,7 @@ function obStepsBarHTML() {
   return [1, 2, 3, 4, 5, 6].map((n) => {
     const done = st[String(n)] === "completed" || st[String(n)] === "skipped";
     const cls = n === obStep ? "active" : (done ? "done" : "");
-    return `<span class="ob-step ${cls}">${n}. ${OB_STEP_TITLES[n]}${done ? " ✓" : ""}</span>`;
+    return `<span class="ob-step ${cls}">${n}. ${OB_STEP_TITLES[n]}${done ? '<span class="sr">，已完成</span>' : ""}</span>`;
   }).join("");
 }
 
@@ -163,11 +167,14 @@ const obErrHTML = () => (obError ? `<p class="ob-err">${esc(obError)}</p>` : "")
 const obSkipBtnHTML = (label) =>
   `<button type="button" class="ob-skip" id="obSkipBtn">${esc(label || "跳过这一步")}</button>`;
 
+function industryOptions() {
+  const industry = (obState && obState.industry) || "";
+  return state.industries.map((p) =>
+    `<option value="${esc(p.key)}" ${p.key === industry || p.display_name_cn === industry ? "selected" : ""}>${esc(p.display_name_cn)}</option>`).join("");
+}
+
 function obStep1HTML() {
   const name = (obState && obState.company_name) || "";
-  const industry = (obState && obState.industry) || "";
-  const opts = state.industries.map((p) =>
-    `<option value="${esc(p.key)}" ${p.key === industry || p.display_name_cn === industry ? "selected" : ""}>${esc(p.display_name_cn)}</option>`).join("");
   return `
     <h2 class="ob-h">第 1 步 · 公司信息</h2>
     <p class="ob-sub">选好行业后，AI 团队会套用对应行业的报告模板包（必备指标、行业基准、报告结构）。</p>
@@ -175,10 +182,10 @@ function obStep1HTML() {
       <label class="ob-label" for="obCompany">公司名称</label>
       <input id="obCompany" class="ob-input" type="text" placeholder="例如：杭州示例科技有限公司" value="${esc(name)}">
       <label class="ob-label" for="obIndustry">所属行业</label>
-      <select id="obIndustry" class="ob-select">${opts}</select>
+      <select id="obIndustry" class="ob-select">${industryOptions()}</select>
       ${obErrHTML()}
       <div class="ob-actions">
-        <button id="obNext1" class="run-btn" type="button" ${obBusy ? "disabled" : ""}>保存并继续 →</button>
+        <button id="obNext1" class="run-btn" type="button" ${obBusy ? "disabled" : ""}>保存并继续</button>
         ${obSkipBtnHTML()}
       </div>
     </div>`;
@@ -188,22 +195,22 @@ function obStep2HTML() {
   const files = (obState && obState.data_files) || [];
   const existing = files.length
     ? `<p class="ob-file-note">已有数据：${files.map(esc).join("、")} — 可以直接进入下一步，或重新上传。</p>
-       <div class="ob-actions"><button id="obNext2" class="run-btn" type="button">直接下一步 →</button></div>`
+       <div class="ob-actions"><button id="obNext2" class="ghost-btn" type="button">直接下一步</button></div>`
     : "";
   return `
     <h2 class="ob-h">第 2 步 · 上传一份近期数据文件</h2>
     <p class="ob-sub">Excel（.xlsx）或 CSV 都可以。没有现成数据？用内置示例数据，效果完全一样。</p>
     <div class="ob-choice">
       <div class="ob-card">
-        <h3 style="margin:0 0 6px;font-size:16px;">上传我的数据</h3>
+        <h3>上传我的数据</h3>
         <p class="ob-sub">单文件 ≤ 25MB</p>
         <input id="obFile" type="file" accept=".csv,.xlsx,.xls" class="ob-input">
-        <button id="obUploadBtn" class="run-btn" type="button" ${obBusy ? "disabled" : ""}>上传并继续 →</button>
+        <button id="obUploadBtn" class="run-btn" type="button" ${obBusy ? "disabled" : ""}>上传并继续</button>
       </div>
       <div class="ob-card">
-        <h3 style="margin:0 0 6px;font-size:16px;">用示例数据体验</h3>
+        <h3>用示例数据体验</h3>
         <p class="ob-sub">内置 12 周跨境电商销售数据（${esc((obState && obState.demo_file_name) || "示例销售数据.csv")}）。</p>
-        <button id="obDemoBtn" class="run-btn" type="button" ${obBusy ? "disabled" : ""}>${obBusy ? "载入中…" : "用示例数据体验 →"}</button>
+        <button id="obDemoBtn" class="ghost-btn" type="button" ${obBusy ? "disabled" : ""}>${obBusy ? "载入中…" : "用示例数据体验"}</button>
       </div>
     </div>
     ${existing}
@@ -217,7 +224,7 @@ function obStep3HTML() {
     <tr>
       <td><input data-ob-kpi="name" data-i="${i}" value="${esc(r.kpi_name_cn || "")}"></td>
       <td><input data-ob-kpi="aliases" data-i="${i}" value="${esc(r.aliases || "")}"></td>
-      <td><input data-ob-kpi="unit" data-i="${i}" value="${esc(r.unit || "")}" style="width:70px"></td>
+      <td><input data-ob-kpi="unit" data-i="${i}" value="${esc(r.unit || "")}"></td>
     </tr>`;
   const table = rows.length
     ? `<table class="ob-table"><thead><tr><th>指标</th><th>对应的列名（别名，逗号分隔）</th><th>单位</th></tr></thead>
@@ -233,7 +240,7 @@ function obStep3HTML() {
       ${table}
       ${obErrHTML()}
       <div class="ob-actions">
-        <button id="obKpiBtn" class="run-btn" type="button" ${obBusy || !rows.length ? "disabled" : ""}>确认并继续 →</button>
+        <button id="obKpiBtn" class="run-btn" type="button" ${obBusy || !rows.length ? "disabled" : ""}>确认并继续</button>
         ${obSkipBtnHTML()}
       </div>
     </div>`;
@@ -250,7 +257,7 @@ function obStep4HTML() {
       <div id="obImportHost"></div>
       ${obErrHTML()}
       <div class="ob-actions">
-        <button id="obImportNext" class="run-btn" type="button" hidden>下一步：生成第一份报告 →</button>
+        <button id="obImportNext" class="run-btn" type="button" hidden>下一步：生成第一份报告</button>
         ${obSkipBtnHTML("跳过，直接生成报告")}
       </div>
     </div>`;
@@ -268,11 +275,11 @@ function obStep5HTML() {
     // inline preview only remains for runs the company brain couldn't record.
     const hasRunId = obSnap.run_id != null && obSnap.run_id !== "";
     const report = !hasRunId && obShowReport && obSnap.final_report
-      ? `<div class="ob-report-preview report-body">${renderMarkdown(obSnap.final_report)}</div>` : "";
+      ? `<div class="ob-report-preview prose">${renderMarkdown(obSnap.final_report)}</div>` : "";
     action = `<p class="ob-ok">第一份报告已生成！</p>
       <div class="ob-actions">
-        <button id="obViewReport" class="run-btn" type="button">${!hasRunId && obShowReport ? "收起报告" : "查看完整报告"}</button>
-        <button id="obNext5" class="run-btn" type="button">下一步：设置每周定时 →</button>
+        <button id="obViewReport" class="ghost-btn" type="button">${!hasRunId && obShowReport ? "收起报告" : "查看完整报告"}</button>
+        <button id="obNext5" class="run-btn" type="button">下一步：设置每周定时</button>
       </div>
       ${report}`;
   } else if (status === "error") {
@@ -310,7 +317,7 @@ function obStep6HTML() {
         <h3>每周一早上 8 点，周报自动送达</h3>
         <p class="ob-sub">已创建定时任务「每周经营周报」（${(obScheduleDone.channels || []).map(channelLabel).map(esc).join(" + ") || "邮箱"}）。
         随时可在「定时与送达」里调整。</p>
-        <div class="ob-actions" style="justify-content:center">
+        <div class="ob-actions">
           <button id="obFinish" class="run-btn" type="button">开始使用</button>
           <a class="ob-skip" href="/help">看看帮助中心</a>
         </div>
@@ -322,10 +329,10 @@ function obStep6HTML() {
     <div class="ob-card">
       <label class="ob-check"><input type="checkbox" id="obChEmail" checked> 邮箱（账号邮箱）</label>
       <label class="ob-check"><input type="checkbox" id="obChWechat"> 企业微信群机器人
-        <span class="ob-file-note" style="margin:0">（需先配置 webhook）</span></label>
+        <span class="ob-file-note">（需先配置 webhook）</span></label>
       ${obErrHTML()}
       <div class="ob-actions">
-        <button id="obSchedBtn" class="run-btn" type="button" ${obBusy ? "disabled" : ""}>${obBusy ? "创建中…" : "一键开启每周定时 →"}</button>
+        <button id="obSchedBtn" class="run-btn" type="button" ${obBusy ? "disabled" : ""}>${obBusy ? "创建中…" : "一键开启每周定时"}</button>
         ${obSkipBtnHTML("跳过，结束引导")}
       </div>
     </div>`;

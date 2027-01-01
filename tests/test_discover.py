@@ -298,11 +298,13 @@ def test_a_database_from_before_this_feature_still_starts(tmp_path, monkeypatch)
     assert set(tables) <= found
 
 
-def test_the_tab_is_there_without_any_product():
-    with open(os.path.join(ROOT, "frontend/js/views/acquisition.js"), encoding="utf-8") as fh:
-        source = fh.read()
-    assert 'const DISCOVER = { key: "discover", label: "发现新品" };' in source
-    assert '{ key: "overview", label: "总览" }, ...mine, DISCOVER]' in source
+def test_the_page_is_there_without_any_product():
+    def read(name):
+        with open(os.path.join(ROOT, "frontend/js", name), encoding="utf-8") as fh:
+            return fh.read()
+    assert '["/acquisition/discover", "发现新品"]' in read("shell.js")
+    # Drawn for its address alone, whatever the shop holds.
+    assert 'const discover = tab === "discover" ? discoverCard(' in read("views/acquisition.js")
 
 
 def test_the_answer_uses_no_model(fresh, monkeypatch):

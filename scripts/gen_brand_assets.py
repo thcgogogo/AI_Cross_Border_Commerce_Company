@@ -25,10 +25,11 @@ from agent_team import config  # noqa: E402
 OUT_DIR = os.path.join(ROOT, "frontend", "assets")
 CJK_FONT = os.path.join(ROOT, "assets", "fonts", "NotoSansSC-Regular.ttf")
 
-NIGHT = (5, 7, 13)            # --bg      #05070d
-INK = (237, 243, 255)         # --ink     #edf3ff
-MUTED = (163, 176, 201)       # --muted   #a3b0c9
-ACCENT = (169, 202, 255)      # --accent  #a9caff
+# The colours of frontend/ui.css.
+NIGHT = (4, 6, 13)            # --night   #04060d
+INK = (238, 243, 255)         # --star    #eef3ff
+MUTED = (169, 181, 207)       # --dim     #a9b5cf
+ACCENT = (157, 192, 255)      # --air     #9dc0ff
 
 
 def _font(size):
@@ -36,9 +37,9 @@ def _font(size):
 
 
 def _mark(size, stroke):
-    """The mark: a curve and the line that touches it (the same shapes as assets/favicon.svg,
-    drawn on a 26-unit square). Drawn four times too large and made smaller, for smooth edges."""
-    unit = size * 4 / 26
+    """The mark: a curve and the line that touches it (the same shapes as in frontend/index.html,
+    drawn on a 40-unit square). Drawn four times too large and made smaller, for smooth edges."""
+    unit = size * 4 / 40
     big = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
     d = ImageDraw.Draw(big)
     pen = round(stroke * unit)
@@ -47,8 +48,8 @@ def _mark(size, stroke):
         d.ellipse([x * unit - pen / 2, y * unit - pen / 2, x * unit + pen / 2, y * unit + pen / 2],
                   fill=colour)
 
-    # The arc through (3, 24) and (25, 12.5) with radius 15, as SVG's "A15 15 0 0 1" draws it.
-    (x1, y1), (x2, y2), r = (3, 24), (25, 12.5), 15
+    # The arc through (5.6, 39) and (38, 9.3) with radius 29, as SVG's "A29 29 0 0 1" draws it.
+    (x1, y1), (x2, y2), r = (5.6, 38.4), (37.8, 9.3), 29
     dx, dy = x2 - x1, y2 - y1
     half = math.hypot(dx, dy) / 2
     away = math.sqrt(max(0, r * r - half * half))
@@ -60,13 +61,13 @@ def _mark(size, stroke):
         t = start + (end - start) * n / 400
         dot(cx + r * math.cos(t), cy + r * math.sin(t), INK + (255,))
     for n in range(401):
-        dot(1 + 23 * n / 400, 13.4 - 10.4 * n / 400, ACCENT + (255,))
+        dot(2.6 + 32.9 * n / 400, 19 - 15.3 * n / 400, ACCENT + (255,))
     return big.resize((size, size), Image.LANCZOS)
 
 
 def _sky(w, h):
     """The edge of the Earth at sunrise and the line that touches it: a still, plainer version of
-    frontend/js/sky.js."""
+    the planet behind the pages (frontend/planet/globe.js)."""
     y, x = np.mgrid[0:h, 0:w]
     q = np.stack([x / h, 1 - y / h], axis=-1)
     along = np.array([-0.313, 0.950])                     # from the centre to the touching point
@@ -97,7 +98,7 @@ def _sky(w, h):
 def touch_icon(path, size=180):
     # iOS rounds the corners itself, so the night fills the whole canvas.
     icon = Image.new("RGB", (size, size), NIGHT)
-    mark = _mark(round(size * .66), stroke=2.4)
+    mark = _mark(round(size * .66), stroke=3)
     icon.paste(mark, (round(size * .17), round(size * .17)), mark)
     icon.save(path)
 
@@ -105,7 +106,7 @@ def touch_icon(path, size=180):
 def og_card(path, w=1200, h=630):
     img = _sky(w, h)
     d = ImageDraw.Draw(img)
-    mark = _mark(76, stroke=2.2)
+    mark = _mark(76, stroke=2.6)
     img.paste(mark, (84, 78), mark)
     d.text((182, 76), config.product_name(), font=_font(54), fill=INK)
     d.text((84, 232), "你睡着的时候，", font=_font(76), fill=INK)

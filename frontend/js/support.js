@@ -2,7 +2,7 @@
 // support.js — 给站点所有者留言, as it runs beside every page (server: agent_team/support.py):
 //
 //   the form   one conversation between this account and the owner of the site. It opens from any
-//              link to #messages (问题反馈 at the bottom of the page, the help pages, the email about
+//              link to #messages (问题反馈 in the account sheet, the help pages, the email about
 //              an answer) and from [data-message="<error code>"] on an error card. It says what goes
 //              along before anything is sent: the page and the code, never figures or files.
 //   the bar    on top of every page while an answer has not been read

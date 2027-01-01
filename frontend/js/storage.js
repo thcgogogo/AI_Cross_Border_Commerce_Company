@@ -33,7 +33,7 @@ function drawBar(room) {
   bar.innerHTML = `<div class="card"><p><b>${full ? "存储空间满了" : "存储空间快满了"}</b>已用 ${size(room.used)}，上限 ${size(room.limit)}。${full
     ? "现在不能上传文件，也不能做新的商品视频。看报告、下载数据和提问不受影响，已有的内容不会被删除。"
     : "满了以后就不能再上传文件。先清理旧文件，就不会在要用的时候停下。"}</p>
-    <div class="usage-acts"><a class="ghost-btn" href="/settings" data-nav>去「设置」清理</a>
+    <div class="usage-acts"><a class="ghost-btn" href="/settings?part=data" data-nav>去「设置」清理</a>
       ${full ? "" : `<button type="button" class="link-btn" data-seen>知道了</button>`}</div></div>`;
   bar.addEventListener("click", (e) => {
     if (!e.target.closest("[data-seen]")) return;
@@ -65,7 +65,7 @@ function cardHTML(room, done) {
   const level = room.state === "full" ? "exceeded" : room.state === "near" ? "warning" : "ok";
   const list = Object.entries(PARTS).filter(([key]) => parts[key])
     .map(([key, label]) => `<li>${label}：${size(parts[key])}</li>`).join("");
-  return `<section class="card"><h3 class="acq-h">存储空间</h3>
+  return `<section class="card"><h2 class="acq-h">存储空间</h2>
     ${limit ? `<div class="quota"><div class="quota-caption"><span>已用 ${size(used)}，上限 ${size(limit)}</span><strong>${share}%</strong></div>
       <div class="meter"><div class="meter-fill ${level}" style="width:${share}%"></div></div></div>
       <p class="muted">满了以后不能再上传文件，也不能做新的商品视频。看报告、下载数据和提问不受影响，定时报告照常生成。程序不会自己删除任何东西。</p>`
