@@ -24,7 +24,7 @@ export const PAGES = [
   ["/acquisition/tiktok", "TikTok Shop 推广"], ["/acquisition/discover", "发现新品"],
   ["/studio/listing", "Listing 改进", "/studio"], ["/studio/pictures", "商品图片"], ["/studio/videos", "商品视频"],
   ["/cross-border", "跨境财务"], ["/agents", "经营报告", "/new", "/reports", "/schedule", "/brain"], ["/markets", "市场情报"]];
-const OTHERS = [["/settings", "设置", "/model-keys"], ["/owner", "Owner page"], ["/fusion", "Fusion 多模型对话"], ["/workflow", "工作流"]];
+const OTHERS = [["/settings", "设置", "/model-keys"], ["/agent", "代理"], ["/owner", "Owner page"], ["/fusion", "Fusion 多模型对话"], ["/workflow", "工作流"]];
 
 // ---- the menu ----------------------------------------------------------------------------------------
 const menu = $("menu"), pull = $("pull"), pages = $("pages"), strip = $("strip");

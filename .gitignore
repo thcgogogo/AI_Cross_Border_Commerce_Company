@@ -16,6 +16,9 @@ data/
 # Backups of a server (scripts/backup.sh): the data of every account
 backups/
 
+# Results of scripts/agent_paid_run.py
+paid_runs/
+
 # Python
 __pycache__/
 *.py[cod]

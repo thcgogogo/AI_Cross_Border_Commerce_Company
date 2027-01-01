@@ -344,6 +344,12 @@ def chat_rate_limit():
     return _env("CHAT_RATE_LIMIT") or "60 per hour"
 
 
+def agent_rate_limit():
+    """Per-account limit on goals, answers and other clicks for the agent. What it costs has a
+    limit of its own (agent.yaml)."""
+    return _env("AGENT_RATE_LIMIT") or "120 per hour"
+
+
 def acq_message_rate_limit():
     """Per-account limit on drafting messages to creators (获客). One is a single short call,
     and a morning's list is longer than an hour's report runs."""
@@ -1521,6 +1527,14 @@ def chat_model():
     own key only, so it has to be a model of a provider on 模型密钥. The default is the only model
     the chat has been tried with (110 questions on 2026-12-27, about ¥0.04 each)."""
     return _env("CHAT_MODEL") or "qwen4-max"
+
+
+def agent_model():
+    """Model of the agent in 聊天 (AGENT_MODEL env wins). It runs on the account's own key only. The
+    default did the trial of 2027-01-01 (40 goals), before the agent was built in; it has not been run
+    in the app. One without a price in the catalog is refused, because the limit of the day could
+    not hold."""
+    return _env("AGENT_MODEL") or "qwen4-max"
 
 
 def dunning_writer_model():

@@ -20,6 +20,7 @@ answer about words of the list; disc_ideas_engine drops everything else.
 One call translates a message between a seller and the owner of the site (support.py).
 """
 import json
+from contextvars import ContextVar
 
 from . import acq_listing_engine as engine
 from . import acq_outreach_engine as outreach
@@ -436,5 +437,10 @@ def sort_words(llm, name, words):
     return kinds, made_up
 
 
+# What answers in the place of the app's router: while the agent works, its door, which counts what
+# every call costs against its limits (agent_money.py).
+STAND_IN = ContextVar("writer_stand_in", default=None)
+
+
 def router(cost_listener):
-    return ModelRouter(cost_listener=cost_listener)
+    return (STAND_IN.get() or ModelRouter)(cost_listener=cost_listener)

@@ -60,6 +60,8 @@ from agent_team import (  # noqa: E402
     acq_outreach,
     acq_pictures,
     acq_videos,
+    agent,
+    agent_store,
     ar_templates,
     cash_position_engine,
     cash_templates,
@@ -414,7 +416,7 @@ _WITHOUT_TERMS = {
     "terms_accept", "signup", "login", "invite_accept", "link_check", "reset_by_link", "forgot_password",
     "send_code", "reset_password", "logout", "logout_all", "account_password", "account_delete",
     "message_write", "messages_read", "usage_choose", "usage_page", "storage_tidy",
-    "scheduled_jobs_delete"}
+    "scheduled_jobs_delete", "agent_stop", "agent_pause"}
 _SWITCHES = {"scheduled_jobs_update": ("active", False), "today_digest": ("enabled", False),
              "today_pickup": ("enabled", False), "market_intel_delivery_save": ("paused", True)}
 
@@ -596,6 +598,7 @@ def _validate_industry_packs_or_exit():
         disc_test.validate_pack()
         model_keys.validate_pack()
         chat_facts.validate_pack()
+        agent.validate_pack()
         usage.validate_pack()
         terms.validate_pack()
     except acq_costs.PackError as e:
@@ -822,6 +825,8 @@ def company_brain_page():
 @app.route("/studio/<tab>")
 @app.route("/chat")
 @app.route("/chat/<int:run_id>")
+@app.route("/agent")
+@app.route("/agent/<int:run_id>")
 def spa_page(run_id=None, tab=None):
     """Serve the SPA shell for the redesigned customer pages.
 
@@ -5241,6 +5246,114 @@ def chat_one(conversation_id):
         return jsonify(chat.read(company_id, conversation_id))
     except acq_costs.ProductError as e:
         return _product_error(e)
+
+
+# ---------------------------------------------------------------------------
+# 代理 — the seller types a goal, and the agent does the steps (agent.py). It works in a thread, on
+# the account's own key only; what it may do alone is the table in agent_rules.py.
+# ---------------------------------------------------------------------------
+def _agent(act):
+    """Do one thing with a goal and answer with that goal. act(company id, account id) gives a goal,
+    or the job that goes on with it, or (goal, job)."""
+    config.load_env()
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        found = act(company_id, _current_customer()["id"])
+        goal, job = found if isinstance(found, tuple) else (
+            (found["g"], found) if isinstance(found, dict) else (found, None))
+        if job:
+            threading.Thread(target=agent.run, kwargs=job, daemon=True).start()
+        return jsonify(agent.read(company_id, goal.id)), 202 if job else 200
+    except acq_drafts.NoModel as e:
+        return jsonify({"error": str(e), "code": "no_models_configured"}), e.status
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/agent")
+def agent_home():
+    """The switch 代理 / 手动, the money of today, and the goals so far."""
+    config.load_env()
+    company_id, err = _today_company()
+    return err or jsonify(agent.home(company_id))
+
+
+@app.route("/api/agent/settings", methods=["POST"])
+def agent_settings():
+    """{mode: agent | manual, limit}: switching to manual pauses what is being done. `limit` is US
+    dollars a day."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    data = _json_dict()
+    try:
+        agent.switch(company_id, data.get("mode"), data.get("limit"))
+        return jsonify(agent.home(company_id))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/agent/goals", methods=["POST"])
+@limiter.limit(config.agent_rate_limit, key_func=_run_rate_key)
+def agent_goal():
+    """{text, ask, mark}: what the seller said, typed now and spoken later: a goal, "停", or the
+    answer to the question `ask` that is on the screen."""
+    data = _json_dict()
+    return _agent(lambda company_id, account_id: agent.say(
+        company_id, account_id, data.get("text"), data.get("ask"), data.get("mark")))
+
+
+@app.route("/api/agent/goals/<int:run_id>", methods=["GET", "DELETE"])
+def agent_one(run_id):
+    """One goal with every step. DELETE forgets it; what was done stays done."""
+    company_id, err = _today_company()
+    if err:
+        return err
+    try:
+        if request.method == "DELETE":
+            agent_store.delete(company_id, run_id)
+            return jsonify({"ok": True})
+        return jsonify(agent.read(company_id, run_id))
+    except acq_costs.ProductError as e:
+        return _product_error(e)
+
+
+@app.route("/api/agent/goals/<int:run_id>/answer", methods=["POST"])
+@limiter.limit(config.agent_rate_limit, key_func=_run_rate_key)
+def agent_answer(run_id):
+    """{ask, mark, yes} or {ask, mark, text}: `mark` stands for the text the seller read, so a yes
+    never counts for another one."""
+    data = _json_dict()
+    return _agent(lambda company_id, _account: agent.answer(
+        company_id, run_id, data.get("ask"), data.get("mark"), yes=data.get("yes"),
+        text=data.get("text")))
+
+
+@app.route("/api/agent/goals/<int:run_id>/stop", methods=["POST"])
+def agent_stop(run_id):
+    return _agent(lambda company_id, _account: agent.stop(company_id, run_id))
+
+
+@app.route("/api/agent/goals/<int:run_id>/pause", methods=["POST"])
+def agent_pause(run_id):
+    """{things}: the seller clicked or typed in something the agent is working on."""
+    things = _json_dict().get("things")
+    return _agent(lambda company_id, _account: agent.pause(company_id, run_id, [
+        str(t)[:120] for t in (things if isinstance(things, list) else [])]))
+
+
+@app.route("/api/agent/goals/<int:run_id>/go-on", methods=["POST"])
+@limiter.limit(config.agent_rate_limit, key_func=_run_rate_key)
+def agent_go_on(run_id):
+    return _agent(lambda company_id, _account: agent.go_on(company_id, run_id))
+
+
+@app.route("/api/agent/goals/<int:run_id>/steps/<int:number>/undo", methods=["POST"])
+def agent_undo(run_id, number):
+    """Take back what one step did."""
+    return _agent(lambda company_id, _account: agent.undo(company_id, run_id, number))
 
 
 @app.route("/api/chat/<int:conversation_id>/pdf")

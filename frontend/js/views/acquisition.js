@@ -61,7 +61,7 @@ function productRow(p, platform) {
   const why = problem(p);
   return rowHTML({ act: act(why ? (p.limit.state === "missing" ? "没填完" : p.limit.state === "loss" ? "亏钱" : "利润不够") : "算好了", why ? (p.limit.state === "missing" ? "off" : "bad") : ""),
     name: productTitle(p), mark: costBadge(p), why: why || metaText(p, platform.id_label, platform.label), value: money(p.limit.spend, p.currency), unit: "每单最多花",
-    attrs: ` data-row="${esc(p.id)}"`, more: `${factsHTML([["售价", esc(money(p.price, p.currency))], ["成本合计", esc(money(p.limit.other_costs, p.currency))],
+    attrs: ` data-row="${esc(p.id)}" data-thing="product:${esc(p.id)}"`, more: `${factsHTML([["售价", esc(money(p.price, p.currency))], ["成本合计", esc(money(p.limit.other_costs, p.currency))],
       ["想留利润", esc(money(p.keep_profit, p.currency))], ["占售价", esc(pct(p.limit.limit_pct))]])}
       ${why ? `<p class="muted">${esc(metaText(p, platform.id_label, platform.label))}</p>` : ""}
       <div class="acq-answers"><button type="button" class="link-btn" data-act="edit">编辑</button>

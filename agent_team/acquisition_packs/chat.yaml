@@ -161,7 +161,7 @@ pages:
 no_folder: {pages: 密钥、成本、晨报、我的数据, places: 填写或更换 API 密钥、设置今日晨报}
 # Other names the app's own sentences use. A name in 「」 becomes a link to its page.
 names: {产品成本表: /acquisition, 商品素材: /studio, 找点子: /acquisition/discover, 模型密钥: /settings,
-  定时与送达: /schedule}
+  定时与送达: /schedule, 代理做过的事: /agent}
 
 # What a model's sentence must not contain. Regular expressions, without regard to case.
 words:

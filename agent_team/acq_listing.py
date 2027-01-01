@@ -369,6 +369,13 @@ def delete(company_id, product_id):
 # ---------------------------------------------------------------------------
 # For the page
 # ---------------------------------------------------------------------------
+def reviews(company_id, product_id):
+    """The stored reviews of a product as plain texts. Strangers wrote them."""
+    with session_scope() as session:
+        row = _rows(session, company_id, product_id).first()
+        return [r["text"] for r in ((_read(row.facts_json) if row else None) or {}).get("reviews") or []]
+
+
 def state(company_id, product_id):
     """Only whether a draft is still being written, for the page to ask often."""
     with session_scope() as session:

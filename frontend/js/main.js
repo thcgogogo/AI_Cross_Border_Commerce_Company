@@ -14,6 +14,7 @@ import "./support.js";                  // 给站点所有者留言: the form be
 import "./terms.js";                    // 使用条款: asks an account that has not accepted them
 import "./storage.js";                  // 存储空间: the bar when it is nearly full
 import "./work.js";                     // 排队的工作: the line while something waits its turn
+import "./agent.js";                    // 代理: the bar while it works, and taking over from it
 import { esc } from "./components.js";
 import * as auth from "./views/auth.js";
 import * as onboarding from "./views/onboarding.js";
@@ -31,6 +32,7 @@ import * as settings from "./views/settings.js";
 import * as chat from "./views/chat.js";
 import * as owner from "./views/owner.js";
 import * as join from "./views/join.js";
+import * as agent from "./views/agent.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,6 +47,8 @@ const ROUTES = [
   { pattern: /^\/fusion$/, view: () => fusion },                 // Fusion chat (shows a sign-in card when logged out)
   // 聊天 — ask about the shop, get a short report.
   { pattern: /^\/chat(?:\/(\d+))?$/, view: () => chat, auth: true, params: (m) => ({ chatId: m[1] }) },
+  // 代理 — what it did, and one goal with every step.
+  { pattern: /^\/agent(?:\/(\d+))?$/, view: () => agent, auth: true, params: (m) => ({ goalId: m[1] }) },
   // 今日 — the morning page: the lasting items to act on, ranked by Python.
   { pattern: /^\/today$/, view: () => today, auth: true, params: () => ({}) },
   // 获客 — its own section, one tab per platform the seller sells on.

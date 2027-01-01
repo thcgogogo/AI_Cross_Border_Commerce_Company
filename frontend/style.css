@@ -58,6 +58,36 @@
 .pulled #veil{opacity:.8;visibility:visible}
 .landing-mode :is(.bar,#strip){display:none}
 
+/* ===========================================================================
+   代理 — js/agent.js (the bar, the switch) and js/views/agent.js (its pages)
+   =========================================================================== */
+.agent-switch{margin-top:14px;text-shadow:var(--ink-shadow)}
+.agent-switch+.sample{margin-top:4px}
+.agent[data-camera=answer]{padding-top:clamp(96px,12svh,124px)}
+.agent[data-camera=answer] h1{max-width:24em;margin-inline:auto;font-size:clamp(27px,2.9vw,44px);line-height:1.42}
+.agent[data-camera=answer]>[data-part=now]{padding-top:32px}
+.agent-text{max-width:38em;margin:0 auto;text-align:left;white-space:pre-line;text-wrap:pretty}
+.agent-text.quote{padding:18px 0 18px 22px;border-left:1px solid var(--line-2);color:var(--star)}
+.agent .sec .acts{margin-top:30px}
+.agent .acts+.sample{margin-top:18px}
+.agent .rows .agent-text{max-width:none;font-size:16px;color:var(--soft)}
+.agent-acts{display:flex;flex-wrap:wrap;gap:4px 26px}
+.agent-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 28px;margin-top:18px}
+.agent-line{display:flex;align-items:flex-end;gap:18px;max-width:620px;margin:44px auto 0}
+.agent-line .field{flex:1}
+.agent-line input{text-align:center}
+.agent-line+.acts{margin-top:18px}
+.agent-limit{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px 30px;margin-top:14px}
+.agent-limit .field-input{width:5em;min-width:0;text-align:center}
+.agent-may.rows.two>*{grid-template-columns:var(--do) minmax(0,1fr)}
+#agentBar{position:fixed;left:50%;bottom:0;z-index:55;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 34px;width:min(880px,100%);transform:translateX(-50%);padding:14px 26px calc(14px + env(safe-area-inset-bottom));background:var(--sheet);box-shadow:0 -1px 0 var(--line-2),var(--halo);animation:come .35s both}
+#agentBar p{font-size:15px;color:var(--soft)}
+#agentBar b{color:var(--star)}
+#agentBar small{display:block;max-width:30em;overflow:hidden;font-size:14px;color:var(--dim);text-overflow:ellipsis;white-space:nowrap}
+#agentBar .form-error{flex-basis:100%;text-align:center}
+.has-agent .page{padding-bottom:190px}
+.has-agent #note{bottom:130px}
+
 /* the account sheet, and what the short note says */
 .sheet{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;padding:92px var(--gut) 40px;background:var(--sheet);color:var(--star);overflow:auto}
 .sheet::backdrop{background:none}
@@ -1069,7 +1099,7 @@ tr.owner-area td{padding-top:26px;color:var(--dim)}
     --line:var(--paper-line);--line-2:var(--paper-line);--air:var(--paper-dim);--lamp:var(--paper-ink);--loss:var(--paper-ink);
     --panel:var(--paper);--wash:none;--lit:none;--halo:none;--ink-shadow:none}
   html,body{background:var(--paper);color-scheme:light}
-  #globe,#labels,.bar,.doc-top,.doc-nav,#menu,#strip,#veil,#note,.sheet,.stage,.wf>.choices,.report-toc,.report-actions,.usage-acts,.acts,
+  #globe,#labels,.bar,#agentBar,.doc-top,.doc-nav,#menu,#strip,#veil,#note,.sheet,.stage,.wf>.choices,.report-toc,.report-actions,.usage-acts,.acts,
   .forward-hint,.fb-bar,.bsheet,.bsheet-backdrop,.usage-notice,.back{display:none!important}
   .page,.doc #view{max-width:none;padding:0 3mm}
   .prose{max-width:none}

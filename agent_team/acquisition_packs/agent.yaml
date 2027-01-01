@@ -1,0 +1,29 @@
+# The agent of 聊天: limits and words. The permission table itself is code (agent_rules.TABLE), so
+# that no setting can open it. Every number here is ours.
+rules:
+  # One goal. A goal of the trial of 2027-01-01 took 4 calls and 2 US cents on average, the most
+  # was 15 calls and 8 cents.
+  steps: 14                 # rounds of tools
+  calls: 24                 # calls of a model, the writers of texts too
+  goal_limit: 0.40          # US dollars
+  stale: 3                  # rounds in a row that found nothing new: it writes its report
+  repairs: 2                # times its report is sent back before the app shows its own record
+  # One day of an account, in US dollars. The seller can change it, up to day_most.
+  day_limit: 1.00
+  day_most: 20
+  extra: 0.50               # what one yes to "go over the limit" allows, for that goal
+  # One call
+  answer_tokens: 1500
+  writer_tokens: 6000
+  # Alibaba's prices outside Beijing are this much higher (read on 2027-01-01).
+  intl: 1.10
+  # The page
+  goal_chars: 500
+  shown: 30                 # goals in the list
+  earlier_hours: 12         # a goal may follow on one that ended within this time
+# What the seller types or says, also in the place of a click. Only the whole message counts.
+words:
+  "yes": [好, 好的, 是, 是的, 可以, 同意, 行, 对, 嗯, 要, 发吧, 发送, 确认, 继续, "yes", ok]
+  "no": [不, 不要, 不用, 不行, 不同意, 不可以, 别, 别发, 先别, 算了, "no"]
+  stop: [停, 停下, 停止, 停一下, 别做了, 不要做了, 取消, stop]
+  go: [继续, 继续做, 接着做, 好, 好的, 可以]

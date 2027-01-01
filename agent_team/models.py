@@ -1538,3 +1538,44 @@ class TermsAcceptance(Base):
     account_id = Column(String(32), nullable=False, index=True)
     version = Column(String(16), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# The states of a goal the seller gave the agent (agent.py).
+AGENT_WORKING = "working"           # a thread of one process works on it
+AGENT_WAITING = "waiting"           # for the seller's answer to one question
+AGENT_PAUSED = "paused"             # until the seller says go on
+AGENT_DONE = "done"
+AGENT_STOPPED = "stopped"           # by the seller
+AGENT_FAILED = "failed"
+
+
+class AgentGoal(Base):
+    """One goal the seller gave the agent, with every step, question and answer. What was typed,
+    found and written is encrypted like the chat. Nothing about a goal is kept in memory: it
+    waits here for an answer, also over a restart, and any process may go on with it."""
+    __tablename__ = "agent_goals"
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    account_id = Column(String(32), nullable=False, index=True)
+    state = Column(String(16), nullable=False, default=AGENT_WORKING)
+    version = Column(Integer, nullable=False, default=0)    # every change adds one
+    goal = Column(Text, nullable=False)
+    record = Column(Text, nullable=False)               # what the page shows: steps, question, report
+    memory = Column(Text, nullable=False)               # what the agent needs to go on
+    cost_micros = Column(Integer, nullable=False, default=0)        # millionths of a US dollar
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+
+
+class AgentDay(Base):
+    """What the agent of one account has spent on models on one day of the seller. Booked before a
+    call leaves and corrected after it, so the limit of the day holds over all processes."""
+    __tablename__ = "agent_days"
+    __table_args__ = (UniqueConstraint("company_id", "day", name="uq_agent_day"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    day = Column(Date, nullable=False)
+    spent_micros = Column(Integer, nullable=False, default=0)

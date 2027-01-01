@@ -310,7 +310,7 @@ const day = (utc) => new Date(`${String(utc).replace(" ", "T")}Z`).toLocaleDateS
 function dunCardHTML(m, own) {
   const tier = TIER_CN[m.tier] || m.tier;
   if (m.tier === "handoff") {
-    return `<div class="dun-card handoff" data-id="${esc(m.id)}">
+    return `<div class="dun-card handoff" data-id="${esc(m.id)}" data-thing="reminder:${esc(m.customer_key)}">
         <div class="dun-head"><span class="dun-tier legal">转人工 / 法务</span>
           <span class="dun-cust">${esc(m.customer_key)}</span>
           <span class="dun-amt">${esc(cny(m.amount))} · 逾期 ${esc(m.days_overdue)} 天</span></div>
@@ -363,7 +363,7 @@ function dunCardHTML(m, own) {
         <input class="dun-to field-input" type="email" aria-label="收件人邮箱" placeholder="收件人邮箱">
         <button type="button" class="ghost-btn" data-act="send">确认发送</button>
       </div>`;
-  return `<div class="dun-card ${m.grade === "疑似" ? "suspect" : ""}" data-id="${esc(m.id)}">
+  return `<div class="dun-card ${m.grade === "疑似" ? "suspect" : ""}" data-id="${esc(m.id)}" data-thing="reminder:${esc(m.customer_key)}">
       <div class="dun-head">
         <span class="dun-tier ${esc(m.tier)}">${esc(tier)}</span>
         <span class="dun-cust">${esc(m.customer_key)}</span>

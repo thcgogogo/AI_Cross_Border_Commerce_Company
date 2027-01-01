@@ -69,7 +69,7 @@ function messageHTML(c, rules) {
       ${m.cost ? `<span class="muted acq-id">模型费用${m.cost < 0.01 ? "不到 ¥0.01" : `约 ${esc(money(m.cost, "CNY"))}`}</span>` : ""}</div>`;
 }
 
-const todayItem = (c, data) => `<li class="acq-todo" data-id="${esc(c.id)}">
+const todayItem = (c, data) => `<li class="acq-todo" data-id="${esc(c.id)}" data-thing="creator:${esc(c.creator)}">
     ${head(c, STEP_PILL[c.step], c.step_label)}
     ${WHY[c.step] ? `<p class="muted">${esc(WHY[c.step](c))}</p>` : ""}
     ${messageHTML(c, data.rules)}
@@ -95,7 +95,7 @@ function waitItem(c, data) {
       + (c.last_contact_on ? mark("contacted", "还没回复，点错了") : ""),
     sampled: mark("posted", "已发视频") + arrivedAct(c) + mark("ended", "结束联系"),
   }[c.stage];
-  return `<li class="acq-todo" data-id="${esc(c.id)}">${head(c, STAGE_PILL[c.stage] || "pill-idle", c.label)}
+  return `<li class="acq-todo" data-id="${esc(c.id)}" data-thing="creator:${esc(c.creator)}">${head(c, STAGE_PILL[c.stage] || "pill-idle", c.label)}
       <p class="muted">${esc(waitText(c, data))}</p>
       <div class="acq-answers">${acts}${c.can_unsend ? act("unsend", "撤销「已发送」") : ""}</div>
       ${arrivedHTML(c, data.date)}
@@ -112,7 +112,7 @@ function overText(c, rules) {
   return c.stage === "posted" ? "你标记了已发视频。" : "你结束了联系。";
 }
 
-const overItem = (c, rules) => `<li class="acq-todo" data-id="${esc(c.id)}">
+const overItem = (c, rules) => `<li class="acq-todo" data-id="${esc(c.id)}" data-thing="creator:${esc(c.creator)}">
     ${head(c, STAGE_PILL[c.stage] || "pill-idle", c.label)}
     <p class="muted">${esc(overText(c, rules))}</p>
     <div class="acq-answers">${act("again", "再联系")}

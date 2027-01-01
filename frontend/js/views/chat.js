@@ -15,12 +15,17 @@
 // something out, the server stores nothing and asks one question; this page keeps the files and
 // sends them again with the answer. 今日 hands its files over here (`handOver`).
 //
+// The switch under the line says who acts. 代理: what is typed on the front page is a goal, and the agent
+// does the steps on a page of its own (views/agent.js). 手动: it is a question, answered as above, and
+// nothing is done for the seller. The line under an answer always asks about that answer.
+//
 // A button under a report opens a piece of work inside the chat: the same card its own page shows
 // (CARDS), below the answer, until it is folded away. Opening it starts nothing.
 //
 // The chats from before are on the account sheet, the other pages in the menu (shell.js).
 // ===========================================================================
 import * as api from "../api.js";
+import { switchHTML } from "../agent.js";
 import { act, cny, esc, factsHTML, phrases, rowHTML, skeleton } from "../components.js";
 import { isAuthError, renderErrorState, requestLogin } from "../errors.js";
 import { cityOfFigure } from "../market.js";
@@ -192,10 +197,15 @@ const ICON = {
 };
 const PICK = `<button class="round" type="button" data-pick aria-label="上传文件">${ICON.plus}</button>`;
 
-const askHTML = (home) => `<form id="talk" class="chat-box" autocomplete="off" novalidate data-stage>${PICK}
-    <input id="chatText" data-touch aria-label="问一句话" maxlength="${esc(home.question_chars)}" placeholder="问一句话，或把文件拖进来" enterkeyhint="send">
+// What the line says in 代理 and in 手动: [the label, what stands on the empty line, the tip under it].
+const LINE = {
+  agent: ["说一件事", "说一件事，或把文件拖进来", "代理一步一步做完，再告诉你结果。发送、删除、标记已做之前，都先问你。"],
+  manual: ["问一句话", "问一句话，或把文件拖进来", "数由程序算好，不会替你改店铺里的任何东西。"],
+};
+const askHTML = (home, who) => `<form id="talk" class="chat-box" autocomplete="off" novalidate data-stage>${PICK}
+    <input id="chatText" data-touch aria-label="${LINE[who][0]}" maxlength="${esc(home.question_chars)}" placeholder="${LINE[who][1]}" enterkeyhint="send">
     <button class="round lit" type="submit" aria-label="发送">${ICON.send}</button></form>
-  <p id="tip">数由程序算好，不会替你改店铺里的任何东西。</p>`;
+  <p id="tip">${LINE[who][2]}</p><div data-part="who"></div>`;
 
 const moreHTML = (home) => `<form id="more" class="chat-box" autocomplete="off" novalidate>${PICK}
     <label class="field" for="chatText"><span class="sr">接着问</span>
@@ -264,6 +274,7 @@ function questionHTML(q) {
 // ---------------------------------------------------------------------------
 export async function mount(el, ctx) {
   let home = null;
+  let agent = null;                   // 代理: its switch, and whether it can work; null when nobody knows
   let chat = null;
   let shown = null;                   // the turn on the page: its id, or null for the newest
   let keyless = "";                   // a question typed without a key: it is not sent anywhere
@@ -296,12 +307,23 @@ export async function mount(el, ctx) {
       .forEach((b) => { if (!b.closest("[data-card]")) b.disabled = wait; });
   }
 
+  const who = () => (agent && agent.mode === "agent" ? "agent" : "manual");
+  function drawWho() {
+    if (mode !== "ask") return;
+    const [label, empty, tip] = LINE[who()];
+    Object.assign(text(), { placeholder: empty }).setAttribute("aria-label", label);
+    page.querySelector("#tip").textContent = tip;
+    page.querySelector('[data-part="who"]').innerHTML = agent ? `${switchHTML(agent.mode)}${agent.goals.length
+      ? `<p class="sample">${link({ href: "/agent", label: "代理做过的事" })}</p>` : ""}` : "";
+  }
+
   // The line to type on is drawn again only when the page changes its kind, so that typed text is
   // never lost.
   function drawBox(next) {
     if (mode === next) return;
     mode = next;
-    part("box").innerHTML = next === "ask" ? askHTML(home) : "";
+    part("box").innerHTML = next === "ask" ? askHTML(home, who()) : "";
+    drawWho();
     part("ask").innerHTML = next === "answer" ? moreHTML(home) : "";
     if (unsent.who === me()) text().value = unsent.text;
     if (next === "ask" && window.matchMedia("(min-width: 900px)").matches) text().focus({ preventScroll: true });
@@ -320,7 +342,8 @@ export async function mount(el, ctx) {
   function draw() {
     if (keyless) {
       drawAnswer({ question: keyless, title: "打字提问要先填密钥。", go: `<a class="go" href="/settings" data-nav>去填密钥</a>`, body: "",
-        say: home.start && home.start.steps.some((s) => s.step === "key") ? "现成的问题不用密钥，现在就能问。" : esc(home.key.reason) });
+        say: home.start && home.start.steps.some((s) => s.step === "key") ? "现成的问题不用密钥，现在就能问。"
+          : esc(home.key.ready ? agent.reason : home.key.reason) });
     } else if (chat) {
       const turn = chat.turns.find((t) => t.id === shown) || chat.turns[chat.turns.length - 1];
       const others = chat.turns.filter((t) => t !== turn).reverse();
@@ -469,6 +492,12 @@ export async function mount(el, ctx) {
     const known = home.questions.find((q) => plain(q.ask) === plain(question));
     const typed = () => { unsent.text = ""; if (text()) text().value = ""; };
     if (known) { typed(); await ready(known.topic); return; }
+    if (mode === "ask" && who() === "agent" && agent.ready) {
+      flare(1);
+      const goal = await send(() => api.sayToAgent(question));
+      if (goal) { typed(); ctx.navigate(`/agent/${goal.id}`); }
+      return;
+    }
     if (!home.key.ready) { keyless = question; draw(); top(); return; }
     flare(1);
     const next = await send(() => api.askChat(question, chat && chat.id));
@@ -479,7 +508,8 @@ export async function mount(el, ctx) {
 
   const load = async () => {
     try {
-      [home, chat] = await Promise.all([api.getChatHome(), first ? api.getChat(first) : null, loadUsage()]);
+      [home, chat, agent] = await Promise.all([api.getChatHome(), first ? api.getChat(first) : null,
+        api.getAgent().catch(() => null), loadUsage()]);        // the page does not need the agent
     } catch (e) {
       if (first && e.status === 404) { ctx.navigate("/chat", { replace: true }); return; }
       renderErrorState(part("body"), e, load);
@@ -510,7 +540,7 @@ export async function mount(el, ctx) {
   const peek = (question) => {
     if (mode !== "ask" || !home) return;
     text().dataset.ghost = question;
-    text().placeholder = question || "问一句话，或把文件拖进来";
+    text().placeholder = question || LINE[who()][1];
   };
   page.addEventListener("pointerover", (e) => {
     if (e.pointerType !== "mouse") return;
@@ -568,6 +598,9 @@ export async function mount(el, ctx) {
     } else if ("dated" in button.dataset) {
       const [from, to] = ["from", "to"].map((k) => asked.querySelector(`[data-${k}]`).value);
       answered(from && to ? `${from}/${to}` : "");
+    } else if (button.dataset.agent) {
+      const next = button.dataset.agent === agent.mode ? null : await send(() => api.setAgent({ mode: button.dataset.agent }));
+      if (next && page.isConnected) { agent = next; drawWho(); }
     } else if (button.dataset.topic) {
       ready(button.dataset.topic);
     } else if (button.dataset.act) {

@@ -188,7 +188,9 @@ today's work, ads, lost buyers, creators, costs, titles, pictures, videos, creat
 new product ideas; ready-made questions use no model, typed ones run on the seller's own key, and every
 figure in an answer is printed by the app, never by the model; a button under an answer opens the work
 inside the chat; report files, finance exports and photos can be dropped in, which the app reads itself;
-an answer can be saved as a PDF), and China/domestic mode.
+an answer can be saved as a PDF), the agent (代理: type a goal in 聊天, and it works out the steps, does them
+with the app's own tools and reports; it asks before it sends, deletes, marks or replaces anything, spends at most
+1 US dollar a day unless the seller says otherwise, and can be switched to 手动 at any time), and China/domestic mode.
 
 **Roadmap** (in build order):
 
