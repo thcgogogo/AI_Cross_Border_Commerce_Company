@@ -5,33 +5,33 @@ evaluator and the Company Lab. The evaluator no longer hard-codes the commit or
 the regression-test inventory: it loads and validates this manifest at import
 time.
 
-## Version 13 (active)
+## Version 14 (active)
 
 | Field | Value |
 | --- | --- |
-| Version | `v13` |
-| Commit | `6cca933998b10b781d837ed3f6f540776e9fbc35` |
-| Regression tests | 3341 |
-| Approval | Bruce Tang, 2026-12-30 |
+| Version | `v14` |
+| Commit | `8292c94028838279a8bac375f9abebe1a2fc1be2` |
+| Regression tests | 3647 |
+| Approval | Bruce Tang, 2027-01-02 |
 
-Version 13 promotes the steps that made the app ready for other sellers, and the new design of
-every page (#61): payment reminders from the seller's own mailbox (#55, #56), problems and
-messages that reach the owner (#57), the faults found in the rehearsal (#58), a seller's first
-day (#59), and limits for one account with terms of use (#60). There is no new migration.
+Version 14 promotes the agent of the chat (#63): the seller types a goal, and the agent works out
+the steps, does them with the app's own tools and reports. There is one new migration,
+`0028_agent`.
 
-Two protected test files changed, both because the design did. **43 of the 3000 test names of
-v12 are gone**, and 23 took their place:
+Three protected test files changed, each because the agent adds something they list. No check in
+them was removed:
 
-- `tests/test_new_look.py` described the old look and is rewritten. 42 colour pairs of the old
-  look are gone. The new look has fewer colours and grounds, so the same check now covers 16
-  pairs. Six checks are new: the font files, the Chinese characters they hold, the menu, two for
-  the place of the planet, and the credit for the map. The other tests keep their names and read
-  the new files.
-- `test_the_tab_is_there_without_any_product` in `tests/test_discover.py` is now
-  `test_the_page_is_there_without_any_product`, because 发现新品 is a page in the menu.
+- `tests/test_migration_0020.py` names the newest migration.
+- `tests/test_own_mailbox.py` lists everything that can send mail. The agent's reminder follows
+  the same rule as the button. The script for a trial with a real model sends nothing.
+- `tests/test_two_sellers.py` sends every request of the app as the other seller, the owner, a
+  visitor and a blocked seller. The ten new requests of the agent are in its tables.
 
-The other 361 new tests are in 20 new modules. No test is skipped. The protected application
-code is unchanged. The commit is the last one of #61 and part of `main`.
+The pinned inventory adds 306 tests: 304 in 5 new modules (233 in `tests/test_agent.py`, 33 in
+`tests/test_agent_store.py`, 22 in `tests/test_agent_paid_run.py`, 12 in `tests/test_agent_page.py`
+and 4 in `tests/test_migration_0028.py`) and 2 in `tests/test_account_data.py`, for the two new
+tables. No test was removed, renamed or skipped. The protected application code is unchanged. The
+commit is the last one of #63, and `main` holds the same files.
 
 `tests/test_account_data.py` has one test for each table. So a new table changes the inventory
 by itself, and the change that adds it cannot be measured against this version.
@@ -44,9 +44,16 @@ process at 15 minutes. So the evaluator deals the test files into four fixed par
 `runner.py`) and runs them at the same time. The slowest part took 4 min 50 s that day, and
 5 min 42 s with the 3000 tests of v12 on 2026-12-29 (about 8 min 30 s while another
 comparison ran on the same computer). The whole measurement of v13 took 7 min 32 s on
-2026-12-30, so its slowest part took less than that. A part that is stopped or lost gives
+2026-12-30, and that of v14 8 min 29 s on 2027-01-02, for the first half minute beside the
+self-tests. So the slowest part took less than that. A part that is stopped or lost gives
 `INCONCLUSIVE`, never a result from the other three. When the slowest part comes near 10
 minutes on a quiet computer, change `PARTS` before the next promotion.
+
+## Version 13 (archived)
+
+`archive/v13.json` records the steps that made the app ready for other sellers (PRs #55 to #60)
+and the new design of every page (#61), for which 43 test names of v12 were replaced. Its source
+commit is `6cca933998b10b781d837ed3f6f540776e9fbc35` (3341 tests).
 
 ## Version 12 (archived)
 
