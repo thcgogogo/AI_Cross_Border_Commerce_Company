@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "v12",
-  "commit": "39f5e05a635d8a94a43d019d4fc13ff88863ef22",
-  "test_inventory_sha256": "fef87f8beb1ab2e1ceeefcc089a082c3f4424d16048bcd67b43fe120c9cdd1ce",
-  "regression_test_count": 3000,
+  "version": "v13",
+  "commit": "6cca933998b10b781d837ed3f6f540776e9fbc35",
+  "test_inventory_sha256": "f1d11bd94597b364250653f340a38ffede5d558e70a0a99fac025ef15792a12a",
+  "regression_test_count": 3341,
   "approved": true,
   "approved_by": "Bruce Tang",
-  "approved_at": "2026-12-29",
-  "approval_note": "Password links, invitations and notices by email (PR #52), each seller's own key pays for the AI they use (PR #53), the evaluator in four parts (PR #50) and two tests that no longer fail by chance (PR #51). All merged into main before it was promoted. Protected changes, each approved before it was made: improvement/runner.py runs the pinned suite in four parts and keeps the full test names under pytest 9.2, and one test each in tests/test_acquisition_titles.py and tests/test_model_keys.py looks for text that random data cannot hold. The pinned inventory adds 162 tests in 4 new modules. No test was removed, renamed or skipped. The protected application code is unchanged and there is no new migration. v1-v11 are archived."
+  "approved_at": "2026-12-30",
+  "approval_note": "Payment reminders from the seller's own mailbox (PR #55) without source marks (PR #56), problems and messages that reach the owner (PR #57), the faults found in the rehearsal (PR #58), a seller's first day (PR #59), limits for one account and terms of use (PR #60), and the new design of every page (PR #61). Two protected test files changed with the design: tests/test_new_look.py is rewritten, because it described the old look, and one test in tests/test_discover.py has a new name and body, because the tab it looked for is gone. 43 test names of v12 are gone: 42 colour pairs of the old look and that one test. 23 took their place: 16 colour pairs of the new look, 6 new checks of the design and the renamed test. Another 361 tests are in 20 new modules. No test is skipped. The protected application code is unchanged and there is no new migration. v1-v12 are archived."
 }

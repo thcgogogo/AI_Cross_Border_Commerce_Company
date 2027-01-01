@@ -44,8 +44,8 @@ blocked revision `4d734f3` because that revision lacks protected code and tests.
 
 Use the project's development environment with `requirements-dev.txt` installed.
 The source repository must contain the commit named by the active
-[approved baseline](baselines/approved.json) (currently `v12`,
-`39f5e05a635d8a94a43d019d4fc13ff88863ef22`). Fetch full history if using a shallow
+[approved baseline](baselines/approved.json) (currently `v13`,
+`6cca933998b10b781d837ed3f6f540776e9fbc35`). Fetch full history if using a shallow
 clone. The existing scheduler test needs permission to bind to loopback for its
 local debug SMTP server. No provider credentials are required.
 
@@ -101,8 +101,8 @@ All reports carry `release_authorized: false`.
    comments and docstrings. It blocks edits to existing tests, fixtures and
    runner configuration. A candidate copy of the judge must match the trusted one.
    Shared integration behavior is additionally exercised by frozen tests.
-3. **Application tests.** The baseline manifest fixes the test inventory (3000
-   identities for `v12`); every one must run and pass. The test files are dealt into
+3. **Application tests.** The baseline manifest fixes the test inventory (3341
+   identities for `v13`); every one must run and pass. The test files are dealt into
    four fixed parts (`PARTS` in `runner.py`) that run at the same time, each in its own
    process and folder. The joined names must give the pinned fingerprint.
    Changing a test identity, skipping a test, reporting inconsistent results or

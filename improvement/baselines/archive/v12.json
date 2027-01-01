@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "v12",
+  "commit": "39f5e05a635d8a94a43d019d4fc13ff88863ef22",
+  "test_inventory_sha256": "fef87f8beb1ab2e1ceeefcc089a082c3f4424d16048bcd67b43fe120c9cdd1ce",
+  "regression_test_count": 3000,
+  "approved": true,
+  "approved_by": "Bruce Tang",
+  "approved_at": "2026-12-29",
+  "approval_note": "Password links, invitations and notices by email (PR #52), each seller's own key pays for the AI they use (PR #53), the evaluator in four parts (PR #50) and two tests that no longer fail by chance (PR #51). All merged into main before it was promoted. Protected changes, each approved before it was made: improvement/runner.py runs the pinned suite in four parts and keeps the full test names under pytest 9.2, and one test each in tests/test_acquisition_titles.py and tests/test_model_keys.py looks for text that random data cannot hold. The pinned inventory adds 162 tests in 4 new modules. No test was removed, renamed or skipped. The protected application code is unchanged and there is no new migration. v1-v11 are archived."
+}
