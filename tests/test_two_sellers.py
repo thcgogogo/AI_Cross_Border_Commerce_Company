@@ -41,7 +41,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import app  # noqa: E402
-from agent_team import (account_data, config, db, delivery, file_pickup,  # noqa: E402
+from agent_team import (account_data, agent_store, config, db, delivery, file_pickup,  # noqa: E402
                         fusion_attachments, metrics_store as ms, model_keys, operator_items)
 from agent_team import models as m  # noqa: E402
 from agent_team.customers import CustomerStore  # noqa: E402
@@ -335,6 +335,15 @@ def _furnish(client, email, patch):
     with db.session_scope() as s:
         x.message = s.query(m.SupportMessage.id).filter_by(account_id=x.account).first()[0]
 
+    # Goals of the agent in each state, made by hand: no model has to answer for them.
+    x.done = _goal(x, m.AGENT_DONE, steps=[{"n": 1, "kind": "do", "tool": "mark", "ok": True, "text": word,
+                                            "undo": {"kind": "action", "id": x.action}}])
+    x.paused, x.working = _goal(x, m.AGENT_PAUSED, why="manual"), _goal(x, m.AGENT_WORKING)
+    x.question = {"id": f"q{company}", "mark": f"sign-{word}"}
+    x.waiting = _goal(x, m.AGENT_WAITING, steps=[{"n": 1, "kind": "ask", "tool": "ask_seller", "text": word}],
+                      ask={**x.question, "kind": "text", "question": word, "tool": "ask_seller",
+                           "step": 1, "changed": False})
+
     # Fusion and what it learned. The rows are made by hand: a seller cannot reach it.
     x.talk = ms.create_fusion_conversation(x.account, title=word)
     ms.append_fusion_message(x.talk, "user", word)
@@ -350,6 +359,18 @@ def _furnish(client, email, patch):
         x.learned = learned.id
         s.add(m.ExperienceUse(company_id=company, run_id=x.run, principle_id=learned.id))
     return x
+
+
+def _goal(x, state, **record):
+    call = {"id": "c1", "type": "function", "function": {"name": "ask_seller", "arguments": "{}"}}
+    messages = [{"role": "user", "content": x.word}]
+    memory = {"messages": messages, "session": {"told": [x.word]}, "pending": [call] if record.get("ask") else [],
+              "started": None, "yes": None, "turn": 0, "calls": 0, "stale": 0, "found": False, "repairs": 0,
+              "extra": 0, "no_more": False, "closing": None}
+    goal = agent_store.create(x.company, x.account, x.word, {
+        "plan": x.word, "steps": [], "ask": None, "report": None, "why": None, "doing": None, **record}, memory)
+    assert state == goal.state or agent_store.save(goal, state)
+    return goal.id
 
 
 def _principle(word):
@@ -403,6 +424,7 @@ IDEA = "/api/acquisition/discover/<int:candidate_id>"
 IDEAS = "/api/acquisition/discover/ideas"
 DUNNING = "/api/ar/dunning/<int:msg_id>"
 TALK = "/api/fusion/conversations/<int:conversation_id>"
+GOAL = "/api/agent/goals/<int:run_id>"
 WHO = "/api/acquisition/outreach/<int:creator_id>"
 of_run = {"run_id": lambda x: x.run}
 
@@ -482,6 +504,16 @@ THEIRS = {
         query=lambda x: {"turn": x.chat}),
     "POST /api/chat/ready": ask(body=lambda x: {"topic": "costs", "chat": x.chat}),
     "POST /api/chat/ask": ask(body=lambda x: {"question": "哪些广告在浪费钱？", "chat": x.chat}),
+    "POST /api/agent/goals": ask(body=lambda x: {
+        "text": "好的", "ask": x.question["id"], "mark": x.question["mark"]}),
+    f"GET {GOAL}": ask(run_id=lambda x: x.done),
+    f"DELETE {GOAL}": ask(run_id=lambda x: x.done),
+    f"POST {GOAL}/answer": ask(run_id=lambda x: x.waiting, body=lambda x: {
+        "ask": x.question["id"], "mark": x.question["mark"], "text": "neu"}),
+    f"POST {GOAL}/stop": ask(run_id=lambda x: x.working),
+    f"POST {GOAL}/pause": ask(run_id=lambda x: x.working, body=same({"things": ["listing:neu"]})),
+    f"POST {GOAL}/go-on": ask(run_id=lambda x: x.paused),
+    f"POST {GOAL}/steps/<int:number>/undo": ask(run_id=lambda x: x.done, number=same(1)),
     "POST /api/chat/files": ask(form=lambda x: {"chat": str(x.chat), "files": (
         io.BytesIO(ads._csv(ads.OLD, [ads._line("neu", 10, 1), ads.TAIL])), "terms.csv")}),
     "GET /api/company-brain/import/<job_id>": ask(job_id=lambda x: x.importing),
@@ -550,6 +582,8 @@ OWN = {
     "GET /api/account/export": ask(),
     "POST /api/account/password": ask(body=same({"password": PASSWORD, "new_password": "password2"})),
     "POST /api/account/delete": ask(body=same({"password": PASSWORD})),
+    "GET /api/agent": ask(),
+    "POST /api/agent/settings": ask(body=same({"mode": "manual", "limit": 2})),
     "GET /api/acquisition": ask(),
     "GET /api/acquisition/template": ask(),
     "POST /api/acquisition/products": ask(body=same({**ads.PRODUCT, "product_id": "B0NEW12345"})),

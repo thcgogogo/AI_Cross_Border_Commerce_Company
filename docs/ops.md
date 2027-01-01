@@ -141,6 +141,9 @@ Migration `0027_account_access` adds three tables (one-time links, and two that 
 use) and changes nothing that is there. A local SQLite install gets them at boot. Back up first (§3)
 all the same.
 
+Migration `0028_agent` adds two tables for the agent (`agent_goals`, `agent_days`) and changes nothing
+that is there. SQLite gets them at boot.
+
 ---
 
 ## 2. Accounts

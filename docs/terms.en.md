@@ -24,6 +24,7 @@ This is the agreement between you (a seller who uses this site) and the owner of
 - All results are for information only. **They are not tax, legal, accounting or investment advice.** Before you file taxes, claim a tax refund, issue invoices, sign contracts, set prices or buy stock, check the figures yourself and ask a professional where needed. You are responsible for what you decide.
 - The program does not change your shop, your ads or your prices, and does not publish anything on any platform for you.
 - For payment reminders and messages to creators the program writes drafts only. The mailbox of the site does not write to your customers. Whether you send something, to whom and what it says is your decision and your responsibility.
+- You can hand a piece of work to the agent (代理): it looks things up and writes drafts by itself, step by step. Before it sends, deletes, marks something as done or replaces something you wrote, it says exactly what it will do and waits for your yes. You are responsible for what you agree to. You can switch to manual (手动) at any time; the agent then does nothing.
 
 ## 4. What you upload
 
@@ -34,13 +35,14 @@ This is the agreement between you (a seller who uses this site) and the owner of
 ## 5. AI and costs
 
 - The AI in the program uses **your own key for Alibaba Cloud Model Studio (百炼)**. Alibaba charges you directly at its own prices. The costs shown on the pages are estimates from list prices; the bill of Alibaba is what counts. Please watch your balance and your use yourself.
+- The agent uses AI within a daily limit without asking you each time. The limit starts at 1 US dollar and you can change it; before it goes over the limit, it asks you.
 - The program itself does not charge you anything.
 - Without a key, or when the key does not work, the parts that need AI cannot be used, or a report holds only figures and no explanations.
 - The key is stored encrypted on this server. When you no longer want to use it, you can delete it in 设置 (Settings) at any time, or switch it off at Alibaba.
 
 ## 6. What leaves this server
 
-- **Alibaba Cloud.** Only when you start work that needs AI, type a question in the chat, or when a timed report you set up begins: for reports and the import of older data, the text in the uploaded files and the company details you typed in; for finance checks and reminder drafts, the figures that were worked out, which can include names of customers and suppliers, invoice numbers and order numbers; for the chat, your question and the shop details and figures that were looked up for it; for writing titles, writing messages to creators and sorting search words, the product details, names of creators and search words concerned, and buyers' reviews after names, addresses and order numbers were removed. While writing a report, the AI may search the web through Alibaba.
+- **Alibaba Cloud.** Only when you start work that needs AI, type a question in the chat, hand a piece of work to the agent, or when a timed report you set up begins: for reports and the import of older data, the text in the uploaded files and the company details you typed in; for finance checks and reminder drafts, the figures that were worked out, which can include names of customers and suppliers, invoice numbers and order numbers; for the chat, your question and the shop details and figures that were looked up for it; for the agent, the work you gave it, your answers (such as the email address of a customer that you typed), and what it looked up and wrote for it, which can include names of customers and creators, invoice numbers, amounts and buyers' reviews; for writing titles, writing messages to creators and sorting search words, the product details, names of creators and search words concerned, and buyers' reviews after names, addresses and order numbers were removed. While writing a report, the AI may search the web through Alibaba.
 - **Product photos and videos** are not sent to any AI.
 - **The email provider, or your own WeCom (企业微信) group.** For the reports, morning summaries and notices you switched on. Invitations, password resets and notes about a changed password are sent by email too. The email provider can see the recipient and the content. If this site asks for a code by text message, your phone number is sent to the provider of the text messages.
 - **Bocha search (博查).** After you switch on the market news: the platforms, markets, product category, competitors and keywords you typed in there, to look for news. Not your account, your files or your figures.

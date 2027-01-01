@@ -221,6 +221,8 @@ def test_a_visitor_makes_it_write_to_nobody(owner, post, group, wire, monkeypatc
 SENDERS = {
     "app.py: ar_dunning_send": "typed by the seller; refused by _site_mails_customers_of",
     "app.py: delivery_test": "the account's own",
+    "agent_team/agent_tools.py: post_reminder": "typed by the seller; refused by agent_tools.mails, the same rule",
+    "scripts/agent_paid_run.py: ready": "sends nothing: it puts a counter in the place of send_email",
     "agent_team/account_mail.py: _send": "an account's own; an invitation goes where the owner says",
     "agent_team/delivery.py: _deliver_email": "the account's own, from whoever calls deliver_report",
     "agent_team/delivery.py: deliver_key_notice": "the account's own",

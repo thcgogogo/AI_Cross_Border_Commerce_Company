@@ -258,7 +258,7 @@ function trackNote(t) {
 function candidateHTML(c, open) {
   const { check, verdict } = c;
   const about = [c.branded ? "自己的品牌" : "不用品牌", c.words.join("、")].filter(Boolean).join(" · ");
-  return `<li class="acq-todo" data-id="${esc(c.id)}">
+  return `<li class="acq-todo" data-id="${esc(c.id)}" data-thing="idea:${esc(c.id)}">
       <div class="acq-todo-head"><span class="pill ${PILL[verdict.answer]}">${esc(verdict.label)}</span>
         <b>${esc(c.name)}</b> <span class="muted acq-id">${esc(about)}</span>
         ${check.stake.missing.length ? "" : `<span class="acq-stake">最多亏 ${esc(money(check.stake.total, c.currency))}</span>`}</div>

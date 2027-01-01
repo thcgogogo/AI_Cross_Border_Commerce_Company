@@ -225,6 +225,7 @@ export function listingCard({ product }) {
     clearTimeout(timer);
     const found = finding && work.state !== "writing";
     box.innerHTML = workHTML(work, found);
+    box.dataset.thing = `listing:${work.product.product_id}`;      // what the agent may be working on
     if (work.state === "writing") timer = setTimeout(poll, POLL_MS);
     if (found) {
       finding = false;

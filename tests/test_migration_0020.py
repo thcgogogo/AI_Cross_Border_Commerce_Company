@@ -35,7 +35,7 @@ from agent_team.security import hash_password  # noqa: E402
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 MIGRATION = os.path.join(ROOT, "migrations", "versions", "0020_oss_drop_business.py")
-HEAD = "0027_account_access"
+HEAD = "0028_agent"
 OLD_EMAIL, OLD_PASSWORD = "old-owner@example.com", "old-password-1"
 
 

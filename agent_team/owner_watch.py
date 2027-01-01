@@ -17,8 +17,8 @@ backup did not work or a seller wrote. The same facts stand on /owner under "Pro
 
 
 A fault of the seller's own is shown and never told: no key, a refused key, an empty balance, a file
-that does not fit. What failed is read from `runs`, `acq_drafts`, `scheduled_jobs` and `deliveries`,
-never from the usage records, which a seller can switch off. The texts are English, because only the
+that does not fit. What failed is read from `runs`, `acq_drafts`, `agent_goals`, `scheduled_jobs` and
+`deliveries`, never from the usage records, which a seller can switch off. The texts are English, because only the
 owner reads them.
 """
 import json
@@ -33,12 +33,12 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import or_
 
-from . import (access, account_mail, acq_drafts, acq_videos, config, delivery, file_pickup, marks,
-               metrics_store, model_keys, operator_digest, run_repair, usage)
+from . import (access, account_mail, acq_drafts, acq_videos, agent_store, config, delivery, file_pickup,
+               marks, metrics_store, model_keys, operator_digest, run_repair, usage)
 from .customers import CustomerStore
 from .db import session_scope
-from .models import (ACQ_VIDEOS, DELIVERY_FAILED, DELIVERY_SENT, DELIVERY_SKIPPED, RUN_FAILED,
-                     RUN_KIND_ACQ_DRAFT, RUN_KIND_IMPORT, AcqDraft, Company, Delivery, Run,
+from .models import (ACQ_VIDEOS, AGENT_FAILED, DELIVERY_FAILED, DELIVERY_SENT, DELIVERY_SKIPPED, RUN_FAILED,
+                     RUN_KIND_ACQ_DRAFT, RUN_KIND_IMPORT, AcqDraft, AgentGoal, Company, Delivery, Run,
                      ScheduledJob, SupportMessage)
 
 log = logging.getLogger("tangent")
@@ -235,6 +235,15 @@ def _failed_drafts(s, since, until):
                "seller": theirs}
 
 
+def _failed_goals(s, since, until):
+    """Goals of the agent that a fault of the app ended. What it could not do is in its report."""
+    for at, email in s.query(AgentGoal.finished_at, Company.account_email).join(
+            Company, Company.id == AgentGoal.company_id).filter(
+                AgentGoal.state == AGENT_FAILED, AgentGoal.finished_at > since,
+                AgentGoal.finished_at <= until).order_by(AgentGoal.id.desc()).limit(SHOWN):
+        yield {"at": at, "account": email, "work": "Agent", "why": _LOG, "seller": False}
+
+
 def _failed_jobs(s, since, until):
     """The morning summary and the watched folder keep no run. One that failed without a line
     anywhere else broke off, and only the server log says why."""
@@ -276,7 +285,8 @@ def problems(since, until=None):
     the seller can put it right and nobody else."""
     until = until or datetime.utcnow()
     with session_scope() as s:
-        found = [one for look in (_failed_runs, _failed_drafts, _failed_jobs, _not_delivered)
+        found = [one for look in (_failed_runs, _failed_drafts, _failed_goals, _failed_jobs,
+                                  _not_delivered)
                  for one in look(s, since, until)]
     return sorted(found, key=lambda one: one["at"], reverse=True)
 
@@ -382,6 +392,7 @@ def patrol(here=False, now=None):
     now = now or datetime.utcnow()
     if marks.claim(_PATROL, now, now + ROUND):
         run_repair.repair(now)
+        agent_store.cut_off_everywhere()        # their sellers are asked whether to go on
         alert(now, here)
 
 

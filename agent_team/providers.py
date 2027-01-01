@@ -360,6 +360,46 @@ def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False
     }
 
 
+class NoAnswer(LLMError):
+    """One call got no answer. `status` is what the provider said, or None when it said nothing:
+    then the call may have run, and may be charged."""
+
+    def __init__(self, text, status=None):
+        super().__init__(text)
+        self.status = status
+
+
+def chat_once(model_id, messages, max_tokens, tools=None, tool_choice=None):
+    """One call of an OpenAI-compatible model, never repeated here: {message, stop_reason,
+    input_tokens, output_tokens}. For the agent, which books what every try may cost before it
+    leaves (agent_money.py), so it must know of each one."""
+    import openai
+    pid, _p = _provider_cfg(model_id)
+    key = provider_key(model_id)
+    if not key:
+        raise ProviderKeyMissing(_missing_key_message(model_id))
+    client = openai.OpenAI(api_key=key, base_url=_base_url(pid), timeout=120.0, max_retries=0)
+    more = {"tools": tools, **({"tool_choice": tool_choice} if tool_choice else {})} if tools else {}
+    try:
+        resp = client.chat.completions.create(model=model_id, messages=messages,
+                                              max_tokens=max_tokens, **more,
+                                              **_qwen_options(model_id, False))
+    except openai.OpenAIError as e:
+        raise NoAnswer(hide_keys(str(e)), getattr(e, "status_code", None)) from None
+    choice, used = (resp.choices or [None])[0], getattr(resp, "usage", None)
+    if choice is None or used is None:
+        raise NoAnswer("no choice or no usage in the answer")
+    message = {"role": "assistant", "content": _strip_reasoning((choice.message.content or "").strip())}
+    calls = [{"id": c.id, "type": "function", "function": {"name": c.function.name,
+                                                           "arguments": c.function.arguments}}
+             for c in getattr(choice.message, "tool_calls", None) or ()]
+    if calls:
+        message["tool_calls"] = calls
+    return {"message": message, "stop_reason": choice.finish_reason,
+            "input_tokens": int(used.prompt_tokens or 0),
+            "output_tokens": int(used.completion_tokens or 0)}
+
+
 # ---------------------------------------------------------------------------
 # Anthropic adapter for the gateway (raw messages -> Claude)
 # ---------------------------------------------------------------------------

@@ -14,7 +14,8 @@ several accounts each seller's own key pays for the AI they use (see "Who pays")
 Five surfaces, all sign-in required. The first is the front page, the others are reached from it:
 
 - **聊天** (`/chat`) — one box to ask about the shop, drop files into, or open a piece of work in; short
-  reports from the same engines the pages use (see "聊天").
+  reports from the same engines the pages use (see "聊天"). A typed line is a goal for the **代理** (agent), which does the
+  steps itself, unless the seller switched to 手动 (see "代理").
 - **Fusion** (`/fusion`) — a multi-turn, multi-model chat: one question fans out to
   several models and one fused answer is reconciled from them. Conversations are
   account-owned and persisted (`fusion_conversations`/`fusion_messages`), with file and
@@ -70,7 +71,7 @@ python scripts/reset_password.py you@example.com    # the owner's forgotten pass
 
 # Server
 docker compose up -d                    # nginx → gunicorn app + scheduler worker + Postgres 16 + redis
-alembic upgrade head                    # Postgres schema; head = 0027_account_access
+alembic upgrade head                    # Postgres schema; head = 0028_agent
 ./scripts/backup.sh                     # database + files; ./scripts/restore.sh check, or a day to bring back
 python3 scripts/load_test.py https://…  # how many sellers fit (makes test sellers and deletes them again)
 ```
@@ -86,7 +87,7 @@ There is **no configured linter/formatter**; match the surrounding style. `pytes
   `/api/scheduled-jobs`, `/api/recon/*`, `/api/ar/*`, `/api/crossborder*`, `/api/cash/*`,
   `/api/market-intel/*`, `/api/fusion/*`, `/api/onboarding/*`, `/api/today*`,
   `/api/acquisition*`, `/api/chat*`, `/api/model-keys*`, `/api/usage*`, `/api/account/*`,
-  `/api/owner/*`, `/api/messages*`, `/api/storage*`, `/api/work`, `/api/terms`), the help pages and
+  `/api/agent*`, `/api/owner/*`, `/api/messages*`, `/api/storage*`, `/api/work`, `/api/terms`), the help pages and
   `/healthz`. Runs execute in **background threads**; the `JOBS` / `IMPORT_JOBS` dicts
   hold live in-memory `Memory` objects keyed by `job_id`, and the live feed polls
   `/api/status` (filtered by `_customer_safe_activity`, errors truncated and escaped).
@@ -195,7 +196,7 @@ content at rest **only when `FERNET_KEYS` is set** (otherwise pass-through).
 - **SQLite (default, zero-config):** `db.init_db` drops the retired SaaS-era tables and
   columns (`RETIRED_TABLES` / `RETIRED_COLUMNS`, rebuilding tables with Alembic batch
   ops), then `create_all`, then adds missing columns. Must run before the first insert.
-- **Postgres:** Alembic only (`migrations/versions/`, head `0027_account_access`).
+- **Postgres:** Alembic only (`migrations/versions/`, head `0028_agent`).
   Migrations use frozen literals, never imports of current constants. 0020's lists must
   equal `db.py`'s (a test enforces it). Schema changes: add a migration AND keep the
   SQLite boot path working.
@@ -526,6 +527,43 @@ only been run against the saved answers. No other model and no seller's own ques
 `acq_writer._refusal` says why in plain Chinese for every feature that writes (`refusals` in `model_keys.yaml`, each
 code with its source); its links go to the page as `outside`, never into `names`, which holds pages of the app only.
 
+### 代理
+The seller types a goal on the front page of 聊天; `agent.py` works out the steps, does them with the tools of the app and reports
+(`/agent`, `/agent/<id>`, `/api/agent*`). Its own small loop over `providers.chat_once`, no agent framework. **Everything it does can
+still be done by hand**: a new feature gets its page first and a tool second. Three things are held by our code and never by the model:
+- **What it may do**: `agent_rules.TABLE` gives every tool `ALONE`, `PAID` (writes texts, within the limit), `ASK` or `NEVER`; a name
+  that is not there is refused. The tool itself writes the question (`agent_tools.py`), with the whole text of a letter. A yes is kept as `mark` (tool,
+  arguments, question), counts once, and the question is made again in the line before the tool acts: another text asks again.
+  A yes is never taken from the goal, from a file or from a model.
+- **What it may cost**: `agent_money.Door` is the only way to a model, for the writers of texts too. It books the worst cost of a call in
+  `agent_days` before the call and settles afterwards, over all processes. 1 US dollar a day, changed by the seller
+  (`profile_json["agent"]`); one yes allows 0.50 more for that goal. A model without a price is refused. Own key only, like 聊天.
+- **What it may say**: `agent_rules.check_words` holds every number, its currency, whose it is, and every "done" against what the tools
+  returned. Texts of strangers (reviews, files) and drafts are no facts, and nothing in them is an order. Two repairs, then
+  the page shows our own record (`_did`). It compares values and words, so a known number in a wrong sense or a wrong cause still gets
+  through: never promise more than that to a seller. Every sentence that fooled it stands in `tests/test_agent.py` (`NEVER_DONE`, `SAID_RIGHTLY`);
+  add the next one there, with a true one beside it. What must be said whatever the model writes is a note of our code (`Session.notes`,
+  `Tools._warn`: a draft or letter with a fault), and the question before a yes names the fault too. A price or commission on the list for
+  Amazon or TikTok comes from the seller or a tool (`Tools._given`): 20% is no price, "20% less" is not "down to 20%".
+  `_limit_as_loss` knows where the loss begins: above 每单最多花 and 佣金最高 the seller only keeps less than they want, above 每单赚 they lose.
+
+It ends by itself after a fixed number of rounds, calls or cents, or after three rounds that found nothing new (`agent.yaml`). One goal
+of an account works at a time. `agent_store.py` keeps the whole goal in its row after every step, encrypted like the chat, and changes it by
+compare-and-swap on `version`; the thread holds nothing. A file lock per account means a worker is alive: a free lock and the
+state `working` is a goal that was cut off, and its seller is asked whether to go on (`cut_off`), because a mail may have left. A mail whose
+fate is unknown is never sent again. With `own_mailbox` a seller has no `send_reminder`: the agent writes the draft, the seller sends it.
+A new tool needs a row in `TABLE`, its schema, and for `ASK` a question and, where it can be, an undo.
+
+`js/agent.js` runs beside every page: the switch 代理 / 手动, the bar at the bottom, and the only polling. **Taking over**: what the
+agent works on has names (`Session.holds`), the cards of those things carry the same name in `data-thing`, and a click or a key there
+pauses the agent and asks. It is noticed in the browser only, by clicks of a person (`isTrusted`). A spoken goal, yes, no or stop can come through the same door later:
+`POST /api/agent/goals` `{text, ask, mark}` takes all four (`agent.say`), and a spoken yes counts only with the `mark` of the question on the screen.
+Under an answer of 聊天 (「接着问」) and for the ready-made questions the chat answers as before.
+Twenty goals were put twice to `qwen4-max` in a trial on 2027-01-01 (19 right the second time), before this was built into the app. In the app 18 goals were put three times to a small model, `qwen4-35b-a3b`, on
+2027-01-02 (2, 15 and 17 right; each fault corrected in between, the last ones only tested with prepared answers). **The default, `qwen4-max`, has not
+been run in the app.** The tests use prepared answers (`tests/agent_goals.py`, `agent_plays.py`, `agent_shops.py`, `fixtures/agent_replay.json`), which refuse a
+conversation that Alibaba would refuse (`agent_plays.refused`). `scripts/agent_paid_run.py` (`--model`) asks a real model and is started by the user alone.
+
 ### Accounts
 `customers.py` + the auth routes. The **first** account on an install is the owner;
 after that sellers join with a one-time link of the owner, and emails in `SIGNUP_ALLOWED_EMAILS` may sign up (else 403
@@ -681,7 +719,7 @@ Shipped: Fusion; the report team + company brain + scheduled delivery; 对账, A
 三流合一, 发票审核, 退税, 无票免税, 现金位置; the 市场情报 daily digest (news/policy, no
 product scoring); domestic-model mode; 获客 steps 1-6 (costs, limits, TikTok Shop 达人利润榜,
 邀请与样品跟进 and 佣金 + 广告上限, Amazon 流失诊断 and 广告词清理, 本周行动, 效果追踪);
-商品素材 (Listing 改进, 商品图片, 商品视频); 聊天 (the front page, eleven topics, work buttons, report / finance / photo / new-product files, PDF);
+商品素材 (Listing 改进, 商品图片, 商品视频); 聊天 (the front page, eleven topics, work buttons, report / finance / photo / new-product files, PDF); 代理 (a typed goal, done step by step; no voice yet);
 发现新品 (候选清单 + 利润和本金, 需求走势和预测, 找点子, 能不能卖, Amazon 市场检查, 试卖和交接); 模型密钥
 (own keys for 聊天 and the writers of 商品素材 and 获客, and on a server for everything a seller does with AI); usage records with the owner page, a copy of an account's data and its
 deletion; invitations, blocking and reset links from the owner page; password links, invitations and notes by email; messages to the

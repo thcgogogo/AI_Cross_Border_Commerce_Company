@@ -13,6 +13,7 @@ last_step_minutes: 1      # what the last step of a visit counts for: nobody see
 # Addresses without their numbers. Any other address is not recorded.
 pages:
   /chat: Chat
+  /agent: Agent
   /fusion: Fusion
   /today: Today
   /acquisition: Win customers
@@ -57,6 +58,13 @@ areas:
     chat_files: [Dropped files into the chat, chat_upload]
     chat_pdf: [Saved an answer as PDF, GET chat_pdf]
     chat_delete: [Deleted a chat, chat_one]
+  Agent:
+    agent_goal: [Gave the agent a goal, agent_goal]
+    agent_answer: [Answered the agent, agent_answer, agent_go_on]
+    agent_stop: [Stopped or paused the agent, agent_stop, agent_pause]
+    agent_undo: [Took back a step of the agent, agent_undo]
+    agent_setup: [Switched the agent or changed its limit, agent_settings]
+    agent_delete: [Deleted a goal of the agent, agent_one]
   Fusion:
     fusion_question: [Asked Fusion, fusion_chat]
     fusion_file: [Attached a file, fusion_conversation_attach]

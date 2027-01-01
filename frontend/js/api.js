@@ -474,6 +474,21 @@ export function sendChatFiles(files, answers, chat) {
 export const askReady = (topic, chat) => postJSON("/api/chat/ready", { topic, chat });
 export const deleteChat = (id) => delJSON(`/api/chat/${encodeURIComponent(id)}`);
 
+// ---- 代理: a goal is {id, goal, state, plan, steps, ask, report, …}; agent.js hears of every one --------
+const ofGoal = async (answer) => { const goal = await answer; tell("agent", goal); return goal; };
+const goalURL = (id, what = "") => `/api/agent/goals/${encodeURIComponent(id)}${what}`;
+export const getAgent = () => getJSON("/api/agent");
+export const setAgent = (settings) => postJSON("/api/agent/settings", settings);
+// What the seller said: a goal, "停", or the answer to the question on the screen ({ask, mark}).
+export const sayToAgent = (text, question = {}) => ofGoal(postJSON("/api/agent/goals", { text, ...question }));
+export const getGoal = (id) => ofGoal(getJSON(goalURL(id)));
+export const answerGoal = (id, answer) => ofGoal(postJSON(goalURL(id, "/answer"), answer));
+export const stopGoal = (id) => ofGoal(postJSON(goalURL(id, "/stop")));
+export const pauseGoal = (id, things) => ofGoal(postJSON(goalURL(id, "/pause"), { things }));
+export const goOnGoal = (id) => ofGoal(postJSON(goalURL(id, "/go-on")));
+export const undoGoalStep = (id, n) => ofGoal(postJSON(goalURL(id, `/steps/${encodeURIComponent(n)}/undo`)));
+export const deleteGoal = (id) => delJSON(goalURL(id));
+
 // ---- 模型密钥 (the account's own API keys; they go in and never come back) --------
 const modelKey = (provider, part = "") => `/api/model-keys/${encodeURIComponent(provider)}${part}`;
 export const getModelKeys = () => getJSON("/api/model-keys");
