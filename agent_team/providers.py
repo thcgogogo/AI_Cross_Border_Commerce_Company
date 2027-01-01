@@ -245,6 +245,17 @@ def hide_keys(text):
     return text
 
 
+def _told(e):
+    """The text of a provider's error, with the provider's own code for it, such as "Arrearage". Newer
+    versions of the openai package leave the code out of the text, and the `refusals` of model_keys.yaml
+    know some reasons only by it."""
+    text, body = str(e), getattr(e, "body", None)
+    parts = [vars(e)] + [b for b in (body, body.get("error") if isinstance(body, dict) else None)
+                         if isinstance(b, dict)]
+    codes = dict.fromkeys(str(part[name]) for part in parts for name in ("code", "type") if part.get(name))
+    return ": ".join([*(code for code in codes if code not in text), text])
+
+
 def _base_url(pid):
     own = (_OWN_KEYS.get() or {}).get(pid)
     return own[1] if own else config.provider_base_url(pid)
@@ -336,17 +347,17 @@ def _openai_chat(model_id, messages, max_tokens, max_retries=3, web_search=False
         resp = client.chat.completions.create(**kwargs)
     except openai.BadRequestError as e:
         # Some newer models reject `max_tokens` and require `max_completion_tokens`.
-        if "max_tokens" in str(e) or "max_completion_tokens" in str(e):
+        if "max_tokens" in _told(e) or "max_completion_tokens" in _told(e):
             kwargs.pop("max_tokens", None)
             kwargs["max_completion_tokens"] = max_tokens
             try:
                 resp = client.chat.completions.create(**kwargs)
             except openai.OpenAIError as e2:
-                raise LLMError(f"{p.get('label', pid)} API error: {e2}")
+                raise LLMError(f"{p.get('label', pid)} API error: {_told(e2)}")
         else:
-            raise LLMError(f"{p.get('label', pid)} API error: {e}")
+            raise LLMError(f"{p.get('label', pid)} API error: {_told(e)}")
     except openai.OpenAIError as e:
-        raise LLMError(f"{p.get('label', pid)} API error: {e}")
+        raise LLMError(f"{p.get('label', pid)} API error: {_told(e)}")
 
     choice = (resp.choices or [None])[0]
     msg = getattr(choice, "message", None) if choice else None
@@ -385,7 +396,7 @@ def chat_once(model_id, messages, max_tokens, tools=None, tool_choice=None):
                                               max_tokens=max_tokens, **more,
                                               **_qwen_options(model_id, False))
     except openai.OpenAIError as e:
-        raise NoAnswer(hide_keys(str(e)), getattr(e, "status_code", None)) from None
+        raise NoAnswer(hide_keys(_told(e)), getattr(e, "status_code", None)) from None
     choice, used = (resp.choices or [None])[0], getattr(resp, "usage", None)
     if choice is None or used is None:
         raise NoAnswer("no choice or no usage in the answer")
@@ -559,7 +570,7 @@ def _openai_chat_with_tools(model_id, messages, tool_specs, executor, max_tokens
             resp = client.chat.completions.create(model=model_id, messages=msgs,
                                                   tools=tools, max_tokens=max_tokens, **extra)
         except openai.OpenAIError as e:
-            raise LLMError(f"{p.get('label', pid)} API error: {e}")
+            raise LLMError(f"{p.get('label', pid)} API error: {_told(e)}")
         usage = getattr(resp, "usage", None)
         in_tok += int(getattr(usage, "prompt_tokens", 0) or 0)
         out_tok += int(getattr(usage, "completion_tokens", 0) or 0)

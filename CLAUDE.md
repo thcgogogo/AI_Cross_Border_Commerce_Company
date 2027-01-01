@@ -158,6 +158,8 @@ only — nothing is capped or billed). `config.cost_cny` returns 0 for unknown m
 - `LOCAL_MODEL_MODE=1` routes every agent to a local Ollama model (degraded, offline).
 - The OpenAI-compatible adapter strips a leading `<think>…</think>` block, and tells the Alibaba models that would think
   first to answer at once (`config.MODELS_TOLD_NOT_TO_THINK`: their thinking counts towards `max_tokens`).
+  Its errors go through `providers._told`, which adds the provider's code ("Arrearage"): newer `openai` packages leave it out of the
+  text, and the `refusals` of `model_keys.yaml` need it. `requirements.txt` has no upper limits, so GitHub and a new server get newer packages than yours.
 - `listed: False` in the catalogue is a model its provider no longer lists: Fusion's picker leaves it out, and the row stays for
   the names and costs of older chats and runs. `retires` is the day it is switched off; nothing reads it. The first model of a
   provider is the one picked by its key (the writers on an own key, the workflows), so keep a listed one there. Only the Alibaba

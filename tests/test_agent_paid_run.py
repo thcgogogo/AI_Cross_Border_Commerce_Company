@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
+import httpx
+import openai
 import pytest
 
 from agent_team import config, model_keys, providers
@@ -157,6 +159,27 @@ def test_every_reason_of_a_refusal_has_its_english():
         assert "{" not in why["reason"] and all(url.startswith("https://") for _name, url in why["pages"])
         assert {url for _name, url in why["pages"]} >= set(one.get("link", {}).values())
         assert why["final"] is not one.get("passes", False)
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["plain", "nested"])
+def test_a_refusal_is_known_by_its_code_with_any_version_of_the_package(monkeypatch, nested):
+    """2027-01-02, on GitHub: a newer openai package gave "Access denied" without the code Arrearage."""
+    def refuse(**_kwargs):
+        body = {"message": "No.", "code": code, "type": "some_type"}
+        raise openai.APIStatusError("Error code: 400 - No.", body={"error": body} if nested else body,
+                                    response=httpx.Response(400, request=httpx.Request("POST", "http://127.0.0.1")))
+    create = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=refuse)))
+    monkeypatch.setattr(openai, "OpenAI", lambda **_kwargs: create)
+    monkeypatch.setattr(providers, "provider_key", lambda _model: KEY)
+    say = [{"role": "user", "content": "OK?"}]
+    for one in model_keys.pack()["providers"]["qwen"]["refusals"]:
+        for code in one["says"]:
+            for call in (lambda: providers.chat_once("qwen4-max", say, 16),
+                         lambda: providers._openai_chat("qwen4-max", say, 16),
+                         lambda: providers._openai_chat_with_tools("qwen4-max", say, [], lambda *_a: "", 16)):
+                with pytest.raises(providers.LLMError) as told:
+                    call()
+                assert providers.refusal("qwen4-max", str(told.value)) == one and str(told.value).count(code) == 1
 
 
 @pytest.mark.parametrize("error, reason", [
