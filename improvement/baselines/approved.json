@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "v13",
-  "commit": "6cca933998b10b781d837ed3f6f540776e9fbc35",
-  "test_inventory_sha256": "f1d11bd94597b364250653f340a38ffede5d558e70a0a99fac025ef15792a12a",
-  "regression_test_count": 3341,
+  "version": "v14",
+  "commit": "8292c94028838279a8bac375f9abebe1a2fc1be2",
+  "test_inventory_sha256": "6d96ed3b598fc2ea7e391f452a3bae8365449674aaab23557ed3dd5f895b50e5",
+  "regression_test_count": 3647,
   "approved": true,
   "approved_by": "Bruce Tang",
-  "approved_at": "2026-12-30",
-  "approval_note": "Payment reminders from the seller's own mailbox (PR #55) without source marks (PR #56), problems and messages that reach the owner (PR #57), the faults found in the rehearsal (PR #58), a seller's first day (PR #59), limits for one account and terms of use (PR #60), and the new design of every page (PR #61). Two protected test files changed with the design: tests/test_new_look.py is rewritten, because it described the old look, and one test in tests/test_discover.py has a new name and body, because the tab it looked for is gone. 43 test names of v12 are gone: 42 colour pairs of the old look and that one test. 23 took their place: 16 colour pairs of the new look, 6 new checks of the design and the renamed test. Another 361 tests are in 20 new modules. No test is skipped. The protected application code is unchanged and there is no new migration. v1-v12 are archived."
+  "approved_at": "2027-01-02",
+  "approval_note": "The agent of the chat (PR #63): the seller types a goal, the agent works out the steps, does them with the app's own tools and reports; it asks before it sends, deletes, marks as done or replaces anything. Three protected test files changed, each because the agent adds something they list: tests/test_migration_0020.py names the newest migration, tests/test_own_mailbox.py lists who can send mail, and tests/test_two_sellers.py sends every request of the app, now the agent's too. No check in them was removed. The pinned inventory adds 306 tests: 304 in 5 new modules and 2 in tests/test_account_data.py, which has one test for each table. No test was removed, renamed or skipped. The protected application code is unchanged. One new migration, 0028_agent. v1-v13 are archived."
 }
